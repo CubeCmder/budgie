@@ -671,6 +671,15 @@ class Sidebar(QWidget):
         # nav_scroll.setWidget(nav_widget)
         outer.addWidget(nav_widget, stretch=1)
 
+        # Running tasks: one line, hidden until the first task; the popup holds the full list.
+        from budgie.gui.task_widgets import TaskPill   # imported here: task_widgets imports app, like this module
+        self._tasks_rule = _HRule()
+        outer.addWidget(self._tasks_rule)
+        self._tasks_pill = TaskPill(app.tasks)
+        outer.addWidget(self._tasks_pill)
+        app.tasks.changed.connect(self._sync_tasks_rule)
+        self._sync_tasks_rule()
+
         # Collapse toggle pinned at the very bottom, under its own divider.
         outer.addWidget(_HRule())
         toggle = QPushButton()
@@ -759,6 +768,7 @@ class Sidebar(QWidget):
 
         # Restore content (invisible at opacity 0) before sliding so layout is correct.
         self._switcher.set_collapsed(False)
+        self._tasks_pill.set_compact(False)
         for section in self.sections.values():
             section.expand()
         self._nav_fx.setOpacity(0.0)
@@ -767,8 +777,13 @@ class Sidebar(QWidget):
         fade  = self._build_fade(0.0, 1.0, delay_ms=self._expand_fade_delay)
         self._run_parallel(slide, fade)
 
+    def _sync_tasks_rule(self) -> None:
+        """The divider above the task pill shows only with the pill."""
+        self._tasks_rule.setVisible(bool(BudgieApp.instance().tasks.summary().text))
+
     def _on_collapse_done(self) -> None:
         if self._collapsed:
+            self._tasks_pill.set_compact(True)
             self._switcher.set_collapsed(True)
             for section in self.sections.values():
                 section.collapse()

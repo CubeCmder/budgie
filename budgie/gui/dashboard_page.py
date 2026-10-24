@@ -1428,10 +1428,10 @@ class DashboardPage(QWidget):
             return
         # Imported here to keep page start-up light.
         from budgie.gui.categorize_preview import auto_categorize
-        changed = auto_categorize(self.window())
-        if changed is not None:
+        def applied(changed: int) -> None:
             base = self._subtitle.text().split("  —")[0]
             self._subtitle.setText(f"{base}  — auto-categorized {changed} transaction(s)")
+        auto_categorize(self.window(), applied)
 
     # =========================================================================
     # View toggles

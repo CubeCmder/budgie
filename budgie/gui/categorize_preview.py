@@ -11,7 +11,7 @@ what Apply does.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
@@ -28,6 +28,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from budgie.gui.tasks import Task, TaskContext, TaskSpec
 from budgie.categorizer import CategorizationReport, Outcome, categorize
 from budgie.categorization import Categorization
 from budgie.gui.app import BudgieApp
@@ -230,30 +231,53 @@ class CategorizePreviewDialog(QDialog):
         layout.addLayout(footer)
 
 
-def auto_categorize(parent: Optional[QWidget] = None) -> Optional[int]:
-    """Compute a categorization run, show what it would do, and apply it if the user agrees.
+#: Key under which categorization tasks exclude each other.
+TASK_KEY = "categorize"
+
+
+def auto_categorize(
+    parent: Optional[QWidget] = None, on_applied: Optional[Callable[[int], None]] = None
+) -> Optional[Task]:
+    """Compute a categorization run in the background, show what it would do, and apply it if the user agrees.
+
+    The engine runs as a task (see ``tasks.py``), so the window stays usable and the task list shows its
+    progress. When it ends, the preview dialog opens on the interface thread.
 
     Parameters
     ----------
     parent : QWidget, optional
         The window the preview dialog belongs to.
+    on_applied : Callable[[int], None], optional
+        Called with how many transactions the run changed, only if the user applied it. The change is one
+        step of the project's history, so it can be undone.
 
     Returns
     -------
-    int or None
-        How many transactions the run changed, or ``None`` when no project is open or the user
-        cancelled. The change is one step of the project's history, so it can be undone.
+    Task or None
+        The running task, or ``None`` when no project is open or a categorization is already running.
     """
-    projects = BudgieApp.instance().projects
+    app = BudgieApp.instance()
+    projects = app.projects
     state = projects.state
-    if state is None:
+    if state is None or app.tasks.is_busy(TASK_KEY):
         return None
-    QApplication.setOverrideCursor(Qt.WaitCursor)   # the engine runs in this thread
-    try:
-        preview = projects.preview(categorize(state, label="Auto-categorize"))
-    finally:
-        QApplication.restoreOverrideCursor()
-    if CategorizePreviewDialog(preview, parent).exec_() != QDialog.Accepted:
-        return None
-    projects.commit(preview)
-    return preview.report.changed   # type: ignore[union-attr]
+
+    def work(context: TaskContext) -> object:
+        # Runs on a worker thread: reads the immutable state, touches nothing else.
+        return categorize(state, label="Auto-categorize", progress=context.progress)
+
+    def done(run: object) -> None:
+        # Back on the interface thread. A stale run (the ledger changed meanwhile) raises here and the
+        # task is shown as failed with that reason.
+        preview = projects.preview(run)   # type: ignore[arg-type]
+        if CategorizePreviewDialog(preview, parent).exec_() != QDialog.Accepted:
+            return
+        projects.commit(preview)
+        if on_applied is not None:
+            on_applied(preview.report.changed)   # type: ignore[union-attr]
+
+    count = len(state.transactions)
+    return app.tasks.submit(TaskSpec(
+        title=f"Auto-categorize {count:,} transaction{'s' if count != 1 else ''}",
+        work=work, on_done=done, exclusive=TASK_KEY,
+    ))

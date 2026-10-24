@@ -28,6 +28,7 @@ from PyQt5.QtWidgets import (
 
 from budgie.gui.pages import _TOOLS, _VIEWS
 from budgie.gui.project_manager import ProjectManager
+from budgie.gui.tasks import TaskManager
 from budgie.gui.style import ColorPalette, Icons, Sizing, Typography, build_stylesheet
 
 _ASSETS = Path(__file__).resolve().parents[1] / "assets"
@@ -54,6 +55,8 @@ class BudgieApp(QApplication):
         self.typo     = Typography()
         self.sizing   = Sizing()
         self.projects = ProjectManager(self)
+        self.tasks    = TaskManager(self.projects, self)
+        self.aboutToQuit.connect(self.tasks.shutdown)
 
         _icons_dir = Path(__file__).parent / "icons"
         self.icons = Icons(_icons_dir)

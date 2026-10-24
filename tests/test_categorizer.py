@@ -627,3 +627,39 @@ class TestReport(TestCase):
         shop.add_rules(shop.rule(shop.groceries, RegexSpec("costco")))
         self.assertIn("1 processed, 1 changed", str(shop.categorize().report))
         self.assertIn("apply: 1", str(shop.categorize().report))
+
+
+class TestProgressAndCancel(TestCase):
+    def shop(self, count: int) -> Shop:
+        shop = Shop()
+        shop.add_transactions(*[(f"IGA {i}", "-5") for i in range(count)])
+        shop.add_rules(shop.rule(shop.groceries, RegexSpec("IGA")))
+        return shop
+
+    def test_progress_starts_at_zero_and_ends_at_the_total(self):
+        calls = []
+        with patch.object(categorizer_module, "PROGRESS_EVERY", 2):
+            categorize(self.shop(5).state, progress=lambda done, total: calls.append((done, total)))
+        self.assertEqual([(0, 5), (2, 5), (4, 5), (5, 5)], calls)
+
+    def test_an_empty_scope_reports_nothing_to_do_once(self):
+        calls = []
+        categorize(Shop().state, progress=lambda done, total: calls.append((done, total)))
+        self.assertEqual([(0, 0)], calls)
+
+    def test_a_callback_can_cancel_the_run(self):
+        from budgie.progress import Cancelled
+
+        def stop(done: int, total: int) -> None:
+            if done >= 2:
+                raise Cancelled()
+
+        shop = self.shop(6)
+        with patch.object(categorizer_module, "PROGRESS_EVERY", 2), self.assertRaises(Cancelled):
+            categorize(shop.state, progress=stop)
+        self.assertEqual(0, len(shop.state.categorizations))   # a cancelled run leaves the state alone
+
+    def test_progress_does_not_change_the_decisions(self):
+        shop = self.shop(5)
+        with_progress = categorize(shop.state, progress=lambda done, total: None)
+        self.assertEqual(categorize(shop.state).decisions, with_progress.decisions)

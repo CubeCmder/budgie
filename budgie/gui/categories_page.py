@@ -1356,10 +1356,10 @@ class CategoriesPage(QWidget):
         if self._state is None:
             return
         from budgie.gui.categorize_preview import auto_categorize
-        changed = auto_categorize(self.window())
-        if changed is not None:
+        def applied(changed: int) -> None:
             base = self._subtitle.text().split("  —")[0]
             self._subtitle.setText(f"{base}  — re-categorized {changed}")
+        auto_categorize(self.window(), applied)
 
 
 def _chip_icon(cat_type: CategoryType) -> QIcon:

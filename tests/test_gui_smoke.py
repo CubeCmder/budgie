@@ -343,5 +343,176 @@ class TestAutoCategorize(GuiCase):
         self.assertEqual(0, len(self.projects.state.categorizations))
 
 
+class TestBackgroundCategorize(GuiCase):
+    """The button runs the engine as a task; the dialog opens on the interface thread when it ends."""
+
+    def setUp(self):
+        super().setUp()
+        self.tasks = self.app.tasks
+        self.addCleanup(self.tasks.shutdown)
+        self.tasks.clear_finished()
+
+    def wait_for(self, condition, timeout=5.0):
+        import time
+        end = time.monotonic() + timeout
+        while not condition():
+            QApplication.processEvents()
+            self.assertLess(time.monotonic(), end, "timed out")
+            time.sleep(0.002)
+
+    def run_categorize(self, answer, applied):
+        from unittest.mock import patch
+        from PyQt5.QtWidgets import QDialog
+        from budgie.gui.categorize_preview import CategorizePreviewDialog, auto_categorize
+        with patch.object(CategorizePreviewDialog, "exec_", return_value=answer):
+            task = auto_categorize(self.window, applied.append)
+            self.assertIsNotNone(task)
+            self.wait_for(lambda: not task.status.active)
+        return task
+
+    def test_accepting_the_preview_commits_one_undoable_change(self):
+        from PyQt5.QtWidgets import QDialog
+        from budgie.gui.tasks import TaskStatus
+        self.seed()
+        applied = []
+        task = self.run_categorize(QDialog.Accepted, applied)
+        self.assertEqual(TaskStatus.DONE, task.status)
+        self.assertEqual(([1], 1), (applied, len(self.projects.state.categorizations)))
+        self.window._undo()
+        self.assertEqual(0, len(self.projects.state.categorizations))
+
+    def test_rejecting_the_preview_changes_nothing(self):
+        from PyQt5.QtWidgets import QDialog
+        self.seed()
+        applied = []
+        self.run_categorize(QDialog.Rejected, applied)
+        self.assertEqual(([], 0), (applied, len(self.projects.state.categorizations)))
+
+    def test_a_ledger_that_changed_meanwhile_fails_the_task_instead_of_applying_a_stale_run(self):
+        from unittest.mock import patch
+        from PyQt5.QtWidgets import QDialog
+        from budgie.categorizer import categorize as real
+        from budgie.gui import categorize_preview
+        from budgie.gui.tasks import TaskStatus
+        self.seed()
+
+        def categorize_then_edit(state, **kw):
+            run = real(state, **kw)
+            # the user edits while the engine works: the run's base is no longer the current state
+            self.projects.session.apply(lambda s: s.with_accounts([AccountRecord(uuid4(), "New", AccountType.CASH)]))
+            return run
+
+        applied = []
+        with patch.object(categorize_preview, "categorize", categorize_then_edit):
+            task = self.run_categorize(QDialog.Accepted, applied)
+        self.assertEqual((TaskStatus.FAILED, [], 0), (task.status, applied, len(self.projects.state.categorizations)))
+        self.assertIn("StalePlanError", task.error)
+
+    def test_a_second_click_while_it_runs_starts_nothing(self):
+        import threading
+        from unittest.mock import patch
+        from budgie.categorizer import categorize as real
+        from budgie.gui import categorize_preview
+        from budgie.gui.categorize_preview import auto_categorize
+        self.seed()
+        release = threading.Event()
+
+        def slow(state, **kw):
+            release.wait(5)
+            return real(state, **kw)
+
+        with patch.object(categorize_preview, "categorize", slow), \
+                patch.object(categorize_preview.CategorizePreviewDialog, "exec_", return_value=0):
+            first = auto_categorize(self.window)
+            self.assertIsNone(auto_categorize(self.window))
+            self.assertEqual(1, len(self.tasks.active))
+            release.set()
+            self.wait_for(lambda: not first.status.active)
+
+    def test_closing_the_project_cancels_the_run(self):
+        import threading
+        from unittest.mock import patch
+        from budgie.categorizer import categorize as real
+        from budgie.gui import categorize_preview
+        from budgie.gui.categorize_preview import auto_categorize
+        from budgie.gui.tasks import TaskStatus
+        self.seed()
+        started = threading.Event()
+
+        def slow(state, progress=None, **kw):
+            started.set()
+            while True:
+                progress(0, 0)
+                import time
+                time.sleep(0.005)
+
+        with patch.object(categorize_preview, "categorize", slow):
+            task = auto_categorize(self.window)
+            started.wait(5)
+            self.projects.close_project()
+            self.wait_for(lambda: not task.status.active)
+        self.assertEqual(TaskStatus.CANCELLED, task.status)
+
+
+class TestTaskList(GuiCase):
+    def setUp(self):
+        super().setUp()
+        self.tasks = self.app.tasks
+        self.addCleanup(self.tasks.shutdown)
+        self.tasks.clear_finished()
+        self.pill = self.window.sidebar._tasks_pill
+
+    def finish(self, task):
+        import time
+        end = time.monotonic() + 5
+        while task.status.active and time.monotonic() < end:
+            QApplication.processEvents()
+            time.sleep(0.002)
+        QApplication.processEvents()
+
+    def test_the_pill_is_hidden_until_a_task_exists_then_shows_what_ran(self):
+        from budgie.gui.tasks import TaskSpec
+        self.window.show()
+        self.assertTrue(self.pill.isHidden())
+        self.finish(self.tasks.submit(TaskSpec("Quick", lambda c: 1, lambda r: None)))
+        self.assertFalse(self.pill.isHidden())
+        self.assertEqual("Tasks · 1 finished", self.pill.toolTip())
+
+    def test_a_failure_turns_the_pill_amber_until_the_list_is_opened(self):
+        from budgie.gui.tasks import TaskSpec
+        self.window.show()
+        self.finish(self.tasks.submit(TaskSpec("Broken", lambda c: 1 / 0, lambda r: None)))
+        self.assertEqual("1 task failed", self.pill.toolTip())
+        self.assertIn(self.app.palette.amber, self.pill._label.styleSheet())
+        self.pill.popup.popup_beside(self.pill)
+        self.assertEqual(0, self.tasks.unseen_failures)
+        self.assertEqual("Tasks · 1 finished", self.pill.toolTip())
+        self.pill.popup.hide()
+
+    def test_the_popup_lists_every_task_with_its_error(self):
+        from budgie.gui.tasks import TaskSpec
+        self.window.show()
+        self.finish(self.tasks.submit(TaskSpec("Fine", lambda c: 1, lambda r: None)))
+        self.finish(self.tasks.submit(TaskSpec("Broken", lambda c: 1 / 0, lambda r: None)))
+        popup = self.pill.popup
+        popup.popup_beside(self.pill)
+        rows = list(popup._rows.values())
+        self.assertEqual(["Broken", "Fine"], [r.task.title for r in rows])
+        self.assertIn("division by zero", rows[0]._message.text())
+        self.assertFalse(rows[0]._message.isHidden())
+        self.assertTrue(rows[1]._message.isHidden())
+        self.assertTrue(rows[0]._cancel.isHidden())         # finished tasks have nothing to cancel
+        popup.hide()
+
+    def test_the_collapsed_sidebar_shows_the_short_form(self):
+        from budgie.gui.tasks import TaskSpec
+        self.window.show()
+        self.finish(self.tasks.submit(TaskSpec("Quick", lambda c: 1, lambda r: None)))
+        self.pill.set_compact(True)
+        self.assertEqual("✓", self.pill._label.text())
+        self.pill.set_compact(False)
+        self.assertEqual("Tasks · 1 finished", self.pill.toolTip())
+
+
 if __name__ == "__main__":
     unittest.main()

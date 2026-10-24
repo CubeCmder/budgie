@@ -29,6 +29,7 @@ from typing import Optional
 from budgie.categorization import Categorization, CategorizationSource, OverridePolicy
 from budgie.errors import StalePlanError
 from budgie.ids import CategoryId, TransactionId
+from budgie.progress import ProgressCallback, report as report_progress
 from budgie.matching import (
     BATCH_MIN_CUTOFF, KeywordScores, Matcher, Probe, compile_rule, describe, errors, is_exact, is_text_only,
     keywords_of,
@@ -43,6 +44,9 @@ DEFAULT_MINIMUM_CONFIDENCE = 85.0
 
 #: Stored with a categorization made by the sign fallback, in place of a rule's text.
 SIGN_FALLBACK_PATTERN = "sign-fallback"
+
+#: How many transactions pass between two progress reports (a report per transaction would cost more than the work).
+PROGRESS_EVERY = 500
 
 # The names of the level-One categories the sign fallback files into.
 _INCOME, _EXPENSE = "Income", "Expense"
@@ -309,6 +313,7 @@ def categorize(
     minimum_confidence: float = DEFAULT_MINIMUM_CONFIDENCE,
     type_fallback: bool = False,
     label: str = "",
+    progress: Optional[ProgressCallback] = None,
 ) -> CategorizationRun:
     """Decide the categorization of transactions from the rules, without changing anything.
 
@@ -328,6 +333,9 @@ def categorize(
         category ``Income`` (amount 0 or more) or ``Expense`` (negative). Default false.
     label : str, optional
         History label. Default: ``"Categorize N transactions"``.
+    progress : ProgressCallback, optional
+        Called as ``progress(done, total)`` about every ``PROGRESS_EVERY`` transactions, first with
+        ``done=0`` once the keyword scores are ready. It may raise ``Cancelled`` to stop the run.
 
     Returns
     -------
@@ -338,6 +346,8 @@ def categorize(
     ------
     ValueError
         If ``minimum_confidence`` is outside 0-100, or ``transactions`` names unknown transactions.
+    Cancelled
+        If ``progress`` raised it. Nothing was changed: the function never writes to ``state``.
     """
     if not 0.0 <= minimum_confidence <= 100.0:
         raise ValueError(f"minimum_confidence must be between 0 and 100, got {minimum_confidence}")
@@ -358,7 +368,8 @@ def categorize(
     by_text: Optional[dict[tuple[str, str], list[Candidate]]] = (
         {} if all(is_text_only(rule.spec) for _, rule, _, _ in eligible) else None
     )
-    for transaction in scope:
+    report_progress(progress, 0, len(scope))
+    for position, transaction in enumerate(scope, start=1):
         if by_text is None:
             found = _candidates(transaction, eligible)
         else:
@@ -368,6 +379,8 @@ def categorize(
             found = by_text[text]
         existing = state.categorizations.get(transaction.id)
         decisions.append(_decide(transaction.id, found, existing, policy))
+        if position % PROGRESS_EVERY == 0 or position == len(scope):
+            report_progress(progress, position, len(scope))
 
     notes: list[str] = []
     if type_fallback:
