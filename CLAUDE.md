@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-The project is called **Budgie** (mascot: a budgerigar on a stack of coins, `budgie/assets/budgie.png`). The package is `budgie/`.
+The project is called **Budgie** (mascot: a budgerigar on a stack of coins, `budgie/assets/budgie.png`). The package is `budgie/`. The desktop UI is in `budgie/gui/` (Dashboard, Transactions, Accounts & Persons, Categories, Import are done; Export is still a placeholder).
 
 ## Commands
 
@@ -20,7 +20,8 @@ uv run pytest tests/test_categorizer.py::TestRanking::test_priority_breaks_a_tie
 uv run --with mypy mypy --strict budgie
 ```
 
-There is no build step. The desktop entry point (`budgie-ui`) returns with the UI port.
+There is no build step. The desktop app is `uv run budgie-ui` (or `uv run python -m budgie.gui.app`); it reopens the last project.
+After changing an icon, run `uv run python tools/build_resources.py` to rebuild `budgie/gui/resources_rc.py`.
 
 ## Architecture
 
@@ -44,6 +45,7 @@ LedgerState ──(a Change: LedgerState -> LedgerState)──▶ new LedgerStat
 - **`budgie/matching.py`, `categorizer.py`, `categorization.py`** — rules (regex and fuzzy keyword specs, combinable) and the categorization engine. `categorize(state, ...)` returns a change with a report; `OverridePolicy` says which existing categorizations it may replace.
 - **`budgie/reports/`** — `ExcelReport().export(state, path, accounts, date_range)` writes the Excel workbook (needs Excel 365 for `XLOOKUP`): an editable transactions table plus formula-driven summary sheets per category type. `build_rows` is the testable data layer. It never changes the state.
 - **`budgie/project/`** — the project file (SQLite): tables declared in one registry, versioned with migrations (backup first), revision check against outside changes, `AutoSave`.
+- **`budgie/gui/`** — the PyQt5 desktop app. `style.py` holds the look (palette tokens, QSS, icons). `ProjectManager` owns the open project (a `Session` + `ProjectFile` + `AutoSave`) and emits `projectChanged` / `stateChanged`; **pages never hold data, they redraw from `projects.state` on `stateChanged` and edit only through `projects.apply(change, label)`**, so every edit is saved and undoable (Ctrl+Z / Ctrl+Y). Logic that needs no Qt lives beside the pages and is unit-tested: `rows.py` (a transaction with its account, categorization and category), `import_flow.py` (read, plan and describe an import), `category_ops.py` (rules, names, new categories), `dashboard_data.py` (every number on the dashboard).
 - **`budgie/DIARY.md`** — ideas, the horizon and known issues. It has its own writing rules (ASD-STE100 Simplified Technical English). **Do not change it without the user's permission** (its rule R7), and follow its rules when you do.
 
 ## Key Domain Concepts
@@ -62,7 +64,7 @@ LedgerState ──(a Change: LedgerState -> LedgerState)──▶ new LedgerStat
 
 ## Test Suite
 
-`tests/` (about 700 tests plus subtests). There is no shared `conftest.py`: each file builds small ledgers itself. Conventions that matter:
+`tests/` (about 800 tests plus subtests; `test_gui_smoke.py` drives the real pages on Qt's offscreen platform and is marked `integration`). There is no shared `conftest.py`: each file builds small ledgers itself. Conventions that matter:
 - Map iteration order is arbitrary (hash order). Never depend on it in a test; pick records by a property, not with `next(iter(...))`.
 - New behavior is checked by *breaking it on purpose*: change the code in a known way and confirm a test fails. Tests that pass either way are not tests.
 - Tests that need `dev_files/categories.json` skip when it is absent (`dev_files/` is not tracked).

@@ -46,3 +46,10 @@ class AccountRecord:
     description:           str                 = ""
     is_active:             bool                = True
     owner_id:              Optional[PersonId]  = None  # Person owning this account
+    # How this account's files write expenses; None follows the account type (see ``AccountType``).
+    sign_convention:       Optional[SignConvention] = None
+
+    @property
+    def effective_sign_convention(self) -> SignConvention:
+        """The convention in force: the explicit one, else the account type's default."""
+        return self.sign_convention if self.sign_convention is not None else self.type.get_sign_convention()

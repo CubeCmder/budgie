@@ -18,15 +18,22 @@ from collections.abc import Callable
 from budgie.project.tables import TABLES
 
 #: The version this code writes and reads natively.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 #: Stored in the file header to tell a Budgie project from any other SQLite file ("BUDG").
 APPLICATION_ID = 0x42554447
 
 Migration = Callable[[sqlite3.Connection], None]
 
-#: ``MIGRATIONS[n]`` upgrades a version ``n`` database to ``n + 1``. Version 1 is the first, so none yet.
-MIGRATIONS: dict[int, Migration] = {}
+
+
+def _v1_to_v2(connection: sqlite3.Connection) -> None:
+    """Version 2: an account can carry its own sign convention (NULL = follow the account type)."""
+    connection.execute("ALTER TABLE accounts ADD COLUMN sign_convention INTEGER")
+
+
+#: ``MIGRATIONS[n]`` upgrades a version ``n`` database to ``n + 1``.
+MIGRATIONS: dict[int, Migration] = {1: _v1_to_v2}
 
 #: The ``meta`` table holds facts about the file itself, not about the ledger.
 META_DDL = "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"

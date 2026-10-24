@@ -5,7 +5,7 @@ Compile the GUI icon set into a Qt resource module.
 
 Two resource prefixes are produced:
 
-- ``:/icons/`` — every raw PNG in ``src/budgeter/gui/icons/``, exactly as
+- ``:/icons/`` — every raw PNG in ``budgie/gui/icons/``, exactly as
   on disk. The ``Icons`` registry loads from here at runtime.
 - ``:/ui/``    — derived assets for stylesheet use (``url(:/ui/…)``):
   chevrons and the calendar glyph, tinted to the palette's muted text
@@ -18,8 +18,8 @@ Run from the repo root after adding or changing icons:
     python tools/build_resources.py
 
 Outputs (both committed):
-    src/budgeter/gui/resources.qrc
-    src/budgeter/gui/resources_rc.py
+    budgie/gui/resources.qrc
+    budgie/gui/resources_rc.py
 """
 from __future__ import annotations
 
@@ -31,13 +31,13 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 ROOT = Path(__file__).resolve().parents[1]
-GUI_DIR = ROOT / "src" / "budgeter" / "gui"
+GUI_DIR = ROOT / "budgie" / "gui"
 ICONS_DIR = GUI_DIR / "icons"
 UI_DIR = ICONS_DIR / "ui"
 QRC_PATH = GUI_DIR / "resources.qrc"
 OUT_PATH = GUI_DIR / "resources_rc.py"
 
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
 
 
 def _render_ui_assets() -> list[Path]:
@@ -57,7 +57,7 @@ def _render_ui_assets() -> list[Path]:
     from PyQt5.QtCore import Qt
     from PyQt5.QtGui import QColor, QGuiApplication, QImage, QPainter, QTransform
 
-    from budgeter.gui.style import ColorPalette
+    from budgie.gui.style import ColorPalette
 
     _ = QGuiApplication.instance() or QGuiApplication([])
     tint = QColor(ColorPalette().text_muted)

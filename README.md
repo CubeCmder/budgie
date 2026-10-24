@@ -8,8 +8,9 @@ Personal budgeting that never changes your data behind your back. Budgie imports
 transactions into categories with rules, and shows **what a change will do before it does it**. Every change
 can be undone, and your work is saved to one small file as you go.
 
-> **Status: porting.** The new core described here is complete and tested. The desktop UI
-> comes next.
+> **Status: porting.** The new core described here is complete and tested, and the desktop app runs on it
+> (`uv run budgie-ui`): Dashboard, Transactions, Accounts & Persons, Categories and Import are ported with
+> their original look. The Export page and transfer expansion are still to come.
 
 ---
 
@@ -37,6 +38,7 @@ can be undone, and your work is saved to one small file as you go.
 ```bash
 uv sync --extra dev      # create .venv and install everything
 uv run pytest            # run the tests
+uv run budgie-ui         # the desktop app
 ```
 
 The whole loop, from nothing to a categorized, saved ledger (this exact code is run against the sample files):
@@ -107,6 +109,7 @@ budgie/                     the package
 ├── readers/                                CSV parsing: delimiters, dates, money, column mapping
 ├── interchange/                            import and export: formats, subjects, plans
 ├── matching.py  categorizer.py             rule matching and the categorization engine
+├── gui/                                    the desktop app (PyQt5): pages, style, project manager
 ├── reports/                                Excel report
 ├── project/                                the SQLite project file: tables, migrations, autosave
 ├── assets/budgie.png                       the mascot

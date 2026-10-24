@@ -28,7 +28,7 @@ class TransactionSubject:
     account_id : AccountId
         The account that owns the records; it must exist in the state used.
     sign_convention : SignConvention, optional
-        How the account's files write expenses. Derived from the account's type when omitted.
+        How these files write expenses. Taken from the account (its own setting, else its type's) when omitted.
     min_run : int or None
         See ``Subject.min_run``. Default ``DEFAULT_MIN_RUN``; ``None`` turns run detection off.
     """
@@ -52,7 +52,7 @@ class TransactionSubject:
         """The sign convention in force: the explicit one, else the account type's."""
         if self.sign_convention is not None:
             return self.sign_convention
-        return state.accounts[self.account_id].type.get_sign_convention()
+        return state.accounts[self.account_id].effective_sign_convention
 
     def build(self, state: LedgerState, item: ParsedTransaction) -> TransactionRecord:
         """Make the record for one parsed row.

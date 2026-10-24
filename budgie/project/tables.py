@@ -15,7 +15,7 @@ from uuid import UUID
 
 from budgie.categorization import Categorization, CategorizationSource
 from budgie.project import specs
-from budgie.records.account import AccountRecord, AccountType
+from budgie.records.account import AccountRecord, AccountType, SignConvention
 from budgie.records.categories import CategoryLevel, CategoryRecord
 from budgie.records.person import PersonRecord
 from budgie.records.rules import RuleRecord
@@ -94,11 +94,13 @@ def _person_back(r: Row) -> tuple[Any, Any]:
 
 def _account(key: Any, a: AccountRecord) -> Row:
     return (str(a.id), a.name, a.type.value, a.institution, a.account_number_last4, a.description,
-            int(a.is_active), _optional(a.owner_id))
+            int(a.is_active), _optional(a.owner_id),
+            None if a.sign_convention is None else int(a.sign_convention))
 
 
 def _account_back(r: Row) -> tuple[Any, Any]:
-    record = AccountRecord(UUID(r[0]), r[1], AccountType(r[2]), r[3], r[4], r[5], bool(r[6]), _uuid(r[7]))
+    record = AccountRecord(UUID(r[0]), r[1], AccountType(r[2]), r[3], r[4], r[5], bool(r[6]), _uuid(r[7]),
+                           None if r[8] is None else SignConvention(r[8]))
     return record.id, record
 
 
@@ -146,9 +148,11 @@ TABLES: tuple[Table, ...] = (
           "CREATE TABLE persons (id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL)",
           _person, _person_back),
     Table("accounts", "accounts",
-          ("id", "name", "type", "institution", "account_number_last4", "description", "is_active", "owner_id"),
+          ("id", "name", "type", "institution", "account_number_last4", "description", "is_active", "owner_id",
+           "sign_convention"),
           "CREATE TABLE accounts (id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, institution TEXT NOT NULL, "
-          "account_number_last4 TEXT NOT NULL, description TEXT NOT NULL, is_active INTEGER NOT NULL, owner_id TEXT)",
+          "account_number_last4 TEXT NOT NULL, description TEXT NOT NULL, is_active INTEGER NOT NULL, owner_id TEXT, "
+          "sign_convention INTEGER)",
           _account, _account_back),
     Table("categories", "categories", ("id", "name", "level", "parent_id", "description"),
           "CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, level INTEGER NOT NULL, parent_id TEXT, "

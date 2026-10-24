@@ -14,7 +14,7 @@ from budgie.categorization import Categorization, CategorizationSource
 from budgie.project import AutoSave, ProjectError, ProjectFile, SaveResult, SCHEMA_VERSION
 from budgie.project import migrations, specs
 from budgie.project.tables import TABLES
-from budgie.records.account import AccountRecord, AccountType
+from budgie.records.account import AccountRecord, AccountType, SignConvention
 from budgie.records.categories import CategoryLevel, CategoryRecord
 from budgie.records.person import PersonRecord
 from budgie.records.rules import AllOf, AnyOf, KeywordSpec, MatchField, Not, RegexSpec, RuleRecord
@@ -411,6 +411,9 @@ class TestRefusingBadFiles(ProjectCase):
         self.assertEqual(contents(state), contents(self.reopen()))
 
 
+V = SCHEMA_VERSION   # the version the files made by these tests have
+
+
 class TestMigrations(ProjectCase):
     def make_old_project(self) -> LedgerState:
         state = rich_state()
@@ -429,38 +432,38 @@ class TestMigrations(ProjectCase):
         ran = []
 
         def to_two(connection):
-            ran.append(1)
+            ran.append(V)
             connection.execute("INSERT INTO meta (key, value) VALUES ('migrated', 'yes')")
 
-        with patch.object(migrations, "SCHEMA_VERSION", 2), patch.object(migrations, "MIGRATIONS", {1: to_two}):
+        with patch.object(migrations, "SCHEMA_VERSION", V + 1), patch.object(migrations, "MIGRATIONS", {V: to_two}):
             project, loaded = ProjectFile.open(self.path)
             self.assertEqual(contents(state), contents(loaded))
-        self.assertEqual([1], ran)
+        self.assertEqual([V], ran)
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(2, connection.execute("PRAGMA user_version").fetchone()[0])
+            self.assertEqual(V + 1, connection.execute("PRAGMA user_version").fetchone()[0])
             self.assertEqual("yes", connection.execute("SELECT value FROM meta WHERE key='migrated'").fetchone()[0])
-        backup = self.path.with_name(self.path.name + ".v1.bak")
+        backup = self.path.with_name(self.path.name + f".v{V}.bak")
         self.assertTrue(backup.exists())
         with closing(sqlite3.connect(backup)) as connection:
-            self.assertEqual(1, connection.execute("PRAGMA user_version").fetchone()[0])
+            self.assertEqual(V, connection.execute("PRAGMA user_version").fetchone()[0])
             self.assertEqual(0, connection.execute("SELECT COUNT(*) FROM meta WHERE key='migrated'").fetchone()[0])
 
     def test_steps_run_in_order(self):
         self.make_old_project()
         order = []
-        steps = {1: lambda c: order.append(1), 2: lambda c: order.append(2), 3: lambda c: order.append(3)}
-        with patch.object(migrations, "SCHEMA_VERSION", 4), patch.object(migrations, "MIGRATIONS", steps):
+        steps = {V + k: (lambda c, k=k: order.append(k)) for k in range(3)}
+        with patch.object(migrations, "SCHEMA_VERSION", V + 3), patch.object(migrations, "MIGRATIONS", steps):
             ProjectFile.open(self.path)
-        self.assertEqual([1, 2, 3], order)
+        self.assertEqual([0, 1, 2], order)
 
     def test_a_partly_upgraded_file_continues_from_where_it_is(self):
         self.make_old_project()
-        self.sql("PRAGMA user_version = 2")
+        self.sql(f"PRAGMA user_version = {V + 1}")
         order = []
-        steps = {1: lambda c: order.append(1), 2: lambda c: order.append(2)}
-        with patch.object(migrations, "SCHEMA_VERSION", 3), patch.object(migrations, "MIGRATIONS", steps):
+        steps = {V: lambda c: order.append(0), V + 1: lambda c: order.append(1)}
+        with patch.object(migrations, "SCHEMA_VERSION", V + 2), patch.object(migrations, "MIGRATIONS", steps):
             ProjectFile.open(self.path)
-        self.assertEqual([2], order)
+        self.assertEqual([1], order)
 
     def test_a_failing_migration_leaves_the_file_unchanged_and_says_where_the_backup_is(self):
         state = self.make_old_project()
@@ -471,40 +474,40 @@ class TestMigrations(ProjectCase):
             connection.execute("DELETE FROM transactions")
             raise RuntimeError("cannot convert")
 
-        with patch.object(migrations, "SCHEMA_VERSION", 2), patch.object(migrations, "MIGRATIONS", {1: half_done_then_fail}):
+        with patch.object(migrations, "SCHEMA_VERSION", V + 1), patch.object(migrations, "MIGRATIONS", {V: half_done_then_fail}):
             with self.assertRaises(ProjectError) as context:
                 ProjectFile.open(self.path)
         self.assertIn("unchanged", str(context.exception))
-        self.assertIn(".v1.bak", str(context.exception))
+        self.assertIn(f".v{V}.bak", str(context.exception))
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(1, connection.execute("PRAGMA user_version").fetchone()[0])
+            self.assertEqual(V, connection.execute("PRAGMA user_version").fetchone()[0])
             self.assertEqual(0, connection.execute("SELECT COUNT(*) FROM sqlite_master WHERE name='half'").fetchone()[0])
         self.assertEqual(before, contents(self.reopen()))
 
     def test_a_missing_step_is_reported(self):
         self.make_old_project()
-        with patch.object(migrations, "SCHEMA_VERSION", 3), patch.object(migrations, "MIGRATIONS", {2: lambda c: None}):
+        with patch.object(migrations, "SCHEMA_VERSION", V + 2), patch.object(migrations, "MIGRATIONS", {V + 1: lambda c: None}):
             with self.assertRaises(ProjectError) as context:
                 ProjectFile.open(self.path)
-        self.assertIn("no migration from version 1", str(context.exception))
+        self.assertIn(f"no migration from version {V}", str(context.exception))
 
     def test_a_second_upgrade_does_not_overwrite_the_first_backup(self):
         self.make_old_project()
-        with patch.object(migrations, "SCHEMA_VERSION", 2), patch.object(migrations, "MIGRATIONS", {1: lambda c: None}):
+        with patch.object(migrations, "SCHEMA_VERSION", V + 1), patch.object(migrations, "MIGRATIONS", {V: lambda c: None}):
             ProjectFile.open(self.path)
-        self.sql("PRAGMA user_version = 1")
-        with patch.object(migrations, "SCHEMA_VERSION", 2), patch.object(migrations, "MIGRATIONS", {1: lambda c: None}):
+        self.sql(f"PRAGMA user_version = {V}")
+        with patch.object(migrations, "SCHEMA_VERSION", V + 1), patch.object(migrations, "MIGRATIONS", {V: lambda c: None}):
             ProjectFile.open(self.path)
         names = sorted(p.name for p in self.path.parent.iterdir() if p.name.endswith(".bak"))
         self.assertEqual(2, len(names))
 
     def test_info_describes_an_old_file_without_upgrading_it(self):
         self.make_old_project()
-        with patch.object(migrations, "SCHEMA_VERSION", 2), patch.object(migrations, "MIGRATIONS", {1: lambda c: None}):
+        with patch.object(migrations, "SCHEMA_VERSION", V + 1), patch.object(migrations, "MIGRATIONS", {V: lambda c: None}):
             info = ProjectFile.info(self.path)
-        self.assertEqual(1, info.version)
+        self.assertEqual(V, info.version)
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(1, connection.execute("PRAGMA user_version").fetchone()[0])
+            self.assertEqual(V, connection.execute("PRAGMA user_version").fetchone()[0])
 
     def test_a_new_file_carries_the_current_version_and_identity(self):
         ProjectFile.create(self.path)
@@ -518,6 +521,51 @@ class TestMigrations(ProjectCase):
             for table in TABLES:
                 columns = tuple(row[1] for row in connection.execute(f"PRAGMA table_info({table.name})"))
                 self.assertEqual(table.columns, columns, table.name)
+
+
+class TestVersionOneToTwo(ProjectCase):
+    """The real first migration: an account can carry its own sign convention."""
+
+    V1_ACCOUNTS = ("CREATE TABLE accounts (id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, institution TEXT NOT NULL, "
+                   "account_number_last4 TEXT NOT NULL, description TEXT NOT NULL, is_active INTEGER NOT NULL, owner_id TEXT)")
+
+    def make_version_one(self, account_id):
+        """A genuine version 1 file: made by the current code, then its accounts table put back as it was."""
+        ProjectFile.create(self.path)
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute("DROP TABLE accounts")
+            connection.execute(self.V1_ACCOUNTS)
+            connection.execute("INSERT INTO accounts VALUES (?, 'Old card', 'credit_card', 'Bank', '', '', 1, NULL)", (str(account_id),))
+            connection.execute("PRAGMA user_version = 1")
+            connection.commit()
+
+    def test_a_version_one_file_opens_with_every_account_following_its_type(self):
+        account_id = uuid4()
+        self.make_version_one(account_id)
+        project, state = ProjectFile.open(self.path)
+        account = state.accounts[account_id]
+        self.assertEqual(("Old card", None), (account.name, account.sign_convention))
+        self.assertEqual(SignConvention.PositiveIsExpense, account.effective_sign_convention)   # a credit card
+        self.assertTrue(self.path.with_name(self.path.name + ".v1.bak").exists())
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(SCHEMA_VERSION, connection.execute("PRAGMA user_version").fetchone()[0])
+
+    def test_the_upgraded_file_can_keep_a_sign_convention(self):
+        account_id = uuid4()
+        self.make_version_one(account_id)
+        project, state = ProjectFile.open(self.path)
+        changed = replace(state.accounts[account_id], sign_convention=SignConvention.NegativeIsExpense)
+        project.save(state.with_accounts([changed]))
+        reopened = self.reopen()
+        self.assertEqual(SignConvention.NegativeIsExpense, reopened.accounts[account_id].sign_convention)
+
+    def test_a_sign_convention_survives_a_round_trip_and_none_stays_none(self):
+        explicit = AccountRecord(uuid4(), "A", AccountType.CHECKING, sign_convention=SignConvention.PositiveIsExpense)
+        implicit = AccountRecord(uuid4(), "B", AccountType.CHECKING)
+        ProjectFile.create(self.path, LedgerState().with_accounts([explicit, implicit]))
+        loaded = self.reopen()
+        self.assertEqual(SignConvention.PositiveIsExpense, loaded.accounts[explicit.id].sign_convention)
+        self.assertIsNone(loaded.accounts[implicit.id].sign_convention)
 
 
 class TestInfo(ProjectCase):

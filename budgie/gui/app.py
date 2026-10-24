@@ -1,0 +1,287 @@
+"""
+Budgie PyQt5 application: the main window, the sidebar and the page stack.
+
+Run from the project root:
+    uv run python -m budgie.gui.app
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from typing import ClassVar, cast
+
+from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QColor, QFont, QIcon, QKeySequence, QPalette
+from PyQt5.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QShortcut,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from budgie.gui.pages import _TOOLS, _VIEWS
+from budgie.gui.project_manager import ProjectManager
+from budgie.gui.style import ColorPalette, Icons, Sizing, Typography, build_stylesheet
+
+_ASSETS = Path(__file__).resolve().parents[1] / "assets"
+
+
+# ── Application manager ────────────────────────────────────────────────────────
+
+class BudgieApp(QApplication):
+    """
+    Single manager for the PyQt5 application.
+
+    Owns all style tokens, icon registry, the global QSS, and the
+    ``ProjectManager`` (open project + recent list).
+    Access via ``BudgieApp.instance()`` from any widget.
+    """
+
+    _instance: ClassVar[BudgieApp | None] = None
+
+    def __init__(self, argv: list[str]) -> None:
+        super().__init__(argv)
+        BudgieApp._instance = self
+
+        self.palette  = ColorPalette()
+        self.typo     = Typography()
+        self.sizing   = Sizing()
+        self.projects = ProjectManager(self)
+
+        _icons_dir = Path(__file__).parent / "icons"
+        self.icons = Icons(_icons_dir)
+
+        # Backward-compat alias for existing pages
+        self.resources = SimpleNamespace(icons=self.icons)
+
+        self.setFont(QFont(self.typo.family, self.typo.size_body))
+
+        # Tooltip colors are also set on the palette: Windows paints the
+        # tooltip panel through the palette, and the QSS QToolTip rule alone
+        # leaves it dark there. (QApplication.palette() is the static
+        # overload - self.palette holds our ColorPalette tokens.)
+        qpal = QApplication.palette()
+        qpal.setColor(QPalette.ToolTipBase, QColor(self.palette.surface))
+        qpal.setColor(QPalette.ToolTipText, QColor(self.palette.text_primary))
+        self.setPalette(qpal)
+
+        self.setStyleSheet(build_stylesheet(self.palette, self.typo, self.sizing))
+
+    @classmethod
+    def instance(cls) -> "BudgieApp":
+        """Typed override of ``QApplication.instance()``."""
+        return cast("BudgieApp", super().instance())
+
+
+# ── Placeholder pages ──────────────────────────────────────────────────────────
+
+class PlaceholderPage(QWidget):
+    """Placeholder page with title, subtitle, and dashed card."""
+
+    def __init__(self, title: str, subtitle: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        app = BudgieApp.instance()
+        p   = app.palette
+        s   = app.sizing
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(s.spacing_page, 28, s.spacing_page, 28)
+        outer.setSpacing(s.spacing_md)
+
+        header = QWidget()
+        header.setStyleSheet("background: transparent;")
+        header_layout = QVBoxLayout(header)
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setSpacing(4)
+
+        title_lbl = QLabel(title)
+        title_lbl.setProperty("role", "page-title")
+        header_layout.addWidget(title_lbl)
+
+        sub_lbl = QLabel(subtitle)
+        sub_lbl.setProperty("role", "page-subtitle")
+        header_layout.addWidget(sub_lbl)
+
+        outer.addWidget(header)
+
+        card = QFrame()
+        card.setProperty("role", "card-placeholder")
+        card_layout = QVBoxLayout(card)
+        card_layout.setAlignment(Qt.AlignCenter)
+        card_layout.setSpacing(s.spacing_sm)
+
+        icon_lbl = QLabel("⬜")
+        icon_lbl.setAlignment(Qt.AlignCenter)
+        icon_lbl.setProperty("role", "muted")
+        icon_lbl.setStyleSheet(
+            f"color: {p.text_muted}; font-size: {app.typo.size_h1 + 12}pt; border: none;"
+        )
+        card_layout.addWidget(icon_lbl)
+
+        hint_lbl = QLabel(f"{title} — coming in a future phase")
+        hint_lbl.setAlignment(Qt.AlignCenter)
+        hint_lbl.setProperty("role", "muted")
+        hint_lbl.setStyleSheet(
+            f"color: {p.text_muted}; font-size: {app.typo.size_lg}pt; border: none;"
+        )
+        card_layout.addWidget(hint_lbl)
+
+        outer.addWidget(card, stretch=1)
+
+
+# ── Main window ────────────────────────────────────────────────────────────────
+
+class MainWindow(QMainWindow):
+    """Top-level application window."""
+
+    def __init__(self) -> None:
+        # Imported here: these modules resolve BudgieApp from this module,
+        # so importing them at the top level would be circular.
+        from budgie.gui.sidebar import Sidebar
+        from budgie.gui.accounts_page import AccountsPage
+        from budgie.gui.import_wizard import ImportPage
+        # Pages that are already ported; the others show a placeholder.
+        from budgie.gui.categories_page import CategoriesPage
+        from budgie.gui.dashboard_page import DashboardPage
+        from budgie.gui.transactions_page import TransactionsPage
+        self._page_factories: dict[str, type] = {
+            "Dashboard": DashboardPage,
+            "Transactions": TransactionsPage,
+            "Categories": CategoriesPage,
+            "Accounts & Persons": AccountsPage,
+            "Import": ImportPage,
+        }
+        super().__init__()
+        app = BudgieApp.instance()
+        p   = app.palette
+        icons = app.icons
+        self.setWindowTitle("Budgie")
+        self.resize(1200, 720)
+        self.setMinimumSize(900, 560)
+        self.setStyleSheet(f"QMainWindow {{ background: {p.main_bg}; }}")
+        self.setWindowIcon(QIcon(str(_ASSETS / "budgie.png")))
+        central = QWidget()
+        self.setCentralWidget(central)
+
+        layout = QHBoxLayout(central)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        self.sidebar = Sidebar()
+        self.stack = QStackedWidget()
+
+        def _nav_icon(icon_name: str | None):
+            """Two-state icon: resting sidebar tint, lightened when checked/hovered."""
+            if not icon_name:
+                return None
+            return icons.state_tinted(icon_name, p.sidebar_text, p.sidebar_active_text)
+
+        self._pages: dict[str, QWidget] = {}
+        self._page_index: dict[str, int] = {}
+
+        def _make_page(title: str, subtitle: str) -> QWidget:
+            """Real page when one is registered, placeholder otherwise."""
+            factory = self._page_factories.get(title)
+            page = factory() if factory else PlaceholderPage(title, subtitle)
+            self._pages[title] = page
+            self._page_index[title] = self.stack.count()
+            return page
+
+        views_sidebar_section = self.sidebar.createSection("Views")
+        for idx, (title, subtitle, icon_name) in enumerate(_VIEWS):
+            self.stack.addWidget(_make_page(title, subtitle))
+            self.sidebar.addButton(views_sidebar_section, title, cb=lambda _, i=idx: self._switch_page(i), icon=_nav_icon(icon_name))
+
+        tools_sidebar_section = self.sidebar.createSection("Tools")
+        offset = len(_VIEWS)
+        for idx, (title, subtitle, icon_name) in enumerate(_TOOLS):
+            self.stack.addWidget(_make_page(title, subtitle))
+            abs_idx = idx + offset
+            self.sidebar.addButton(tools_sidebar_section, title, cb=lambda _, i=abs_idx: self._switch_page(i), icon=_nav_icon(icon_name))
+
+        # Cross-page: "View all matches" on Categories lands on Transactions
+        # pre-filtered to the clicked node's category bucket.
+        self._pages["Categories"].showTransactions.connect(self._show_transactions_for)
+
+        # Cross-page: the Dashboard's "View all" link on the Recent card.
+        self._pages["Dashboard"].viewTransactions.connect(
+            lambda: self._switch_page(self._page_index["Transactions"])
+        )
+
+        # Cross-page: the Dashboard's breakdown pie lands on Transactions
+        # scoped to the clicked slice / current pie view.
+        self._pages["Dashboard"].showTransactionsFor.connect(
+            self._show_transactions_for_keys
+        )
+
+        layout.addWidget(self.sidebar)
+        layout.addWidget(self.stack, stretch=1)
+
+        app.projects.projectChanged.connect(self._on_project_changed)
+        app.projects.saveFailed.connect(self._on_save_failed)
+
+        # Every edit is a change of the project, so any of them can be undone.
+        QShortcut(QKeySequence.Undo, self, activated=self._undo)
+        for sequence in (QKeySequence.Redo, QKeySequence("Ctrl+Shift+Z")):
+            QShortcut(sequence, self, activated=self._redo)
+
+    def _switch_page(self, index: int) -> None:
+        self.stack.setCurrentIndex(index)
+        self.sidebar.set_active(index)
+
+    def _undo(self) -> None:
+        """Undo the last change of the open project, if any."""
+        projects = BudgieApp.instance().projects
+        if projects.session is not None and projects.session.can_undo:
+            projects.undo()
+
+    def _redo(self) -> None:
+        """Redo the last undone change of the open project, if any."""
+        projects = BudgieApp.instance().projects
+        if projects.session is not None and projects.session.can_redo:
+            projects.redo()
+
+    def _on_save_failed(self, message: str) -> None:
+        """Tell the user that a change could not be saved (it stays in memory; the next change retries)."""
+        QMessageBox.warning(self, "Could not save the project", message)
+
+    def _show_transactions_for(self, key) -> None:
+        """Jump to the Transactions page scoped to one category filter key."""
+        self._switch_page(self._page_index["Transactions"])
+        self._pages["Transactions"].focus_category(key)
+
+    def _show_transactions_for_keys(self, keys: set) -> None:
+        """Jump to the Transactions page scoped to a set of category keys."""
+        self._switch_page(self._page_index["Transactions"])
+        self._pages["Transactions"].focus_categories(keys)
+
+    def _on_project_changed(self, session) -> None:
+        """Reflect the open project in the window title."""
+        name = BudgieApp.instance().projects.name
+        self.setWindowTitle(f"Budgie — {name}" if session is not None else "Budgie")
+
+
+# ── Entry point ────────────────────────────────────────────────────────────────
+
+def start() -> None:
+    """Create the application, reopen the most recent project (if it still exists) and run."""
+    app = BudgieApp(sys.argv)
+    window = MainWindow()
+
+    recent = app.projects.recent_projects()
+    if recent:
+        app.projects.open_project(recent[0])
+
+    window.show()
+    sys.exit(app.exec_())
+
+
+if __name__ == "__main__":
+    start()

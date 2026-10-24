@@ -65,6 +65,19 @@ class TestBuild(TestCase):
         record, _ = self.build(row(1, "12.00", "SHOP"), AccountType.CREDIT_CARD, sign_convention=SignConvention.NegativeIsExpense)
         self.assertEqual(Decimal("12.00"), record.amount)
 
+    def test_the_accounts_own_sign_convention_beats_its_type(self):
+        state = LedgerState().with_accounts([AccountRecord(
+            uuid4(), "Visa", AccountType.CREDIT_CARD, sign_convention=SignConvention.NegativeIsExpense)])
+        (account_id,) = state.accounts
+        self.assertEqual(Decimal("12.00"), TransactionSubject(account_id).build(state, row(1, "12.00", "SHOP")).amount)
+
+    def test_the_importers_convention_beats_the_accounts_own(self):
+        state = LedgerState().with_accounts([AccountRecord(
+            uuid4(), "Visa", AccountType.CREDIT_CARD, sign_convention=SignConvention.NegativeIsExpense)])
+        (account_id,) = state.accounts
+        subject = TransactionSubject(account_id, SignConvention.PositiveIsExpense)
+        self.assertEqual(Decimal("-12.00"), subject.build(state, row(1, "12.00", "SHOP")).amount)
+
     def test_zero_stays_plain_zero(self):
         self.assertEqual("0.00", str(self.build(row(1, "0.00", "X"), AccountType.CREDIT_CARD)[0].amount))
 

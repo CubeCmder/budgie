@@ -29,10 +29,17 @@ dev = [
     "pytest>=9.1.1",
 ]
 
-# The desktop entry point (budgie-ui) comes with the UI.
+[project.scripts]
+budgie-ui = "budgie.gui.app:start"
 
 [tool.hatch.build.targets.wheel]
 packages = ["budgie"]
 
 [tool.uv]
 required-environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
+
+# The ported Qt code keeps the old pages' style (untyped slots, Qt stubs); it is checked
+# strictly once each page has been reviewed. Everything else in the package is checked with --strict.
+[[tool.mypy.overrides]]
+module = "budgie.gui.*"
+ignore_errors = true

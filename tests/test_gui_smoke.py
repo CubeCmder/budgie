@@ -1,0 +1,347 @@
+"""The desktop UI, driven without a screen (Qt's offscreen platform): every page builds, shows the
+project, and every edit goes through the project so it is saved and can be undone.
+
+Nothing here opens a modal dialog: pages are driven through the same methods their buttons call.
+"""
+import os
+import tempfile
+import unittest
+from decimal import Decimal
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+try:
+    from PyQt5.QtCore import QEvent, QSettings
+    from PyQt5.QtWidgets import QApplication
+    HAVE_QT = True
+except ImportError:   # pragma: no cover
+    HAVE_QT = False
+
+from budgie.categorization import Categorization
+from budgie.project import ProjectFile
+from budgie.records.account import AccountRecord, AccountType
+from budgie.records.categories import CategoryLevel, CategoryRecord
+from budgie.records.person import PersonRecord
+from budgie.records.rules import KeywordSpec, RuleRecord
+
+STATEMENT = (
+    "Date,Description,Amount,Merchant\n"
+    "2026-01-02,TIM HORTONS #1,-4.50,Tim\n"
+    "2026-01-03,IGA EXTRA,-30.00,IGA\n"
+    "2026-01-04,MYSTERY SHOP,-9.99,\n"
+    "2026-01-05,PAYROLL DEPOSIT,1000.00,Boss\n"
+)
+
+pytestmark = pytest.mark.integration   # builds real windows: slower than the rest
+
+
+def flush() -> None:
+    """Run pending events, including widgets removed with deleteLater."""
+    QApplication.processEvents()
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    QApplication.processEvents()
+
+
+@unittest.skipUnless(HAVE_QT, "PyQt5 is not installed")
+class GuiCase(unittest.TestCase):
+    app = None
+
+    @classmethod
+    def setUpClass(cls):
+        from budgie.gui.app import BudgieApp
+        QSettings("Budgie", "Budgie").clear()
+        cls.app = BudgieApp.instance() or BudgieApp([])
+
+    def setUp(self):
+        from budgie.gui.app import MainWindow
+        QSettings("Budgie", "Budgie").clear()
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.projects = self.app.projects
+        self.addCleanup(self.projects.close_project)
+        self.window = MainWindow()
+        self.addCleanup(self.window.close)
+        self.csv = Path(self.folder.name) / "statement.csv"
+        self.csv.write_text(STATEMENT, encoding="utf-8")
+
+    def open_project(self):
+        assert self.projects.new_project(Path(self.folder.name) / "test.budgie"), self.projects.last_error
+
+    def seed(self):
+        """A project with a person, an account, categories with a rule, and the statement imported."""
+        from budgie.gui.import_flow import build_preview
+        from budgie.readers.parsed import ColumnMapping
+        self.open_project()
+        self.person = PersonRecord(uuid4(), "Alex", "#1D9E75")
+        self.account = AccountRecord(uuid4(), "Main", AccountType.CHECKING, owner_id=self.person.id)
+        self.expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
+        self.income = CategoryRecord(uuid4(), "Income", CategoryLevel.One)
+        self.food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, self.expense.id)
+        self.coffee = CategoryRecord(uuid4(), "Coffee", CategoryLevel.Three, self.food.id)
+        self.pay = CategoryRecord(uuid4(), "Employment", CategoryLevel.Two, self.income.id)
+        self.rule = RuleRecord(uuid4(), self.coffee.id, KeywordSpec("tim hortons"))
+        self.projects.apply(
+            lambda s: s.with_persons([self.person]).with_accounts([self.account])
+            .with_categories([self.expense, self.income, self.food, self.coffee, self.pay]).with_rules([self.rule]),
+            "Seed")
+        layout = ColumnMapping(date="Date", amount="Amount", description="Description", merchant="Merchant")
+        preview = build_preview(self.projects.state, self.account.id, self.csv, layout)
+        self.projects.apply(preview.plan.verdict(), "Import")
+
+    def page(self, name):
+        return self.window._pages[name]
+
+
+class TestShell(GuiCase):
+    def test_every_page_builds_and_shows_without_a_project(self):
+        for index in range(self.window.stack.count()):
+            self.window._switch_page(index)
+            flush()
+        self.assertEqual("Budgie", self.window.windowTitle())
+
+    def test_the_title_follows_the_project(self):
+        self.open_project()
+        self.assertEqual("Budgie — test", self.window.windowTitle())
+        self.projects.close_project()
+        self.assertEqual("Budgie", self.window.windowTitle())
+
+    def test_every_page_shows_a_seeded_project(self):
+        self.seed()
+        for index in range(self.window.stack.count()):
+            self.window._switch_page(index)
+            flush()
+        self.assertIn("4 transactions", self.page("Transactions")._subtitle.text())
+        self.assertIn("1 persons · 1 accounts", self.page("Accounts & Persons")._subtitle.text())
+        self.assertIn("2 categories · 1 subcategories", self.page("Categories")._subtitle.text())
+        self.assertIn("4 transactions", self.page("Dashboard")._subtitle.text())
+
+
+class TestUndo(GuiCase):
+    def test_ctrl_z_undoes_and_redo_redoes_the_last_change(self):
+        self.seed()
+        before = len(self.projects.state.transactions)
+        self.page("Transactions")._edit(lambda s: s.without_transactions([next(iter(s.transactions))]), "Delete one")
+        self.assertEqual(before - 1, len(self.projects.state.transactions))
+        self.window._undo()
+        self.assertEqual(before, len(self.projects.state.transactions))
+        self.window._redo()
+        self.assertEqual(before - 1, len(self.projects.state.transactions))
+
+    def test_undo_with_nothing_to_undo_or_no_project_does_nothing(self):
+        self.window._undo()      # no project
+        self.open_project()
+        self.window._undo()      # nothing done yet
+        self.window._redo()
+        self.assertEqual(0, len(self.projects.state.transactions))
+
+    def test_every_change_is_saved_and_reopens(self):
+        self.seed()
+        path = self.projects.path
+        _, state = ProjectFile.open(path)
+        self.assertEqual(4, len(state.transactions))
+        self.window._undo()      # undo the import
+        _, state = ProjectFile.open(path)
+        self.assertEqual(0, len(state.transactions))
+
+
+class TestTransactionsPage(GuiCase):
+    def test_categorizing_by_hand_is_manual_and_clearing_removes_it(self):
+        self.seed()
+        page = self.page("Transactions")
+        target = next(r for r in page._all_rows if r.txn.description == "IGA EXTRA")
+        page._picker_pending = [target.id]
+        page._on_picker_chosen(self.coffee.id)
+        assignment = self.projects.state.categorizations[target.id]
+        self.assertEqual((self.coffee.id, True), (assignment.target_id, assignment.source.is_manual))
+        page._picker_pending = [target.id]
+        page._on_picker_chosen(None)
+        self.assertNotIn(target.id, self.projects.state.categorizations)
+
+    def test_search_filters_the_visible_rows(self):
+        self.seed()
+        page = self.page("Transactions")
+        self.assertEqual(4, len(page._visible))
+        page._panel._search.setText("iga")
+        flush()
+        self.assertEqual(["IGA EXTRA"], [r.txn.description for r in page._visible])
+
+    def test_the_amount_filter_keeps_both_extremes(self):
+        self.seed()
+        page = self.page("Transactions")
+        self.assertEqual(4, len(page._visible))   # the slider starts at the smallest and the largest amount
+
+    def test_delete_is_one_undoable_change(self):
+        self.seed()
+        page = self.page("Transactions")
+        row = page._visible[0]
+        page._edit(lambda s: s.without_transactions([row.id]), "Delete")
+        self.assertEqual(3, len(self.projects.state.transactions))
+
+    def test_edit_keeps_the_categorization(self):
+        from dataclasses import replace
+        self.seed()
+        page = self.page("Transactions")
+        row = next(r for r in page._all_rows if r.txn.description == "IGA EXTRA")
+        self.projects.apply(lambda s: s.with_categorizations({row.id: Categorization(self.coffee.id)}))
+        edited = replace(row.txn, description="IGA EXTRA FOODS")
+        page._edit(lambda s: s.with_transactions([edited]), "Edit")
+        self.assertIn(row.id, self.projects.state.categorizations)
+        self.assertEqual("IGA EXTRA FOODS", self.projects.state.transactions[row.id].description)
+
+    def test_a_large_list_is_drawn_in_pages(self):
+        self.seed()
+        page = self.page("Transactions")
+        self.assertEqual(4, len(page._cards))
+        self.assertLess(page._PAGE, 10_000)
+
+
+class TestCategoriesPage(GuiCase):
+    def test_selecting_each_kind_of_node_draws_its_detail(self):
+        self.seed()
+        page = self.page("Categories")
+        for selection in (("cat", self.food.id), ("sub", self.coffee.id), ("uncat", None)):
+            page._select(selection)
+            flush()
+        self.assertEqual(("uncat", None), page._selection)
+
+    def test_the_rule_hits_are_counted_live(self):
+        self.seed()
+        page = self.page("Categories")
+        page._select(("sub", self.coffee.id))
+        flush()
+        from budgie.gui.category_ops import rule_matches
+        result = rule_matches(self.projects.state, page._rules_of(self.coffee.id))
+        self.assertEqual((1,), result.hits)
+
+    def test_a_deleted_selection_clears_itself(self):
+        self.seed()
+        page = self.page("Categories")
+        page._select(("sub", self.coffee.id))
+        self.projects.apply(lambda s: s.without_categories([self.coffee.id]), "Delete")
+        flush()
+        self.assertIsNone(page._selection)
+
+    def test_deleting_a_category_keeps_its_rules_detached(self):
+        self.seed()
+        self.projects.apply(lambda s: s.without_categories([self.coffee.id]), "Delete")
+        self.assertIn(self.rule.id, self.projects.state.rules)
+
+    def test_rename_and_add_rule_are_changes(self):
+        self.seed()
+        page = self.page("Categories")
+        page._select(("sub", self.coffee.id))
+        page._rename(self.coffee, "Cafe")
+        self.assertEqual("Cafe", self.projects.state.categories[self.coffee.id].name)
+        page._edit(lambda s: s.with_rules([RuleRecord(uuid4(), self.coffee.id, KeywordSpec("starbucks"))]), "Add rule")
+        self.assertEqual(2, len(page._rules_of(self.coffee.id)))
+        self.window._undo()
+        self.assertEqual(1, len(page._rules_of(self.coffee.id)))
+
+
+class TestAccountsPage(GuiCase):
+    def test_balances_and_counts_come_from_the_transactions(self):
+        self.seed()
+        page = self.page("Accounts & Persons")
+        self.assertEqual(Decimal("955.51"), page._balances[self.account.id])
+        self.assertEqual(4, page._activity[self.account.id][0])
+
+    def test_a_person_added_through_the_page_appears(self):
+        self.seed()
+        page = self.page("Accounts & Persons")
+        person = PersonRecord(uuid4(), "Sam", "#7F77DD")
+        page._edit(lambda s: s.with_persons([person]), "Add person")
+        self.assertEqual(2, len(page._persons()))
+
+    def test_name_checks_ignore_case(self):
+        from budgie.gui.accounts_page import AccountsPage
+        self.seed()
+        page = self.page("Accounts & Persons")
+        self.assertTrue(AccountsPage._name_taken("alex", page._persons()))
+        self.assertFalse(AccountsPage._name_taken("alex", page._persons(), keep=self.person))
+
+
+class TestDashboard(GuiCase):
+    def test_the_stat_cards_add_up_the_rows(self):
+        self.seed()
+        self.projects.apply(lambda s: s.with_categorizations(
+            {t.id: Categorization(self.pay.id) for t in s.transactions.values() if t.amount > 0}), "Pay")
+        flush()
+        page = self.page("Dashboard")
+        self.assertEqual("$1,000", page._stat_income._value.text())
+        self.assertEqual("$44", page._stat_expenses._value.text())   # 4.50 + 30 + 9.99, a magnitude, to the dollar
+        self.assertIn("4 transactions", page._subtitle.text())
+
+    def test_drilling_into_a_pie_slice_and_back(self):
+        self.seed()
+        self.projects.apply(lambda s: s.with_categorizations(
+            {t.id: Categorization(self.coffee.id) for t in s.transactions.values() if t.amount < 0}), "Cats")
+        flush()
+        card = self.page("Dashboard")._pie_card
+        self.assertEqual(["Food"], [s.label for s in card._slices])
+        card._on_slice(0)
+        self.assertEqual(["Coffee"], [s.label for s in card._slices])
+        card._go_up()
+        self.assertEqual(["Food"], [s.label for s in card._slices])
+
+
+class TestImportWizard(GuiCase):
+    def test_the_wizard_imports_the_statement_and_remembers_the_mapping(self):
+        from budgie.gui.import_wizard import ImportWizard
+        self.open_project()
+        account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
+        self.projects.apply(lambda s: s.with_accounts([account]), "Account")
+        wizard = ImportWizard(path=str(self.csv))
+        self.assertEqual("4 rows · 4 new", wizard._status.text().split("\n")[0])
+        self.assertTrue(wizard._next_btn.isEnabled())
+        wizard._go_next()          # the confirm step
+        wizard._go_next()          # Import
+        self.assertEqual(4, wizard.imported_count)
+        self.assertEqual(4, len(self.projects.state.transactions))
+        self.window._undo()
+        self.assertEqual(0, len(self.projects.state.transactions))
+
+    def test_a_reimport_is_held_back_until_the_user_releases_it(self):
+        from budgie.gui.import_wizard import ImportWizard
+        self.seed()
+        wizard = ImportWizard(path=str(self.csv))
+        self.assertIn("4 held back", wizard._status.text())
+        wizard._go_next()
+        self.assertEqual(1, len(wizard._run_checks))
+        wizard._go_next()          # Import with the run unticked: nothing is added
+        self.assertEqual(4, len(self.projects.state.transactions))
+        wizard = ImportWizard(path=str(self.csv))
+        wizard._go_next()
+        wizard._run_checks[0][0].setChecked(True)
+        wizard._go_next()
+        self.assertEqual(8, len(self.projects.state.transactions))
+
+    def test_a_wrong_mapping_disables_continue_and_explains(self):
+        from budgie.gui.import_wizard import ImportWizard
+        self.seed()
+        wizard = ImportWizard(path=str(self.csv))
+        wizard._map_combos["amount"].setCurrentText("Date")   # not an amount: every row has an issue
+        self.assertFalse(wizard._next_btn.isEnabled())
+
+
+class TestAutoCategorize(GuiCase):
+    def test_the_preview_lists_what_would_change_and_commit_applies_it(self):
+        from budgie.categorizer import categorize
+        from budgie.gui.categorize_preview import proposed_changes
+        self.seed()
+        preview = self.projects.preview(categorize(self.projects.state, label="Auto-categorize"))
+        changes = proposed_changes(preview)
+        self.assertEqual(["TIM HORTONS #1"], [c.description for c in changes])
+        self.assertEqual(("Uncategorized", "Expense > Food > Coffee"), (changes[0].current, changes[0].proposed))
+        self.assertEqual(0, len(self.projects.state.categorizations))      # nothing applied yet
+        self.projects.commit(preview)
+        self.assertEqual(1, len(self.projects.state.categorizations))
+        self.window._undo()
+        self.assertEqual(0, len(self.projects.state.categorizations))
+
+
+if __name__ == "__main__":
+    unittest.main()

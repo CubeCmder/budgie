@@ -1,0 +1,1508 @@
+"""
+budgie/gui/transactions_page.py
+
+Transactions working view: animated filter panel, card list with
+multi-select and a context menu, sort/density toggles, auto-categorize.
+
+Layout (left to right): filter panel | content column, where the content
+column stacks the topbar (title + actions), a subheader (live count +
+sort/density icon toggles), and the scrollable card list.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Callable, Optional
+from uuid import uuid4
+
+from PyQt5.QtWidgets import (
+    QWidget,
+    QFrame,
+    QVBoxLayout,
+    QHBoxLayout,
+    QFormLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QToolButton,
+    QCheckBox,
+    QComboBox,
+    QDateEdit,
+    QDoubleSpinBox,
+    QDialog,
+    QScrollArea,
+    QSizePolicy,
+    QMenu,
+    QActionGroup,
+    QMessageBox,
+    QGraphicsOpacityEffect,
+    QApplication,
+)
+from PyQt5.QtCore import (
+    Qt, QSize, QDate, QPropertyAnimation, QEasingCurve,
+    QParallelAnimationGroup, QVariantAnimation, QAbstractAnimation, pyqtSignal,
+)
+from PyQt5.QtGui import QPixmap, QPainter, QColor, QFont, QFontMetrics, QCursor
+
+from budgie.categorization import Categorization
+from budgie.gui.app import BudgieApp
+from budgie.gui.category_picker import CategoryPicker
+from budgie.gui.menus import ShadowLessQMenu
+from budgie.gui.rows import CategoryGroup, CategoryView, Row, build_rows
+from budgie.gui.style import painted_icon
+from budgie.ids import CategoryId, TransactionId
+from budgie.records.account import AccountRecord
+from budgie.records.categories import CategoryType
+from budgie.records.transaction import TransactionRecord
+from budgie.state import LedgerState
+from budgie.timeutil import as_utc
+
+
+# A row (transaction + account + categorization) and its classification live in budgie.gui.rows.
+_Row = Row
+
+_TYPE_LETTER = {
+    CategoryType.Income:   "I",
+    CategoryType.Expense:  "E",
+    CategoryType.Savings:  "S",
+    CategoryType.Transfer: "T",
+}
+
+_bubble_cache: dict[tuple[str, int], QPixmap] = {}
+
+
+def _type_bubble(cat_type: Optional[CategoryType], px: int = 24) -> QPixmap:
+    """Colored rounded-square bubble carrying the category-type initial."""
+    p = BudgieApp.instance().palette
+    colors = {
+        CategoryType.Income:   p.income,
+        CategoryType.Expense:  p.expense,
+        CategoryType.Savings:  p.savings,
+        CategoryType.Transfer: p.transfer,
+    }
+    color = colors.get(cat_type, p.amber)
+    letter = _TYPE_LETTER.get(cat_type, "?")
+
+    key = (color + letter, px)
+    cached = _bubble_cache.get(key)
+    if cached is not None:
+        return cached
+
+    scale = 2
+    pixmap = QPixmap(px * scale, px * scale)
+    pixmap.setDevicePixelRatio(scale)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    bg = QColor(color)
+    bg.setAlpha(36)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(bg)
+    painter.drawRoundedRect(0, 0, px, px, px * 0.3, px * 0.3)
+    font = QFont(BudgieApp.instance().typo.family)
+    font.setPixelSize(int(px * 0.52))
+    font.setWeight(QFont.DemiBold)
+    painter.setFont(font)
+    painter.setPen(QColor(color))
+    painter.drawText(0, 0, px, px, Qt.AlignCenter, letter)
+    painter.end()
+    _bubble_cache[key] = pixmap
+    return pixmap
+
+
+# ── Small display widgets ──────────────────────────────────────────────────────
+
+class _ElideLabel(QLabel):
+    """QLabel that elides its text on the right to fit the available width."""
+
+    def __init__(self, text: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._full = text
+        self.setText(text)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.setMinimumWidth(60)
+
+    def resizeEvent(self, event) -> None:
+        metrics = QFontMetrics(self.font())
+        self.setText(metrics.elidedText(self._full, Qt.ElideRight, self.width()))
+        super().resizeEvent(event)
+
+
+class _DotTag(QWidget):
+    """Colored dot + small muted label (account identity, merchant, status)."""
+
+    def __init__(self, text: str, color: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        app = BudgieApp.instance()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        dot = QLabel("●")
+        dot.setStyleSheet(f"color: {color}; font-size: {app.typo.size_xs - 1}pt;")
+        layout.addWidget(dot)
+        lbl = QLabel(text)
+        lbl.setStyleSheet(
+            f"color: {app.palette.text_muted}; font-size: {app.typo.size_sm}pt;"
+        )
+        layout.addWidget(lbl)
+
+
+class _CategoryPill(QLabel):
+    """
+    The card's category pill; clicking it opens the category picker directly.
+
+    Accepts the press so it doesn't double as a card-selection click.
+    """
+
+    clicked = pyqtSignal()
+
+    def __init__(self, text: str, categorized: bool, parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.setProperty("role", "pill" if categorized else "pill-empty")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Change category")
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            event.accept()
+            self.clicked.emit()
+            return
+        super().mousePressEvent(event)
+
+
+# ── Transaction card ───────────────────────────────────────────────────────────
+
+class TransactionCard(QFrame):
+    """
+    One transaction rendered as a bordered card.
+
+    Signals
+    -------
+    pressed : pyqtSignal(object, object)
+        (card, mouse event) on left/right press — the page owns selection.
+    checkToggled : pyqtSignal(object, bool)
+        Checkbox toggled by the user.
+    editRequested : pyqtSignal(object)
+        Hover edit icon clicked — opens the transaction editor.
+    categorizeRequested : pyqtSignal(object)
+        Category pill clicked — opens the category picker.
+    """
+
+    pressed = pyqtSignal(object, object)
+    checkToggled = pyqtSignal(object, bool)
+    editRequested = pyqtSignal(object)
+    categorizeRequested = pyqtSignal(object)
+
+    def __init__(self, row: Row, compact: bool, show_account: bool,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.row = row
+        self.index = -1   # visible-list position, set by the page
+        self.setProperty("role", "txn-card")
+        self.setProperty("review", "true" if row.needs_review else "false")
+        self.setProperty("selected", "false")
+        self.setCursor(Qt.PointingHandCursor)
+
+        app = BudgieApp.instance()
+        p = app.palette
+        t = app.typo
+        s = app.sizing
+        txn = row.txn
+
+        v_pad = 4 if compact else 8
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(10, v_pad, 12, v_pad)
+        outer.setSpacing(2 if compact else 4)
+
+        # ── Row 1 ────────────────────────────────────────────────────────────
+        row1 = QHBoxLayout()
+        row1.setSpacing(s.spacing_sm)
+
+        self._check = QCheckBox()
+        self._check.toggled.connect(self._on_check)
+        row1.addWidget(self._check)
+
+        bubble = QLabel()
+        bubble_px = 20 if compact else 24
+        bubble.setPixmap(_type_bubble(row.cat_type, bubble_px))
+        row1.addWidget(bubble)
+
+        desc = _ElideLabel(txn.description)
+        desc.setStyleSheet(
+            f"color: {p.text_primary}; font-size: {t.size_body}pt;"
+        )
+        row1.addWidget(desc, stretch=1)
+
+        pill = _CategoryPill(row.pill_text, row.is_categorized)
+        pill.clicked.connect(lambda: self.categorizeRequested.emit(self))
+        row1.addWidget(pill)
+
+        badge_role, badge_text = row.badge
+        badge = QLabel(badge_text)
+        badge.setProperty("role", badge_role)
+        row1.addWidget(badge)
+
+        date_lbl = QLabel(txn.date.strftime("%b %d, %Y"))
+        date_lbl.setStyleSheet(f"color: {p.text_muted}; font-size: {t.size_sm}pt;")
+        date_lbl.setFixedWidth(78)
+        date_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        row1.addWidget(date_lbl)
+
+        sign = "-" if txn.amount < 0 else "+"
+        amount_lbl = QLabel(f"{sign}${abs(txn.amount):,.2f}")
+        amount_lbl.setStyleSheet(
+            f"color: {p.signed_amount_color(float(txn.amount))};"
+            f" font-size: {t.size_md}pt; font-weight: 700;"
+        )
+        amount_lbl.setFixedWidth(92)
+        amount_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        row1.addWidget(amount_lbl)
+
+        edit_btn = QToolButton()
+        edit_btn.setProperty("role", "tool")
+        edit_btn.setIcon(painted_icon("pencil", p.text_muted))
+        edit_btn.setIconSize(QSize(14, 14))
+        edit_btn.setCursor(Qt.PointingHandCursor)
+        edit_btn.setToolTip("Edit transaction…")
+        edit_btn.clicked.connect(lambda: self.editRequested.emit(self))
+        edit_btn.hide()
+        policy = edit_btn.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        edit_btn.setSizePolicy(policy)
+        row1.addWidget(edit_btn)
+        self._edit_btn = edit_btn
+
+        outer.addLayout(row1)
+
+        # ── Row 2 (conditional dot-tags) ─────────────────────────────────────
+        tags: list[_DotTag] = []
+        if show_account:
+            tags.append(_DotTag(row.account.name, p.account_color(row.account.type.value)))
+        if txn.merchant:
+            tags.append(_DotTag(txn.merchant, p.text_hint))
+        if tags:
+            row2 = QHBoxLayout()
+            row2.setContentsMargins(52 if not compact else 48, 0, 0, 0)
+            row2.setSpacing(s.spacing_md)
+            for tag in tags:
+                row2.addWidget(tag)
+            row2.addStretch()
+            outer.addLayout(row2)
+
+    # ── Selection state ──────────────────────────────────────────────────────
+
+    def set_selected(self, selected: bool) -> None:
+        """Update the selection visual and sync the checkbox silently."""
+        self.setProperty("selected", "true" if selected else "false")
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self._check.blockSignals(True)
+        self._check.setChecked(selected)
+        self._check.blockSignals(False)
+
+    def _on_check(self, checked: bool) -> None:
+        self.checkToggled.emit(self, checked)
+
+    # ── Events ───────────────────────────────────────────────────────────────
+
+    def mousePressEvent(self, event) -> None:
+        self.pressed.emit(self, event)
+        super().mousePressEvent(event)
+
+    def enterEvent(self, event) -> None:
+        self._edit_btn.show()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._edit_btn.hide()
+        super().leaveEvent(event)
+
+
+# ── Filter widgets ─────────────────────────────────────────────────────────────
+
+class _CheckList(QWidget):
+    """
+    Vertical checkbox list with optional colored dots and muted counts.
+
+    Items are ``(key, label, dot_color | None, count | None)``. Check state
+    is preserved by key across ``set_items`` calls.
+    """
+
+    changed = pyqtSignal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(0, 2, 0, 2)
+        self._layout.setSpacing(2)
+        self._rows: list[tuple[object, QCheckBox]] = []
+
+    def set_items(self, items: list[tuple]) -> None:
+        prev = {key: cb.isChecked() for key, cb in self._rows}
+        while self._layout.count():
+            item = self._layout.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+        self._rows = []
+
+        app = BudgieApp.instance()
+        for key, label, dot_color, count in items:
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(6)
+
+            checkbox = QCheckBox(label)
+            checkbox.setChecked(prev.get(key, True))
+            checkbox.toggled.connect(lambda _: self.changed.emit())
+            row_layout.addWidget(checkbox)
+
+            if dot_color:
+                dot = QLabel("●")
+                dot.setStyleSheet(
+                    f"color: {dot_color}; font-size: {app.typo.size_xs - 1}pt;"
+                )
+                row_layout.addWidget(dot)
+            row_layout.addStretch()
+
+            if count is not None:
+                count_lbl = QLabel(str(count))
+                count_lbl.setStyleSheet(
+                    f"color: {app.palette.text_hint};"
+                    f" font-size: {app.typo.size_sm}pt;"
+                )
+                row_layout.addWidget(count_lbl)
+
+            self._layout.addWidget(row)
+            self._rows.append((key, checkbox))
+
+    def checked_keys(self) -> set:
+        return {key for key, cb in self._rows if cb.isChecked()}
+
+    def check_only(self, key) -> None:
+        """Check exactly the row matching ``key``, unchecking every other."""
+        self.check_keys({key})
+
+    def check_keys(self, keys: set) -> None:
+        """Check exactly the rows whose key is in ``keys``, unchecking the rest."""
+        for k, cb in self._rows:
+            cb.blockSignals(True)
+            cb.setChecked(k in keys)
+            cb.blockSignals(False)
+        self.changed.emit()
+
+    def all_checked(self) -> bool:
+        return all(cb.isChecked() for _, cb in self._rows)
+
+    def set_all(self, checked: bool) -> None:
+        for _, cb in self._rows:
+            cb.blockSignals(True)
+            cb.setChecked(checked)
+            cb.blockSignals(False)
+        self.changed.emit()
+
+
+class _RangeSlider(QWidget):
+    """
+    Custom-painted dual-handle range slider.
+
+    Flat gray track, accent fill between the handles, white handles with an
+    accent border. Emits ``changed`` live while dragging.
+    """
+
+    changed = pyqtSignal()
+
+    _MARGIN = 9
+    _HANDLE_R = 7
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedHeight(26)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._lo_bound = 0.0
+        self._hi_bound = 1.0
+        self._lo = 0.0
+        self._hi = 1.0
+        self._drag: Optional[int] = None   # 0 = low handle, 1 = high handle
+
+    def set_bounds(self, lo: float, hi: float) -> None:
+        """Reset bounds and snap both handles to the extremes."""
+        if hi <= lo:
+            hi = lo + 1.0
+        self._lo_bound, self._hi_bound = lo, hi
+        self._lo, self._hi = lo, hi
+        self.update()
+
+    def values(self) -> tuple[float, float]:
+        return self._lo, self._hi
+
+    def reset(self) -> None:
+        self._lo, self._hi = self._lo_bound, self._hi_bound
+        self.update()
+
+    # ── Coordinate mapping ───────────────────────────────────────────────────
+
+    def _x_for(self, value: float) -> float:
+        span = self._hi_bound - self._lo_bound
+        usable = self.width() - 2 * self._MARGIN
+        return self._MARGIN + (value - self._lo_bound) / span * usable
+
+    def _value_for(self, x: float) -> float:
+        span = self._hi_bound - self._lo_bound
+        usable = max(1, self.width() - 2 * self._MARGIN)
+        frac = min(1.0, max(0.0, (x - self._MARGIN) / usable))
+        return self._lo_bound + frac * span
+
+    # ── Painting ─────────────────────────────────────────────────────────────
+
+    def paintEvent(self, event) -> None:
+        p = BudgieApp.instance().palette
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        cy = self.height() / 2
+
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(p.border))
+        painter.drawRoundedRect(
+            self._MARGIN, int(cy - 2), self.width() - 2 * self._MARGIN, 4, 2, 2
+        )
+
+        x_lo, x_hi = self._x_for(self._lo), self._x_for(self._hi)
+        painter.setBrush(QColor(p.accent))
+        painter.drawRoundedRect(int(x_lo), int(cy - 2), int(x_hi - x_lo), 4, 2, 2)
+
+        painter.setBrush(QColor("#FFFFFF"))
+        pen = painter.pen()
+        for x in (x_lo, x_hi):
+            painter.setPen(QColor(p.accent))
+            painter.drawEllipse(
+                int(x - self._HANDLE_R), int(cy - self._HANDLE_R),
+                2 * self._HANDLE_R, 2 * self._HANDLE_R,
+            )
+        painter.end()
+
+    # ── Mouse interaction ────────────────────────────────────────────────────
+
+    def mousePressEvent(self, event) -> None:
+        x = event.pos().x()
+        # Grab whichever handle is nearer to the click.
+        self._drag = 0 if abs(x - self._x_for(self._lo)) <= abs(x - self._x_for(self._hi)) else 1
+        self.mouseMoveEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._drag is None:
+            return
+        value = self._value_for(event.pos().x())
+        if self._drag == 0:
+            self._lo = min(value, self._hi)
+        else:
+            self._hi = max(value, self._lo)
+        self.update()
+        self.changed.emit()
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._drag = None
+
+
+@dataclass
+class FilterState:
+    """Snapshot of every filter dimension, read by the page's matcher."""
+    search: str = ""
+    date_from: Optional[datetime] = None   # timezone-aware (UTC), like the transactions' dates
+    date_to: Optional[datetime] = None
+    persons: Optional[set] = None      # None = no filtering on this dimension
+    accounts: Optional[set] = None
+    statuses: Optional[set] = None
+    amount: Optional[tuple[float, float]] = None
+    categories: Optional[set] = None
+
+
+def matches_filter_state(row: Row, state: FilterState) -> bool:
+    """
+    Test one row against a filter snapshot.
+
+    Module-level so pages sharing ``FilterPanel`` (Transactions, Dashboard)
+    apply identical semantics.
+
+    Parameters
+    ----------
+    row : Row
+        Transaction paired with its owning account and categorization.
+    state : FilterState
+        Snapshot from ``FilterPanel.state()``.
+
+    Returns
+    -------
+    bool
+        ``True`` when the row passes every active dimension.
+    """
+    txn = row.txn
+    if state.search:
+        haystack = f"{txn.description} {txn.merchant}".lower()
+        if state.search not in haystack:
+            return False
+    if state.date_from and txn.date < state.date_from:
+        return False
+    if state.date_to and txn.date > state.date_to:
+        return False
+    if state.persons is not None and row.account.owner_id not in state.persons:
+        return False
+    if state.accounts is not None and row.account.name not in state.accounts:
+        return False
+    if state.statuses is not None and not (row.status_classes & state.statuses):
+        return False
+    if state.amount is not None:
+        lo, hi = state.amount
+        # Floats on both sides: the slider's bounds are floats, and a Decimal compares exactly against them.
+        if not (lo <= float(txn.amount) <= hi):
+            return False
+    if state.categories is not None and row.category_key not in state.categories:
+        return False
+    return True
+
+
+class FilterPanel(QFrame):
+    """
+    280px filter panel: search, date range, persons, accounts, status,
+    amount range, categories, and a reset link.
+
+    Emits ``changed`` whenever any control moves; the page re-filters.
+    """
+
+    changed = pyqtSignal()
+
+    WIDTH = 280
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setProperty("role", "filter-panel")
+        self.setFixedWidth(self.WIDTH)
+
+        app = BudgieApp.instance()
+        p = app.palette
+        s = app.sizing
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # Type-scoped: covers this scroll and the nested categories scroll
+        # without cascading a `*` background over the panel's controls.
+        scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(s.spacing_md, s.spacing_sm, s.spacing_md, s.spacing_md)
+        layout.setSpacing(2)
+        scroll.setWidget(body)
+        outer.addWidget(scroll)
+
+        def section(title: str) -> None:
+            lbl = QLabel(title.upper())
+            lbl.setProperty("role", "filter-section")
+            layout.addWidget(lbl)
+
+        # Search
+        section("Search")
+        self._search = QLineEdit()
+        self._search.setPlaceholderText("Description or merchant…")
+        self._search.setClearButtonEnabled(True)
+        self._search.textChanged.connect(lambda _: self.changed.emit())
+        layout.addWidget(self._search)
+
+        # Date range
+        section("Date")
+        date_row = QHBoxLayout()
+        date_row.setSpacing(6)
+        self._date_from = QDateEdit()
+        self._date_to = QDateEdit()
+        for edit in (self._date_from, self._date_to):
+            edit.setCalendarPopup(True)
+            edit.setDisplayFormat("yyyy-MM-dd")
+            edit.dateChanged.connect(lambda _: self.changed.emit())
+        date_row.addWidget(self._date_from)
+        to_lbl = QLabel("to")
+        to_lbl.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+        to_lbl.setStyleSheet(f"color: {p.text_muted};")
+        date_row.addWidget(to_lbl)
+        date_row.addWidget(self._date_to)
+        layout.addLayout(date_row)
+
+        # Persons
+        section("Persons")
+        self._persons = _CheckList()
+        self._persons.changed.connect(self.changed)
+        layout.addWidget(self._persons)
+
+        # Accounts
+        section("Accounts")
+        self._accounts = _CheckList()
+        self._accounts.changed.connect(self.changed)
+        layout.addWidget(self._accounts)
+
+        # Status
+        section("Status")
+        self._status = _CheckList()
+        self._status.changed.connect(self.changed)
+        self._status.set_items([
+            ("auto",   "Auto-categorized", p.income, None),
+            ("manual", "Manual",           p.accent, None),
+            ("review", "Needs review",     p.amber, None),
+        ])
+        layout.addWidget(self._status)
+
+        # Amount
+        section("Amount")
+        self._amount_lbl = QLabel("")
+        self._amount_lbl.setStyleSheet(
+            f"color: {p.text_muted}; font-size: {app.typo.size_sm}pt;"
+        )
+        layout.addWidget(self._amount_lbl)
+        self._amount = _RangeSlider()
+        self._amount.changed.connect(self._on_amount_changed)
+        layout.addWidget(self._amount)
+
+        # Categories, with All / None ghost mini-buttons
+        cat_header = QHBoxLayout()
+        cat_lbl = QLabel("CATEGORIES")
+        cat_lbl.setProperty("role", "filter-section")
+        cat_header.addWidget(cat_lbl)
+        cat_header.addStretch()
+        all_btn = QPushButton("All")
+        none_btn = QPushButton("None")
+        for btn, value in ((all_btn, True), (none_btn, False)):
+            btn.setProperty("role", "ghost")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _, v=value: self._categories.set_all(v))
+        cat_header.addWidget(all_btn)
+        cat_header.addWidget(none_btn)
+        layout.addLayout(cat_header)
+
+        self._categories = _CheckList()
+        self._categories.changed.connect(self.changed)
+        cat_scroll = QScrollArea()
+        cat_scroll.setWidgetResizable(True)
+        cat_scroll.setFrameShape(QFrame.NoFrame)
+        cat_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        cat_scroll.setMaximumHeight(180)
+        cat_scroll.setWidget(self._categories)
+        layout.addWidget(cat_scroll)
+
+        layout.addSpacing(s.spacing_md)
+        reset = QPushButton("Reset all filters")
+        reset.setProperty("role", "ghost")
+        reset.setCursor(Qt.PointingHandCursor)
+        reset.clicked.connect(self.reset)
+        layout.addWidget(reset, alignment=Qt.AlignLeft)
+        layout.addStretch()
+
+        self._date_span: Optional[tuple[QDate, QDate]] = None
+
+    # =========================================================================
+    # Data / state
+    # =========================================================================
+
+    def set_data(self, rows: list[Row], persons: list, categories: list[CategoryGroup]) -> None:
+        """
+        Rebuild data-driven sections (persons, accounts, categories, spans)
+        from the loaded rows. Check states are preserved by key.
+        """
+        # Date and amount spans
+        if rows:
+            dates = [r.txn.date for r in rows]
+            lo_d = min(dates).date()
+            hi_d = max(dates).date()
+            span = (QDate(lo_d.year, lo_d.month, lo_d.day),
+                    QDate(hi_d.year, hi_d.month, hi_d.day))
+            amounts = [float(r.txn.amount) for r in rows]
+            self._amount.set_bounds(min(amounts), max(amounts))
+        else:
+            today = QDate.currentDate()
+            span = (today, today)
+            self._amount.set_bounds(0.0, 1.0)
+        self._date_span = span
+        for edit, date in ((self._date_from, span[0]), (self._date_to, span[1])):
+            edit.blockSignals(True)
+            edit.setDate(date)
+            edit.blockSignals(False)
+        self._update_amount_label()
+
+        # Persons: one row per person, plus Unassigned when needed
+        p = BudgieApp.instance().palette
+        person_counts: dict = {}
+        for row in rows:
+            person_counts[row.account.owner_id] = person_counts.get(row.account.owner_id, 0) + 1
+        person_items = [
+            (person.id, person.name, None, person_counts.get(person.id, 0))
+            for person in persons
+        ]
+        if None in person_counts:
+            person_items.append((None, "Unassigned", None, person_counts[None]))
+        self._persons.set_items(person_items)
+
+        # Accounts (keyed by name; dot color follows account type)
+        account_counts: dict = {}
+        account_by_name: dict = {}
+        for row in rows:
+            account_counts[row.account.name] = account_counts.get(row.account.name, 0) + 1
+            account_by_name[row.account.name] = row.account
+        self._accounts.set_items([
+            (name, name, p.account_color(acct.type.value), account_counts[name])
+            for name, acct in sorted(account_by_name.items())
+        ])
+
+        # Categories: Uncategorized, each Category, plus type-level buckets
+        key_counts: dict = {}
+        for row in rows:
+            key = row.category_key
+            key_counts[key] = key_counts.get(key, 0) + 1
+        items = [("uncat", "Uncategorized", p.amber, key_counts.get("uncat", 0))]
+        for cat in categories:
+            key = ("cat", cat.id)
+            items.append((key, cat.name, None, key_counts.get(key, 0)))
+        for cat_type in CategoryType:
+            key = ("type", cat_type.value)
+            if key in key_counts:
+                items.append((key, f"{cat_type.value} (type-level)", None, key_counts[key]))
+        self._categories.set_items(items)
+
+    def state(self) -> FilterState:
+        """Return the current filter snapshot for the page's matcher."""
+        date_from = self._date_from.date()
+        date_to = self._date_to.date()
+        return FilterState(
+            search=self._search.text().strip().lower(),
+            date_from=as_utc(datetime(date_from.year(), date_from.month(), date_from.day())),
+            date_to=as_utc(datetime(date_to.year(), date_to.month(), date_to.day()))
+                    + timedelta(days=1) - timedelta(microseconds=1),
+            persons=None if self._persons.all_checked() else self._persons.checked_keys(),
+            accounts=None if self._accounts.all_checked() else self._accounts.checked_keys(),
+            statuses=None if self._status.all_checked() else self._status.checked_keys(),
+            amount=self._amount.values(),
+            categories=None if self._categories.all_checked()
+                       else self._categories.checked_keys(),
+        )
+
+    def reset(self) -> None:
+        """Restore every control to its pass-everything default."""
+        self.blockSignals(True)
+        self._search.clear()
+        if self._date_span:
+            for edit, date in ((self._date_from, self._date_span[0]),
+                               (self._date_to, self._date_span[1])):
+                edit.blockSignals(True)
+                edit.setDate(date)
+                edit.blockSignals(False)
+        for checklist in (self._persons, self._accounts, self._status, self._categories):
+            for _, cb in checklist._rows:
+                cb.blockSignals(True)
+                cb.setChecked(True)
+                cb.blockSignals(False)
+        self._amount.reset()
+        self._update_amount_label()
+        self.blockSignals(False)
+        self.changed.emit()
+
+    def focus_category(self, key) -> None:
+        """Scope the categories checklist to exactly ``key``."""
+        self._categories.check_only(key)
+
+    def focus_categories(self, keys: set) -> None:
+        """Scope the categories checklist to exactly the keys in ``keys``."""
+        self._categories.check_keys(keys)
+
+    def _on_amount_changed(self) -> None:
+        self._update_amount_label()
+        self.changed.emit()
+
+    def _update_amount_label(self) -> None:
+        lo, hi = self._amount.values()
+        self._amount_lbl.setText(f"${lo:,.0f}  –  ${hi:,.0f}")
+
+# ── Transaction editor ─────────────────────────────────────────────────────────
+
+class TransactionEditor(QDialog):
+    """
+    Small modal form for creating or editing a transaction.
+
+    Categorization is not edited here — that's the category pill / picker's
+    job. Pass ``row`` to edit an existing transaction; omit it to create.
+    """
+
+    def __init__(
+        self,
+        accounts: list[AccountRecord],
+        row: Optional[Row] = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._accounts = accounts
+        self.setWindowTitle("Edit Transaction" if row else "New Transaction")
+        self.setModal(True)
+        self.setMinimumWidth(360)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 12)
+        layout.setSpacing(10)
+
+        form = QFormLayout()
+        form.setSpacing(8)
+
+        self._account = QComboBox()
+        for account in accounts:
+            self._account.addItem(account.name)
+        self._date = QDateEdit()
+        self._date.setCalendarPopup(True)
+        self._date.setDisplayFormat("yyyy-MM-dd")
+        self._amount = QDoubleSpinBox()
+        self._amount.setRange(-1_000_000_000, 1_000_000_000)
+        self._amount.setDecimals(2)
+        self._amount.setPrefix("$ ")
+        self._description = QLineEdit()
+        self._merchant = QLineEdit()
+        self._notes = QLineEdit()
+
+        form.addRow("Account", self._account)
+        form.addRow("Date", self._date)
+        form.addRow("Amount", self._amount)
+        form.addRow("Description", self._description)
+        form.addRow("Merchant", self._merchant)
+        form.addRow("Notes", self._notes)
+        layout.addLayout(form)
+
+        footer = QHBoxLayout()
+        footer.addStretch()
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.clicked.connect(self.reject)
+        footer.addWidget(cancel_btn)
+        save_btn = QPushButton("Save")
+        save_btn.setProperty("role", "primary")
+        save_btn.clicked.connect(self.accept)
+        footer.addWidget(save_btn)
+        layout.addLayout(footer)
+
+        if row is not None:
+            self._account.setCurrentText(row.account.name)
+            date = row.txn.date
+            self._date.setDate(QDate(date.year, date.month, date.day))
+            self._amount.setValue(float(row.txn.amount))
+            self._description.setText(row.txn.description)
+            self._merchant.setText(row.txn.merchant)
+            self._notes.setText(row.txn.notes)
+        else:
+            self._date.setDate(QDate.currentDate())
+
+    def accept(self) -> None:
+        """Validate the Transaction invariants before closing."""
+        if not self._description.text().strip():
+            QMessageBox.warning(self, "Invalid transaction", "Description cannot be empty.")
+            return
+        if round(self._amount.value(), 2) == 0:
+            QMessageBox.warning(self, "Invalid transaction", "Amount cannot be zero.")
+            return
+        super().accept()
+
+    def values(self) -> tuple[AccountRecord, datetime, float, str, str, str]:
+        """
+        Return the edited fields.
+
+        Returns
+        -------
+        tuple
+            ``(account, date, amount, description, merchant, notes)``.
+        """
+        account = self._accounts[self._account.currentIndex()]
+        qdate = self._date.date()
+        return (
+            account,
+            datetime(qdate.year(), qdate.month(), qdate.day()),
+            round(self._amount.value(), 2),
+            self._description.text().strip(),
+            self._merchant.text().strip(),
+            self._notes.text().strip(),
+        )
+
+
+# ── Page ───────────────────────────────────────────────────────────────────────
+
+class TransactionsPage(QWidget):
+    """
+    The transactions working view (§2 of the design spec).
+
+    Redraws from ``ProjectManager.stateChanged``; every edit (categorize, clear, delete, import,
+    auto-categorize) is a change of the project, so it is saved and can be undone.
+    """
+
+    _PAGE = 300   # cards drawn at a time; the rest is behind "Show more" (a card is a whole widget tree)
+
+    _SORTS = [
+        ("date_desc",   "Date (newest first)"),
+        ("date_asc",    "Date (oldest first)"),
+        ("amount_desc", "Amount (largest first)"),
+        ("amount_asc",  "Amount (smallest first)"),
+        ("category",    "Category"),
+        ("source",      "Source"),
+    ]
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        app = BudgieApp.instance()
+        p = app.palette
+        s = app.sizing
+        icons = app.icons
+        self._p = p
+
+        self._state: Optional[LedgerState] = None
+        self._all_rows: list[Row] = []
+        self._visible: list[Row] = []
+        self._shown = self._PAGE      # how many of the visible rows are drawn as cards
+        self._cards: list[TransactionCard] = []
+        self._selected_ids: set[TransactionId] = set()
+        self._anchor_index: Optional[int] = None
+        self._sort_key = "date_desc"
+        self._compact = False
+        self._picker = CategoryPicker(self)
+        self._picker.chosen.connect(self._on_picker_chosen)
+        self._picker_pending: list[TransactionId] = []
+
+        # self.setStyleSheet(f"background: {p.main_bg};")
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        # ── Filter panel (animated slide + fade) ─────────────────────────────
+        self._panel = FilterPanel()
+        self._panel.changed.connect(self._apply)
+        root.addWidget(self._panel)
+        panel_fx = QGraphicsOpacityEffect(self._panel)
+        panel_fx.setOpacity(1.0)
+        self._panel.setGraphicsEffect(panel_fx)
+        self._panel_fx = panel_fx
+        self._panel_anim: Optional[QAbstractAnimation] = None
+
+        # ── Content column ───────────────────────────────────────────────────
+        content = QWidget()
+        # content.setStyleSheet("background: transparent;")
+        column = QVBoxLayout(content)
+        column.setContentsMargins(s.spacing_lg, s.spacing_md, s.spacing_lg, s.spacing_md)
+        column.setSpacing(s.spacing_sm)
+        root.addWidget(content, stretch=1)
+
+        # Topbar
+        topbar = QHBoxLayout()
+        topbar.setSpacing(s.spacing_sm)
+
+        self._filter_toggle = QToolButton()
+        self._filter_toggle.setProperty("role", "tool")
+        self._filter_toggle.setIcon(painted_icon("funnel", p.text_muted))
+        self._filter_toggle.setIconSize(QSize(s.icon_sm, s.icon_sm))
+        self._filter_toggle.setCheckable(True)
+        self._filter_toggle.setChecked(True)
+        self._filter_toggle.setCursor(Qt.PointingHandCursor)
+        self._filter_toggle.setToolTip("Toggle filter panel")
+        self._filter_toggle.toggled.connect(self._toggle_panel)
+        topbar.addWidget(self._filter_toggle, alignment=Qt.AlignTop)
+
+        title_box = QVBoxLayout()
+        title_box.setSpacing(2)
+        title = QLabel("Transactions")
+        title.setProperty("role", "page-title")
+        title_box.addWidget(title)
+        self._subtitle = QLabel("No project open")
+        self._subtitle.setProperty("role", "page-subtitle")
+        title_box.addWidget(self._subtitle)
+        topbar.addLayout(title_box)
+        topbar.addStretch()
+
+        new_btn = QPushButton("New Transaction")
+        new_btn.setCursor(Qt.PointingHandCursor)
+        new_btn.setIcon(painted_icon("plus", p.text_muted))
+        new_btn.clicked.connect(self._new_transaction)
+        topbar.addWidget(new_btn, alignment=Qt.AlignTop)
+
+        auto_btn = QPushButton("Auto-categorize")
+        auto_btn.setProperty("role", "primary")
+        auto_btn.setCursor(Qt.PointingHandCursor)
+        auto_btn.setIcon(icons.state_tinted('magic', '#FFFFFF', '#FFFFFF'))
+        auto_btn.setToolTip("Preview and apply automatic categorization")
+        auto_btn.clicked.connect(self._auto_categorize)
+        topbar.addWidget(auto_btn, alignment=Qt.AlignTop)
+        self._auto_btn = auto_btn
+
+        import_btn = QPushButton("Import CSV")
+        import_btn.setCursor(Qt.PointingHandCursor)
+        import_btn.setIcon(painted_icon("folder", p.text_muted))
+        import_btn.clicked.connect(self._import_csv)
+        topbar.addWidget(import_btn, alignment=Qt.AlignTop)
+
+        column.addLayout(topbar)
+
+        # Subheader: live count + sort/density toggles
+        subheader = QHBoxLayout()
+        self._count_lbl = QLabel("")
+        self._count_lbl.setStyleSheet(
+            f"color: {p.text_muted}; font-size: {app.typo.size_sm}pt;"
+        )
+        subheader.addWidget(self._count_lbl)
+        subheader.addStretch()
+
+        sort_btn = QToolButton()
+        sort_btn.setProperty("role", "tool")
+        sort_btn.setIcon(painted_icon("sort", p.text_muted))
+        sort_btn.setIconSize(QSize(s.icon_sm, s.icon_sm))
+        sort_btn.setCursor(Qt.PointingHandCursor)
+        sort_btn.setToolTip("Sort")
+        sort_btn.setPopupMode(QToolButton.InstantPopup)
+        sort_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        sort_menu = ShadowLessQMenu(sort_btn)
+        sort_group = QActionGroup(sort_menu)
+        sort_group.setExclusive(True)
+        for key, label in self._SORTS:
+            action = sort_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(key == self._sort_key)
+            action.triggered.connect(lambda _, k=key: self._set_sort(k))
+            sort_group.addAction(action)
+        sort_btn.setMenu(sort_menu)
+        subheader.addWidget(sort_btn)
+
+        density_btn = QToolButton()
+        density_btn.setProperty("role", "tool")
+        density_btn.setIcon(painted_icon("rows", p.text_muted))
+        density_btn.setIconSize(QSize(s.icon_sm, s.icon_sm))
+        density_btn.setCheckable(True)
+        density_btn.setCursor(Qt.PointingHandCursor)
+        density_btn.setToolTip("Compact density")
+        density_btn.toggled.connect(self._set_compact)
+        subheader.addWidget(density_btn)
+
+        column.addLayout(subheader)
+
+        # Card list
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        list_widget = QWidget()
+        list_widget.setObjectName('txn_list')
+        scroll.setStyleSheet("QScrollArea {background: transparent;}"
+                             "#txn_list {background: transparent;}")
+        self._list_layout = QVBoxLayout(list_widget)
+        self._list_layout.setContentsMargins(0, 0, 6, 0)
+        self._list_layout.setSpacing(6)
+        scroll.setWidget(list_widget)
+        column.addWidget(scroll, stretch=1)
+
+        app.projects.projectChanged.connect(self._on_project_changed)
+        app.projects.stateChanged.connect(lambda _state: self._reload())
+        self._on_project_changed(app.projects.session)
+
+    # =========================================================================
+    # Data loading
+    # =========================================================================
+
+    def _on_project_changed(self, session) -> None:
+        self._selected_ids.clear()
+        self._anchor_index = None
+        self._reload()
+
+    def _reload(self) -> None:
+        """Rebuild the row model and filter-panel data from the project's current ledger."""
+        self._state = BudgieApp.instance().projects.state
+        if self._state is None:
+            self._all_rows = []
+            self._subtitle.setText("No project open")
+        else:
+            self._all_rows = build_rows(self._state)
+            n_accounts = len(self._state.accounts)
+            self._subtitle.setText(
+                f"{len(self._all_rows)} transactions · {n_accounts} accounts"
+            )
+        persons = sorted(self._state.persons.values(), key=lambda person: person.name.lower()) if self._state else []
+        groups = CategoryView(self._state).groups() if self._state else []
+        self._panel.blockSignals(True)
+        self._panel.set_data(self._all_rows, persons, groups)
+        self._panel.blockSignals(False)
+        self._apply()
+
+    # =========================================================================
+    # Filtering / sorting / list build
+    # =========================================================================
+
+    def _matches(self, row: Row, state: FilterState) -> bool:
+        return matches_filter_state(row, state)
+
+    def _sorted(self, rows: list[Row]) -> list[Row]:
+        key = self._sort_key
+        if key == "date_desc":
+            return sorted(rows, key=lambda r: r.txn.date, reverse=True)
+        if key == "date_asc":
+            return sorted(rows, key=lambda r: r.txn.date)
+        if key == "amount_desc":
+            return sorted(rows, key=lambda r: abs(r.txn.amount), reverse=True)
+        if key == "amount_asc":
+            return sorted(rows, key=lambda r: abs(r.txn.amount))
+        if key == "category":
+            # Uncategorized rows sink to the bottom.
+            return sorted(rows, key=lambda r: (not r.is_categorized, r.path_text))
+        if key == "source":
+            order = {"review": 0, "manual": 1, "auto": 2}
+            return sorted(rows, key=lambda r: min(
+                order.get(c, 9) for c in r.status_classes
+            ))
+        return rows
+
+    def _apply(self) -> None:
+        """Re-filter, re-sort, and rebuild the visible card list."""
+        state = self._panel.state()
+        visible = [r for r in self._all_rows if self._matches(r, state)]
+        self._visible = self._sorted(visible)
+
+        # Drop selections that fell out of view.
+        visible_ids = {r.id for r in self._visible}
+        self._selected_ids &= visible_ids
+        self._shown = self._PAGE
+
+        need_review = sum(1 for r in self._visible if r.needs_review)
+        self._count_lbl.setText(
+            f"{len(self._visible)} txns · {need_review} need review"
+        )
+        self._rebuild_cards()
+
+    def _rebuild_cards(self) -> None:
+        while self._list_layout.count():
+            item = self._list_layout.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+        self._cards = []
+
+        show_account = len({r.account.name for r in self._all_rows}) > 1
+        self._list_layout.setSpacing(3 if self._compact else 6)
+
+        if not self._visible:
+            hint = QLabel(
+                "No project open" if self._state is None else "No matching transactions"
+            )
+            hint.setAlignment(Qt.AlignCenter)
+            hint.setStyleSheet(
+                f"color: {self._p.text_hint};"
+                f" font-size: {BudgieApp.instance().typo.size_lg}pt;"
+            )
+            self._list_layout.addSpacing(60)
+            self._list_layout.addWidget(hint)
+            self._list_layout.addStretch()
+            return
+
+        for index, row in enumerate(self._visible[:self._shown]):
+            card = TransactionCard(row, compact=self._compact, show_account=show_account)
+            card.index = index
+            card.pressed.connect(self._on_card_pressed)
+            card.checkToggled.connect(self._on_card_checked)
+            card.editRequested.connect(self._on_card_edit)
+            card.categorizeRequested.connect(self._on_card_categorize)
+            if row.id in self._selected_ids:
+                card.set_selected(True)
+            self._list_layout.addWidget(card)
+            self._cards.append(card)
+        if len(self._visible) > self._shown:
+            more = QPushButton(f"Show {min(self._PAGE, len(self._visible) - self._shown)} more"
+                               f"  ({len(self._visible) - self._shown} not shown)")
+            more.setProperty("role", "ghost")
+            more.setCursor(Qt.PointingHandCursor)
+            more.clicked.connect(self._show_more)
+            self._list_layout.addWidget(more, alignment=Qt.AlignHCenter)
+        self._list_layout.addStretch()
+
+    def _show_more(self) -> None:
+        """Draw the next page of cards."""
+        self._shown += self._PAGE
+        self._rebuild_cards()
+
+    # =========================================================================
+    # Selection
+    # =========================================================================
+
+    def _selected_rows(self) -> list[Row]:
+        return [r for r in self._visible if r.id in self._selected_ids]
+
+    def _sync_selection_visuals(self) -> None:
+        for card in self._cards:
+            card.set_selected(card.row.id in self._selected_ids)
+
+    def _on_card_pressed(self, card: TransactionCard, event) -> None:
+        txn_id = card.row.id
+        modifiers = event.modifiers()
+
+        if event.button() == Qt.RightButton:
+            if txn_id not in self._selected_ids:
+                self._selected_ids = {txn_id}
+                self._anchor_index = card.index
+                self._sync_selection_visuals()
+            self._show_context_menu(QCursor.pos())
+            return
+
+        if modifiers & Qt.ControlModifier:
+            self._selected_ids.symmetric_difference_update({txn_id})
+            self._anchor_index = card.index
+        elif modifiers & Qt.ShiftModifier and self._anchor_index is not None:
+            lo = min(self._anchor_index, card.index)
+            hi = max(self._anchor_index, card.index)
+            self._selected_ids = {self._visible[i].id for i in range(lo, hi + 1)}
+        else:
+            self._selected_ids = {txn_id}
+            self._anchor_index = card.index
+        self._sync_selection_visuals()
+
+    def _on_card_checked(self, card: TransactionCard, checked: bool) -> None:
+        txn_id = card.row.id
+        if checked:
+            self._selected_ids.add(txn_id)
+        else:
+            self._selected_ids.discard(txn_id)
+        self._anchor_index = card.index
+        self._sync_selection_visuals()
+
+    # =========================================================================
+    # Context menu / actions
+    # =========================================================================
+
+    def _show_context_menu(self, global_pos) -> None:
+        selected = self._selected_rows()
+        menu = ShadowLessQMenu(self)
+
+        edit_action = menu.addAction("Edit Item…")
+        edit_action.setEnabled(len(selected) == 1)
+        categorize_action = menu.addAction("Categorize Selected")
+        categorize_action.setEnabled(bool(selected))
+        clear_action = menu.addAction("Clear Category")
+        clear_action.setEnabled(bool(selected))
+        menu.addSeparator()
+        delete_action = menu.addAction(f"Delete {len(selected)} Item(s)")
+        delete_action.setEnabled(bool(selected))
+        menu.addSeparator()
+        select_all_action = menu.addAction("Select All")
+        deselect_action = menu.addAction("Deselect All")
+
+        chosen = menu.exec_(global_pos)
+        if chosen is edit_action:
+            self._edit_transaction(selected[0])
+        elif chosen is categorize_action:
+            self._open_picker(selected, global_pos)
+        elif chosen is clear_action:
+            ids = [r.id for r in selected]
+            self._edit(lambda s: s.without_categorizations(ids), f"Clear category of {len(ids)} transaction(s)")
+        elif chosen is delete_action:
+            self._delete_rows(selected)
+        elif chosen is select_all_action:
+            self._selected_ids = {r.id for r in self._visible}
+            self._sync_selection_visuals()
+        elif chosen is deselect_action:
+            self._selected_ids.clear()
+            self._sync_selection_visuals()
+
+    def _select_solo(self, card: TransactionCard) -> None:
+        self._selected_ids = {card.row.id}
+        self._anchor_index = card.index
+        self._sync_selection_visuals()
+
+    def _on_card_edit(self, card: TransactionCard) -> None:
+        self._select_solo(card)
+        self._edit_transaction(card.row)
+
+    def _on_card_categorize(self, card: TransactionCard) -> None:
+        self._select_solo(card)
+        self._open_picker([card.row], QCursor.pos())
+
+    # ── Create / edit dialogs ────────────────────────────────────────────────
+
+    def _new_transaction(self) -> None:
+        if self._state is None:
+            return
+        accounts = self._accounts()
+        if not accounts:
+            QMessageBox.information(
+                self, "No accounts",
+                "Create an account first — transactions belong to an account.",
+            )
+            return
+        dialog = TransactionEditor(accounts, parent=self.window())
+        if dialog.exec_() != QDialog.Accepted:
+            return
+        account, date, amount, description, merchant, notes = dialog.values()
+        record = TransactionRecord(
+            uuid4(), account.id, as_utc(date), Decimal(str(amount)), description, merchant, notes,
+        )
+        self._edit(lambda s: s.with_transactions([record]), f"Add transaction {description}")
+
+    def _edit_transaction(self, row: Row) -> None:
+        if self._state is None:
+            return
+        dialog = TransactionEditor(self._accounts(), row=row, parent=self.window())
+        if dialog.exec_() != QDialog.Accepted:
+            return
+        account, date, amount, description, merchant, notes = dialog.values()
+        # replace keeps what the dialog does not show (bank id, transfer link); the categorization stays.
+        edited = replace(
+            row.txn, account_id=account.id, date=as_utc(date), amount=Decimal(str(amount)),
+            description=description, merchant=merchant, notes=notes,
+        )
+        self._edit(lambda s: s.with_transactions([edited]), f"Edit transaction {description}")
+
+    def _accounts(self) -> list[AccountRecord]:
+        """The ledger's accounts by name (what the editor lists)."""
+        return sorted(self._state.accounts.values(), key=lambda a: a.name.lower()) if self._state else []
+
+    def _open_picker(self, rows: list[Row], global_pos) -> None:
+        if self._state is None or not rows:
+            return
+        self._picker_pending = [r.id for r in rows]
+        counts: dict = {}
+        for row in self._all_rows:
+            target = row.target
+            if target is None:
+                continue
+            if row.precision == "subcategory":
+                counts[("sub", target.id)] = counts.get(("sub", target.id), 0) + 1
+            elif row.precision == "category":
+                counts[("cat", target.id)] = counts.get(("cat", target.id), 0) + 1
+        current = rows[0].target.id if len(rows) == 1 and rows[0].target is not None else None
+        self._picker.popup_at(global_pos, CategoryView(self._state).groups(), counts, current)
+
+    def _on_picker_chosen(self, target_id: Optional[CategoryId]) -> None:
+        ids, self._picker_pending = self._picker_pending, []
+        if target_id is None:
+            self._edit(lambda s: s.without_categorizations(ids), f"Clear category of {len(ids)} transaction(s)")
+            return
+        # A hand-made assignment: source MANUAL at full confidence, so no automatic run replaces it.
+        assignment = Categorization(target_id)
+        name = self._state.categories[target_id].name
+        self._edit(lambda s: s.with_categorizations({i: assignment for i in ids}),
+                   f"Categorize {len(ids)} transaction(s) as {name}")
+
+    def _delete_rows(self, rows: list[Row]) -> None:
+        confirm = QMessageBox.question(
+            self,
+            "Delete transactions",
+            f"Delete {len(rows)} transaction(s)? You can undo it with Undo.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if confirm != QMessageBox.Yes:
+            return
+        ids = [r.id for r in rows]
+        self._selected_ids.clear()
+        self._edit(lambda s: s.without_transactions(ids), f"Delete {len(ids)} transaction(s)")
+
+    def _import_csv(self) -> None:
+        """Launch the import wizard; every page redraws from the project's change."""
+        if self._state is None:
+            return
+        if not self._state.accounts:
+            QMessageBox.information(
+                self, "No accounts",
+                "Create an account first — imported transactions need a home.",
+            )
+            return
+        # Imported here to keep page start-up light.
+        from budgie.gui.import_wizard import ImportWizard
+        wizard = ImportWizard(parent=self.window())
+        if wizard.exec_() == QDialog.Accepted:
+            base = self._subtitle.text().split("  —")[0]
+            self._subtitle.setText(
+                f"{base}  — imported {wizard.imported_count} transactions"
+            )
+
+    def _auto_categorize(self) -> None:
+        """Compute the categorization, show what it would do, and apply it only after confirmation."""
+        if self._state is None:
+            return
+        # Imported here to keep page start-up light.
+        from budgie.gui.categorize_preview import auto_categorize
+        changed = auto_categorize(self.window())
+        if changed is not None:
+            base = self._subtitle.text().split("  —")[0]
+            self._subtitle.setText(f"{base}  — auto-categorized {changed} transaction(s)")
+
+    def _edit(self, change: Callable[[LedgerState], LedgerState], label: str) -> None:
+        """Apply a change to the project: it is saved, can be undone, and every page redraws."""
+        try:
+            BudgieApp.instance().projects.apply(change, label)
+        except Exception as exc:   # the ledger refuses what would break a reference
+            QMessageBox.warning(self, "Cannot apply change", str(exc))
+
+    # =========================================================================
+    # Cross-page entry point
+    # =========================================================================
+
+    def focus_category(self, key) -> None:
+        """
+        Reset filters and scope the list to one category bucket.
+
+        Parameters
+        ----------
+        key
+            A category filter key: ``("cat", id)``, ``("type", name)``, or
+            ``"uncat"`` — same vocabulary as ``_category_key``.
+        """
+        self.focus_categories({key})
+
+    def focus_categories(self, keys: set) -> None:
+        """
+        Reset filters and scope the list to a set of category buckets.
+
+        Parameters
+        ----------
+        keys : set
+            Category filter keys in the ``_category_key`` vocabulary.
+        """
+        self._panel.reset()
+        self._panel.focus_categories(set(keys))
+
+    # =========================================================================
+    # View toggles
+    # =========================================================================
+
+    def _set_sort(self, key: str) -> None:
+        self._sort_key = key
+        self._apply()
+
+    def _set_compact(self, compact: bool) -> None:
+        self._compact = compact
+        self._rebuild_cards()
+
+    def _toggle_panel(self, visible: bool) -> None:
+        """Slide + fade the filter panel in or out."""
+        if self._panel_anim is not None:
+            self._panel_anim.stop()
+
+        start_w = self._panel.maximumWidth()
+        end_w = FilterPanel.WIDTH if visible else 0
+        self._panel.setMinimumWidth(0)
+
+        slide = QPropertyAnimation(self._panel, b"maximumWidth")
+        slide.setDuration(200)
+        slide.setEasingCurve(QEasingCurve.InOutCubic)
+        slide.setStartValue(start_w)
+        slide.setEndValue(end_w)
+
+        fade = QVariantAnimation()
+        fade.setDuration(180)
+        fade.setStartValue(float(self._panel_fx.opacity()))
+        fade.setEndValue(1.0 if visible else 0.0)
+        fade.valueChanged.connect(lambda v: self._panel_fx.setOpacity(float(v)))
+
+        group = QParallelAnimationGroup(self)
+        group.addAnimation(slide)
+        group.addAnimation(fade)
+
+        def _done() -> None:
+            self._panel_anim = None
+            if visible:
+                self._panel.setFixedWidth(FilterPanel.WIDTH)
+        group.finished.connect(_done)
+        self._panel_anim = group
+        group.start(QAbstractAnimation.DeleteWhenStopped)
