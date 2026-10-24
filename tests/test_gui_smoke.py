@@ -61,6 +61,9 @@ class GuiCase(unittest.TestCase):
         QSettings("Budgie", "Budgie").clear()
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
+        # The manager's settings (recent projects, auto-save) live in a file of this test, not in the registry:
+        # a QSettings object that is cleared and reused loses later writes, and tests must not touch real settings.
+        self.app.projects._settings = QSettings(str(Path(self.folder.name) / "settings.ini"), QSettings.IniFormat)
         self.projects = self.app.projects
         self.addCleanup(self.projects.close_project)
         self.window = MainWindow()
@@ -452,6 +455,199 @@ class TestBackgroundCategorize(GuiCase):
             self.projects.close_project()
             self.wait_for(lambda: not task.status.active)
         self.assertEqual(TaskStatus.CANCELLED, task.status)
+
+
+class TestAutosaveToggle(GuiCase):
+    """Auto-save is on by default; with it off, changes wait in memory until saved, and leaving asks first."""
+
+    def setUp(self):
+        super().setUp()
+        # Runs before the window closes (cleanups run last-in first): the close must not meet unsaved changes.
+        self.addCleanup(self.projects.save)
+        self.seed()
+        self.dirty_events = []
+        self.projects.dirtyChanged.connect(self.dirty_events.append)
+
+    def on_disk(self):
+        """The ledger as the project file holds it."""
+        _, state = ProjectFile.open(self.projects.path)
+        return state
+
+    def edit(self, name="Extra"):
+        self.projects.apply(lambda s: s.with_accounts([AccountRecord(uuid4(), name, AccountType.CASH)]), f"Add {name}")
+
+    def test_on_by_default_every_change_reaches_the_file(self):
+        self.assertTrue(self.projects.autosave_enabled)
+        self.edit()
+        self.assertFalse(self.projects.is_dirty)
+        self.assertEqual(2, len(self.on_disk().accounts))
+        self.assertEqual([], self.dirty_events)
+
+    def test_off_changes_wait_in_memory_and_the_project_shows_it(self):
+        self.projects.set_autosave_enabled(False)
+        self.edit()
+        self.assertTrue(self.projects.is_dirty)
+        self.assertEqual(1, len(self.on_disk().accounts))                    # the file has not moved
+        self.assertEqual([True], self.dirty_events)
+        self.assertTrue(self.window.windowTitle().endswith("●"))
+        switcher = self.window.sidebar._switcher
+        self.assertIn("●", switcher._name_label.text())
+        self.assertIn("Unsaved", switcher._sub_label.text())
+
+    def test_saving_clears_the_marks(self):
+        self.projects.set_autosave_enabled(False)
+        self.edit()
+        self.assertTrue(self.projects.save())
+        self.assertFalse(self.projects.is_dirty)
+        self.assertEqual(2, len(self.on_disk().accounts))
+        self.assertEqual([True, False], self.dirty_events)
+        self.assertFalse(self.window.windowTitle().endswith("●"))
+        self.assertNotIn("●", self.window.sidebar._switcher._name_label.text())
+
+    def test_turning_it_on_saves_what_was_made_while_it_was_off(self):
+        self.projects.set_autosave_enabled(False)
+        self.edit("A")
+        self.edit("B")
+        self.assertTrue(self.projects.set_autosave_enabled(True))
+        self.assertFalse(self.projects.is_dirty)
+        self.assertEqual(3, len(self.on_disk().accounts))
+        self.edit("C")
+        self.assertEqual(4, len(self.on_disk().accounts))                    # and saves each change again
+
+    def test_undo_while_off_is_unsaved_too(self):
+        self.projects.set_autosave_enabled(False)
+        self.edit()
+        self.projects.save()
+        self.window._undo()
+        self.assertTrue(self.projects.is_dirty)
+        self.assertEqual(2, len(self.on_disk().accounts))
+
+    def test_the_setting_is_remembered_for_the_next_project(self):
+        self.projects.set_autosave_enabled(False)
+        self.projects.new_project(Path(self.folder.name) / "other.budgie")
+        self.assertFalse(self.projects.autosave_enabled)
+        self.edit()
+        self.assertTrue(self.projects.is_dirty)
+        self.projects.save()
+
+    def test_ctrl_s_saves_and_does_nothing_when_clean(self):
+        self.projects.set_autosave_enabled(False)
+        self.edit()
+        self.window._save()
+        self.assertFalse(self.projects.is_dirty)
+        self.window._save()                                                  # nothing to do, no error
+
+    def test_the_popup_toggle_and_save_row_drive_the_manager(self):
+        popup = self.window.sidebar._switcher._popup
+        popup.autosaveToggled.emit()
+        self.assertFalse(self.projects.autosave_enabled)
+        self.edit()
+        popup.rebuild()
+        flush()                                                              # the rows of the old list are deleted
+        from PyQt5.QtWidgets import QLabel
+        (label,) = [l for l in popup.findChildren(QLabel) if l.text().startswith("Save now")]
+        self.assertTrue(label.parent().isEnabled())                          # unsaved changes: the row is live
+        popup.saveRequested.emit()
+        popup.rebuild()
+        flush()
+        (label,) = [l for l in popup.findChildren(QLabel) if l.text().startswith("Save now")]
+        self.assertFalse(label.parent().isEnabled())                         # nothing to save
+        self.assertFalse(self.projects.is_dirty)
+        popup.autosaveToggled.emit()
+        self.assertTrue(self.projects.autosave_enabled)
+
+    def test_save_with_no_project_open_does_nothing(self):
+        self.projects.close_project()
+        self.assertFalse(self.projects.save())
+        self.assertFalse(self.projects.is_dirty)
+
+    def test_a_failed_save_leaves_the_project_dirty_and_says_so(self):
+        from unittest.mock import patch
+        from budgie.project import ProjectError
+        failures = []
+        self.projects.saveFailed.connect(failures.append)
+        from PyQt5.QtWidgets import QMessageBox
+        with patch.object(self.projects._project, "save", side_effect=ProjectError("disk full")),                 patch.object(QMessageBox, "warning") as warned:                # the window would show a box
+            self.edit()                                                      # auto-save fails
+        # Windows of earlier tests are still connected to the shared manager; count only this window's box.
+        self.assertEqual(1, sum(1 for call in warned.call_args_list if call.args[0] is self.window))
+        self.assertEqual((1, True), (len(failures), self.projects.is_dirty))
+        self.assertTrue(self.projects.save())                                # a later save works
+        self.assertFalse(self.projects.is_dirty)
+
+
+class TestLeavingWithUnsavedChanges(GuiCase):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(self.projects.save)
+        self.seed()
+        self.projects.set_autosave_enabled(False)
+        self.projects.apply(lambda s: s.with_accounts([AccountRecord(uuid4(), "Extra", AccountType.CASH)]), "Add")
+
+    def settle(self, button):
+        from unittest.mock import patch
+        from PyQt5.QtWidgets import QMessageBox
+        from budgie.gui.unsaved import settle_unsaved
+        with patch.object(QMessageBox, "exec_", return_value=button):
+            return settle_unsaved(self.projects, self.window)
+
+    def test_save_saves_and_lets_you_go(self):
+        from PyQt5.QtWidgets import QMessageBox
+        self.assertTrue(self.settle(QMessageBox.Save))
+        self.assertFalse(self.projects.is_dirty)
+
+    def test_discard_lets_you_go_and_keeps_the_file_as_it_was(self):
+        from PyQt5.QtWidgets import QMessageBox
+        self.assertTrue(self.settle(QMessageBox.Discard))
+        self.assertTrue(self.projects.is_dirty)                              # the caller drops the project
+        _, state = ProjectFile.open(self.projects.path)
+        self.assertEqual(1, len(state.accounts))
+
+    def test_cancel_stays(self):
+        from PyQt5.QtWidgets import QMessageBox
+        self.assertFalse(self.settle(QMessageBox.Cancel))
+        self.assertTrue(self.projects.is_dirty)
+
+    def test_a_failed_save_stays_too(self):
+        from unittest.mock import patch
+        from PyQt5.QtWidgets import QMessageBox
+        from budgie.project import ProjectError
+        with patch.object(self.projects._project, "save", side_effect=ProjectError("disk full")),                 patch.object(QMessageBox, "warning"):
+            self.assertFalse(self.settle(QMessageBox.Save))
+        self.assertTrue(self.projects.is_dirty)
+
+    def test_nothing_is_asked_when_nothing_is_unsaved(self):
+        from unittest.mock import patch
+        from PyQt5.QtWidgets import QMessageBox
+        from budgie.gui.unsaved import settle_unsaved
+        self.projects.save()
+        with patch.object(QMessageBox, "exec_", side_effect=AssertionError("asked for nothing")):
+            self.assertTrue(settle_unsaved(self.projects, self.window))
+
+    def test_closing_the_window_asks_and_cancel_keeps_it_open(self):
+        from PyQt5.QtGui import QCloseEvent
+        from PyQt5.QtWidgets import QMessageBox
+        from unittest.mock import patch
+        with patch.object(QMessageBox, "exec_", return_value=QMessageBox.Cancel):
+            event = QCloseEvent()
+            self.window.closeEvent(event)
+        self.assertFalse(event.isAccepted())
+        with patch.object(QMessageBox, "exec_", return_value=QMessageBox.Save):
+            event = QCloseEvent()
+            self.window.closeEvent(event)
+        self.assertTrue(event.isAccepted())
+        self.assertFalse(self.projects.is_dirty)
+
+    def test_closing_the_project_from_the_switcher_asks_first(self):
+        from unittest.mock import patch
+        from PyQt5.QtWidgets import QMessageBox
+        switcher = self.window.sidebar._switcher
+        with patch.object(QMessageBox, "exec_", return_value=QMessageBox.Cancel):
+            switcher._close_project()
+        self.assertIsNotNone(self.projects.session)
+        with patch.object(QMessageBox, "exec_", return_value=QMessageBox.Discard):
+            switcher._close_project()
+        self.assertIsNone(self.projects.session)
 
 
 class TestTaskList(GuiCase):

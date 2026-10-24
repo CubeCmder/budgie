@@ -615,6 +615,59 @@ class TestAutoSave(ProjectCase):
         self.session.reset(LedgerState())
         self.assertEqual(0, len(self.reopen().transactions))
 
+    def test_a_paused_session_keeps_changes_in_memory_only(self):
+        auto = AutoSave(self.session, self.project)
+        auto.pause()
+        self.add("A")
+        self.add("B")
+        self.assertTrue(auto.paused and auto.is_dirty)
+        self.assertEqual(3, len(self.reopen().transactions))      # nothing reached the file
+        self.assertEqual(5, len(self.session.state.transactions))
+
+    def test_resume_saves_everything_made_while_paused_in_one_write(self):
+        auto = AutoSave(self.session, self.project)
+        auto.pause()
+        self.add("A")
+        self.add("B")
+        self.session.undo()                                        # B is undone: only A remains
+        self.assertTrue(auto.resume())
+        self.assertFalse(auto.paused or auto.is_dirty)
+        self.assertEqual(SaveResult(inserted=1), auto.last_result)
+        self.assertEqual(contents(self.session.state), contents(self.reopen()))
+
+    def test_after_resume_every_change_is_saved_again(self):
+        auto = AutoSave(self.session, self.project)
+        auto.pause()
+        auto.resume()
+        self.add("A")
+        self.assertEqual(4, len(self.reopen().transactions))
+
+    def test_save_now_works_while_paused_and_stays_paused(self):
+        auto = AutoSave(self.session, self.project)
+        auto.pause()
+        self.add("A")
+        self.assertTrue(auto.save_now())
+        self.assertEqual(4, len(self.reopen().transactions))
+        self.assertTrue(auto.paused)
+        self.add("B")                                              # still not saved on its own
+        self.assertEqual(4, len(self.reopen().transactions))
+
+    def test_save_now_with_nothing_to_save_is_a_success(self):
+        auto = AutoSave(self.session, self.project)
+        self.assertTrue(auto.save_now())
+        self.assertEqual(SaveResult(), auto.last_result)
+
+    def test_a_failed_manual_save_is_reported_and_keeps_the_changes(self):
+        reported = []
+        auto = AutoSave(self.session, self.project, on_error=reported.append)
+        auto.pause()
+        self.add("A")
+        with patch.object(self.project, "save", side_effect=ProjectError("disk full")):
+            self.assertFalse(auto.save_now())
+        self.assertEqual(1, len(reported))
+        self.assertTrue(auto.is_dirty)
+        self.assertTrue(auto.save_now())                           # the next try works
+
     def test_stopping_leaves_later_changes_unsaved_and_visible_as_dirty(self):
         auto = AutoSave(self.session, self.project)
         auto.stop()

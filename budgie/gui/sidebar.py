@@ -10,6 +10,7 @@ dropdown when expanded and a flyout to the right when collapsed.
 """
 from __future__ import annotations
 
+import html
 from pathlib import Path
 from typing import Callable
 
@@ -39,6 +40,7 @@ from PyQt5.QtGui import (
 from budgie.gui.app import BudgieApp
 from budgie.gui.project_manager import FILE_FILTER, PROJECT_SUFFIX, ProjectManager
 from budgie.gui.style import painted_icon as _painted_icon
+from budgie.gui.unsaved import settle_unsaved
 
 
 
@@ -211,6 +213,8 @@ class ProjectSwitcherPopup(QWidget):
     openRequested = pyqtSignal()
     newRequested = pyqtSignal()
     closeRequested = pyqtSignal()
+    autosaveToggled = pyqtSignal()
+    saveRequested = pyqtSignal()
 
     def __init__(self, manager: ProjectManager, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -280,6 +284,26 @@ class ProjectSwitcherPopup(QWidget):
         new_row = _PopupRow("New project…", leading=_painted_icon("plus", p.text_muted))
         new_row.clicked.connect(lambda: self._emit_and_hide(self.newRequested))
         self._card_layout.addWidget(new_row)
+
+        # Saving: the switch for automatic saving, and a manual save for when it is off.
+        divider2 = QFrame()
+        divider2.setFrameShape(QFrame.HLine)
+        divider2.setStyleSheet(f"color: {p.border}; background: {p.border}; border: none;")
+        divider2.setFixedHeight(1)
+        self._card_layout.addSpacing(3)
+        self._card_layout.addWidget(divider2)
+        self._card_layout.addSpacing(3)
+        auto_on = self._manager.autosave_enabled
+        auto_row = _PopupRow(
+            "Save automatically",
+            trailing=_painted_icon("check", p.accent) if auto_on else None, active=auto_on,
+        )
+        auto_row.clicked.connect(lambda: self._emit_and_hide(self.autosaveToggled))
+        self._card_layout.addWidget(auto_row)
+        save_row = _PopupRow("Save now   Ctrl+S", muted=True)
+        save_row.setEnabled(self._manager.is_dirty)
+        save_row.clicked.connect(lambda: self._emit_and_hide(self.saveRequested))
+        self._card_layout.addWidget(save_row)
 
         close_row = _PopupRow(
             "Close project", leading=_painted_icon("close", p.text_hint), muted=True,
@@ -384,11 +408,14 @@ class ProjectSwitcherButton(QWidget):
         self._popup.projectPicked.connect(self._open_recent)
         self._popup.openRequested.connect(self._open_dialog)
         self._popup.newRequested.connect(self._new_dialog)
-        self._popup.closeRequested.connect(manager.close_project)
+        self._popup.closeRequested.connect(self._close_project)
+        self._popup.autosaveToggled.connect(lambda: manager.set_autosave_enabled(not manager.autosave_enabled))
+        self._popup.saveRequested.connect(manager.save)
         self._suppress_next_click = False
 
         manager.projectChanged.connect(lambda _session: self._refresh())
         manager.stateChanged.connect(lambda _state: self._refresh())
+        manager.dirtyChanged.connect(lambda _dirty: self._refresh())
         self._refresh()
 
     # ── State ────────────────────────────────────────────────────────────────
@@ -415,16 +442,20 @@ class ProjectSwitcherButton(QWidget):
         name = self._manager.name
         glyph_px = self._GLYPH_COLLAPSED if self._collapsed else self._GLYPH_EXPANDED
         self._glyph_label.setPixmap(_project_glyph(name, glyph_px))
-        self._name_label.setText(name)
+        dirty = self._manager.is_dirty
+        # An amber dot after the name says "unsaved changes" (amber: needs attention).
+        self._name_label.setText(f'{html.escape(name)} <span style="color:{self._p.amber}">●</span>' if dirty else name)
 
         state = self._manager.state
-        if state is not None:
+        if dirty:
+            self._sub_label.setText("Unsaved changes · Ctrl+S")
+        elif state is not None:
             n_accounts = len(state.accounts)
             n_persons = len(state.persons)
             self._sub_label.setText(f"{n_accounts} accounts · {n_persons} persons")
         else:
             self._sub_label.setText("Open or create a project")
-        self.setToolTip(name if self._collapsed else "")
+        self.setToolTip((name + (" (unsaved changes)" if dirty else "")) if self._collapsed else "")
 
     def _set_active_bg(self, active: bool) -> None:
         p = self._p
@@ -437,19 +468,24 @@ class ProjectSwitcherButton(QWidget):
         path, _ = QFileDialog.getOpenFileName(
             self.window(), "Open project", "", FILE_FILTER,
         )
-        if path and not self._manager.open_project(path):
+        if path and settle_unsaved(self._manager, self.window()) and not self._manager.open_project(path):
             QMessageBox.warning(self.window(), "Open project", self._manager.last_error)
 
     def _open_recent(self, path: Path) -> None:
-        if not self._manager.open_project(path):
+        if settle_unsaved(self._manager, self.window()) and not self._manager.open_project(path):
             QMessageBox.warning(self.window(), "Open project", self._manager.last_error)
 
     def _new_dialog(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
             self.window(), "New project", f"untitled{PROJECT_SUFFIX}", FILE_FILTER,
         )
-        if path and not self._manager.new_project(path):
+        if path and settle_unsaved(self._manager, self.window()) and not self._manager.new_project(path):
             QMessageBox.warning(self.window(), "New project", self._manager.last_error)
+
+    def _close_project(self) -> None:
+        """Close the open project after settling unsaved changes."""
+        if settle_unsaved(self._manager, self.window()):
+            self._manager.close_project()
 
     # ── Popup plumbing ───────────────────────────────────────────────────────
 

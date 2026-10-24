@@ -29,6 +29,7 @@ from PyQt5.QtWidgets import (
 from budgie.gui.pages import _TOOLS, _VIEWS
 from budgie.gui.project_manager import ProjectManager
 from budgie.gui.tasks import TaskManager
+from budgie.gui.unsaved import settle_unsaved
 from budgie.gui.style import ColorPalette, Icons, Sizing, Typography, build_stylesheet
 
 _ASSETS = Path(__file__).resolve().parents[1] / "assets"
@@ -229,11 +230,13 @@ class MainWindow(QMainWindow):
 
         app.projects.projectChanged.connect(self._on_project_changed)
         app.projects.saveFailed.connect(self._on_save_failed)
+        app.projects.dirtyChanged.connect(lambda _dirty: self._update_title())
 
         # Every edit is a change of the project, so any of them can be undone.
         QShortcut(QKeySequence.Undo, self, activated=self._undo)
         for sequence in (QKeySequence.Redo, QKeySequence("Ctrl+Shift+Z")):
             QShortcut(sequence, self, activated=self._redo)
+        QShortcut(QKeySequence.Save, self, activated=self._save)
 
     def _switch_page(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
@@ -251,6 +254,19 @@ class MainWindow(QMainWindow):
         if projects.session is not None and projects.session.can_redo:
             projects.redo()
 
+    def _save(self) -> None:
+        """Save the open project now (Ctrl+S). Does nothing when nothing is unsaved; a failure is reported."""
+        projects = BudgieApp.instance().projects
+        if projects.is_dirty:
+            projects.save()
+
+    def closeEvent(self, event) -> None:
+        """Ask about unsaved changes before the window closes; cancel the close if the user stays."""
+        if settle_unsaved(BudgieApp.instance().projects, self):
+            event.accept()
+        else:
+            event.ignore()
+
     def _on_save_failed(self, message: str) -> None:
         """Tell the user that a change could not be saved (it stays in memory; the next change retries)."""
         QMessageBox.warning(self, "Could not save the project", message)
@@ -267,8 +283,15 @@ class MainWindow(QMainWindow):
 
     def _on_project_changed(self, session) -> None:
         """Reflect the open project in the window title."""
-        name = BudgieApp.instance().projects.name
-        self.setWindowTitle(f"Budgie — {name}" if session is not None else "Budgie")
+        self._update_title()
+
+    def _update_title(self) -> None:
+        """``Budgie — name`` for the open project, with a dot while it has unsaved changes."""
+        projects = BudgieApp.instance().projects
+        if projects.session is None:
+            self.setWindowTitle("Budgie")
+        else:
+            self.setWindowTitle(f"Budgie — {projects.name}{' ●' if projects.is_dirty else ''}")
 
 
 # ── Entry point ────────────────────────────────────────────────────────────────

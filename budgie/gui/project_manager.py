@@ -9,6 +9,9 @@ their constructors:
 
 * ``projectChanged`` - a project was opened, created or closed (rebuild everything).
 * ``stateChanged``   - the ledger changed (commit, undo, redo): redraw what depends on the data.
+* ``dirtyChanged``   - whether there are unsaved changes flipped (only possible with auto-save off, or after a
+  failed save).
+* ``autosaveChanged`` - auto-save was turned on or off.
 """
 from __future__ import annotations
 
@@ -39,12 +42,18 @@ class ProjectManager(QObject):
     stateChanged : pyqtSignal(object)
         Emitted with the new ``LedgerState`` after every change of the open project.
     saveFailed : pyqtSignal(str)
-        Emitted with a message when an automatic save fails. The change stays in memory.
+        Emitted with a message when a save fails. The change stays in memory.
+    dirtyChanged : pyqtSignal(bool)
+        Emitted with the new value of ``is_dirty`` whenever it flips.
+    autosaveChanged : pyqtSignal(bool)
+        Emitted with the new value of ``autosave_enabled`` when the user turns auto-save on or off.
     """
 
     projectChanged = pyqtSignal(object)
     stateChanged = pyqtSignal(object)
     saveFailed = pyqtSignal(str)
+    dirtyChanged = pyqtSignal(bool)
+    autosaveChanged = pyqtSignal(bool)
 
     MAX_RECENT: int = 6
 
@@ -55,6 +64,7 @@ class ProjectManager(QObject):
         self._autosave: Optional[AutoSave] = None
         self._unsubscribe = lambda: None
         self._settings = QSettings("Budgie", "Budgie")
+        self._dirty = False
         self.last_error: str = ""
 
     # ── State ────────────────────────────────────────────────────────────────
@@ -78,6 +88,58 @@ class ProjectManager(QObject):
     def name(self) -> str:
         """Display name of the open project (file stem), or ``"No project"``."""
         return self.path.stem if self.path is not None else "No project"
+
+    @property
+    def autosave_enabled(self) -> bool:
+        """Whether every change is saved as it is made. A per-machine setting, on by default."""
+        return bool(self._settings.value("autosave", True, type=bool))
+
+    @property
+    def is_dirty(self) -> bool:
+        """Whether the open project has changes that are not saved (always ``False`` with no project)."""
+        return self._autosave is not None and self._autosave.is_dirty
+
+    def set_autosave_enabled(self, enabled: bool) -> bool:
+        """Turn auto-save on or off, for this project now and for every project from now on.
+
+        Turning it on saves everything that was changed while it was off.
+
+        Parameters
+        ----------
+        enabled : bool
+            The new setting.
+
+        Returns
+        -------
+        bool
+            ``False`` when turning it on had to save and the save failed (``saveFailed`` was emitted and
+            the setting is on anyway: the next change tries again); ``True`` otherwise.
+        """
+        self._settings.setValue("autosave", enabled)
+        ok = True
+        if self._autosave is not None:
+            if enabled:
+                ok = self._autosave.resume()
+            else:
+                self._autosave.pause()
+        self.autosaveChanged.emit(enabled)
+        self._refresh_dirty()
+        return ok
+
+    def save(self) -> bool:
+        """Save the open project now (whatever the auto-save setting).
+
+        Returns
+        -------
+        bool
+            ``True`` when the project is saved (also when it already was); ``False`` when no project is
+            open or the save failed (``saveFailed`` was emitted).
+        """
+        if self._autosave is None:
+            return False
+        ok = self._autosave.save_now()
+        self._refresh_dirty()
+        return ok
 
     def recent_projects(self) -> list[Path]:
         """Recently opened project files, most recent first.
@@ -183,6 +245,7 @@ class ProjectManager(QObject):
             self._autosave.stop()
         self._session = self._project = self._autosave = None
         self._unsubscribe = lambda: None
+        self._refresh_dirty()
 
     def _activate(self, project: ProjectFile, state: LedgerState) -> None:
         """Make ``project`` (holding ``state``) the active one, replacing any current project."""
@@ -191,9 +254,25 @@ class ProjectManager(QObject):
         self._session = session
         self._project = project
         self._autosave = AutoSave(session, project, on_error=lambda error: self.saveFailed.emit(str(error)))
-        self._unsubscribe = session.subscribe(self.stateChanged.emit)
+        if not self.autosave_enabled:
+            self._autosave.pause()
+        # Subscribed after AutoSave, so the save has happened by the time listeners are told.
+        self._unsubscribe = session.subscribe(self._on_state)
         self._push_recent(project.path)
         self.projectChanged.emit(session)
+        self._refresh_dirty()
+
+    def _on_state(self, state: LedgerState) -> None:
+        """Session listener: tell the pages, then update the unsaved flag."""
+        self.stateChanged.emit(state)
+        self._refresh_dirty()
+
+    def _refresh_dirty(self) -> None:
+        """Emit ``dirtyChanged`` when ``is_dirty`` is not what listeners were last told."""
+        dirty = self.is_dirty
+        if dirty != self._dirty:
+            self._dirty = dirty
+            self.dirtyChanged.emit(dirty)
 
     def _push_recent(self, path: Path) -> None:
         """Move ``path`` to the front of the persisted recent list."""
