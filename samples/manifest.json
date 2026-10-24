@@ -1,0 +1,105 @@
+{
+  "people": [
+    {
+      "name": "Alex Morin",
+      "color": "#1D9E75"
+    },
+    {
+      "name": "Sam Roy",
+      "color": "#7F77DD"
+    }
+  ],
+  "categories": "categories.json",
+  "accounts": [
+    {
+      "person": "Alex Morin",
+      "name": "Alex Chequing",
+      "type": "CHECKING",
+      "institution": "RBC",
+      "file": "alex/debit.csv",
+      "sign": null,
+      "columns": {
+        "date": "Date de l'opération",
+        "amount": "CAD$",
+        "description": "Description 1",
+        "merchant": "Description 2"
+      },
+      "skip": [
+        "PAIEMENT DIVERS CARTE RBC",
+        "DT INTERINSTITUTION AMEX"
+      ],
+      "rows": 23
+    },
+    {
+      "person": "Sam Roy",
+      "name": "Sam Chequing",
+      "type": "CHECKING",
+      "institution": "RBC",
+      "file": "sam/debit.csv",
+      "sign": null,
+      "columns": {
+        "date": "Date de l'opération",
+        "amount": "CAD$",
+        "description": "Description 1",
+        "merchant": "Description 2"
+      },
+      "skip": [
+        "PAIEMENT DIVERS CIBC CPD"
+      ],
+      "rows": 16
+    },
+    {
+      "person": "Alex Morin",
+      "name": "Alex Amex",
+      "type": "CREDIT_CARD",
+      "institution": "Amex",
+      "file": "alex/amex.csv",
+      "sign": null,
+      "columns": {
+        "date": "Date",
+        "amount": "Amount",
+        "description": "Description",
+        "merchant": "Merchant"
+      },
+      "skip": [
+        "PAYMENT RECEIVED"
+      ],
+      "rows": 115
+    },
+    {
+      "person": "Alex Morin",
+      "name": "Alex Visa",
+      "type": "CREDIT_CARD",
+      "institution": "RBC",
+      "file": "alex/visa.csv",
+      "sign": "NegativeIsExpense",
+      "columns": {
+        "date": "Date de l'opération",
+        "amount": "CAD$",
+        "description": "Description 1",
+        "merchant": "Description 2"
+      },
+      "skip": [
+        "PAIEMENT AUTOMATISE"
+      ],
+      "rows": 25
+    },
+    {
+      "person": "Sam Roy",
+      "name": "Sam Cash-back Card",
+      "type": "CREDIT_CARD",
+      "institution": "CIBC",
+      "file": "sam/cibc.csv",
+      "sign": null,
+      "columns": {
+        "date": "Date",
+        "amount": "Amount",
+        "description": "Description"
+      },
+      "skip": [
+        "PAYMENT"
+      ],
+      "rows": 7
+    }
+  ]
+}

@@ -1,6 +1,6 @@
-# Budgeter Demos Diary
+# Budgie Diary
 
-This document records ideas and issues for the work in `demos/`.
+This document records ideas and issues for the work in `budgie/`.
 It has five parts: Rules, Structure, Horizon, Features, and Issues.
 
 ---
@@ -95,13 +95,14 @@ Each feature and each issue is an entry. An entry has these fields:
 ## 3. Horizon
 
 ### Now
-- F-011.
+- F-011, F-040.
 
 ### Next
-- F-020, F-033.
+- F-020, F-033, F-046.
 
 ### Later
-- F-001, F-002, F-003, F-004, F-005, F-006, F-008, F-009, F-012, F-021, F-022, F-031, F-032.
+- F-001, F-002, F-003, F-004, F-005, F-006, F-008, F-012, F-021, F-022, F-031, F-032.
+- F-041, F-042, F-043, F-044, F-045, F-047, F-048, F-050, F-051, F-052, F-053, F-054.
 
 ---
 
@@ -148,10 +149,11 @@ The parser now reports these cells as errors. Make the feature again when a bank
 The interchange code will read and write OFX and QIF files.
 Each format is one `Format` class. The `Subject` classes do not change.
 
-**F-009 Report export** — Future — 2026-10-23
-The user will export a full transaction list and a list of categories.
-The report will show a total for each category type, category, and subcategory.
-The user will change the report after it exists. The change will not affect the session.
+**F-009 Report export** — Done — 2026-10-24
+`ExcelReport` in `budgie/reports/excel.py` writes one workbook.
+It has an editable table of transactions and a summary sheet for each category type.
+The totals are formulas, so a change in the table does not affect the session.
+The workbook needs Excel 365 for `XLOOKUP`. No test computed the formulas. The page for it is F-046.
 
 ### 4.2 Categories
 
@@ -214,9 +216,84 @@ It takes about 36 ms for 50 000 transactions.
 The diff will use the deltas of the change instead.
 
 **F-023 Link table** — Done — 2026-10-23
-`demos/links.py` lists each reference between stores once.
+`budgie/links.py` lists each reference between stores once.
 The state reads it to check writes and to follow deletes.
 A new connection is one entry. Tests lock the old behavior and the new one.
+
+### 4.5 Desktop app
+
+**F-040 Desktop app port** — Active — 2026-10-24
+The app is in `budgie/gui/`. It keeps the look of the old app.
+The Dashboard, Transactions, Accounts and Persons, Categories, and Import pages are done.
+The Export page is still a placeholder. See F-046.
+A page holds no data. It draws from `projects.state` and changes it with `projects.apply`.
+
+**F-041 Categorized import preview** — Future — 2026-10-24
+The import preview will run the rules on the new rows.
+It will show a count for each category before the user imports.
+A bad rule will show before it affects the ledger.
+
+**F-042 Skip rules for each account** — Future — 2026-10-24
+The user will save a list of descriptions to skip, such as `PAYMENT RECEIVED`.
+The preview will show how many rows the list skips.
+The old script had this list in its code.
+
+**F-043 Sign check in the import wizard** — Future — 2026-10-24
+The wizard will warn when the file disagrees with the sign convention of the account.
+An example is a card file where most amounts are negative. This depends on F-001.
+
+**F-044 Rule test before save** — Future — 2026-10-24
+The rule editor will show the transactions that the new rule takes.
+It will also show the categorizations that the rule changes.
+The user will see the effect before the user saves the rule.
+
+**F-045 Preview of a category delete or merge** — Future — 2026-10-24
+The dialog will list the affected transactions and rules.
+It will offer to point the rules at another category.
+This will reduce the number of detached rules. See I-012.
+
+**F-046 Export page** — Next — 2026-10-24
+The page will let the user choose the accounts and the dates.
+It will show the totals of each sheet before the file is written.
+It will use `ExcelReport` and `Export`. See F-009.
+
+**F-047 Transfer review** — Future — 2026-10-24
+The app will propose pairs of transfers between accounts.
+The user will confirm each pair before the app creates it. This depends on F-004.
+
+**F-048 History panel and undo message** — Future — 2026-10-24
+After a change, a short message will name it and offer an undo.
+A panel will list the labeled changes of the session.
+The data exists now: the session keeps a label for each change.
+
+**F-049 Task manager for background work** — Done — 2026-10-24
+`TaskManager` in `budgie/gui/tasks.py` runs long work in worker threads.
+Each task has a progress bar, an error with its traceback, and a cancel button.
+A line in the sidebar shows the running tasks. It opens a list of all tasks.
+A worker never touches the session or a widget. Only categorization uses it now. Large imports and the report are next.
+
+**F-050 Import settings in the project file** — Future — 2026-10-24
+The layout of an account will move from the settings of the machine to the project file.
+The project will also record the source file and the date of each import.
+The user will inspect an import batch or undo it as one unit. See F-005.
+
+**F-051 Balance check** — Future — 2026-10-24
+The user will enter the closing balance of a statement.
+The app will compare it with the sum of the imported rows.
+
+**F-052 Import of old project files** — Future — 2026-10-24
+The app cannot open the `.sqlite` files of the old program.
+A reader will convert them to a `.budgie` file.
+
+**F-053 Screen for detached rules** — Future — 2026-10-24
+The screen will list the rules that have no category.
+The user will point a rule at a category or delete it. See I-012.
+
+**F-054 Drag and drop for import** — Future — 2026-10-24
+The user will drop a file on the window to start an import.
+The app will find the kind of file from its content, for example a CSV statement or a JSON category file.
+A dropped CSV file will open the import wizard with the file loaded. A dropped JSON file will show the category preview.
+A drop of several files will start one import for each file.
 
 ---
 
@@ -227,27 +304,28 @@ A new connection is one entry. Tests lock the old behavior and the new one.
 This happens when the first row has text and an ISO date.
 Use `has_header=False` as a workaround.
 
-**I-002 A blank amount is zero** — Open — 2026-10-23
-`parse_money` returns 0 for a blank cell.
-A missing amount can become a real transaction of 0.
+**I-002 A blank amount is zero** — Open — 2026-10-24
+`parse_money` returns 0 for a blank cell. A test locks this behavior.
+A missing amount can become a real transaction of 0. A wrong column mapping can hide in this way.
 A blank amount must be a row error. Change it when F-002 starts.
 
 **I-003 The state does not check duplicates** — Accepted — 2026-10-23
 Only `plan_batch` looks for duplicate transactions.
 Code that calls `with_transactions` directly can add a duplicate.
 The state does not check that `external_id` is unique in an account.
+The desktop app always imports through a plan, so it is not affected.
 
 **I-004 Id types are not separate for the type checker** — Open — 2026-10-23
-`demos/ids.py` uses `Annotated`. The type checker sees all ids as `UUID`.
+`budgie/ids.py` uses `Annotated`. The type checker sees all ids as `UUID`.
 It does not find an `AccountId` used in place of a `PersonId`.
 The change was necessary because `NewType` failed on Python 3.14.
 
 **I-005 Old text in the `ids.py` docstring** — Open — 2026-10-23
-The docstring of `demos/ids.py` still describes `NewType`.
+The docstring of `budgie/ids.py` still describes `NewType`.
 It says to create an id with `AccountId(uuid4())`. This call fails now.
 
 **I-006 Dead code in `memo.py`** — Open — 2026-10-23
-Nothing uses `demos/memo.py`.
+Nothing uses `budgie/memo.py`.
 Delete it, or use it, to remove the doubt.
 
 **I-007 A short note above a wide table** — Open — 2026-10-23
@@ -264,7 +342,7 @@ The duplicate checks were then wrong.
 A `Plan` now keeps its base state. A `Resolution` raises `StalePlanError` for any other state.
 
 **I-010 The showcase script fails** — Open — 2026-10-23
-`demos/showcase.py` calls `add_root`. The node API has no such method.
+`budgie/showcase.py` calls `add_root`. The node API has no such method.
 The script has not changed since 2026-10-09.
 Update the script, or delete it.
 
@@ -274,8 +352,8 @@ An export leaves out any other rule and lists a note for each one. See F-032.
 
 **I-012 Detached rules stay** — Accepted — 2026-10-23
 A rule stays when its category is deleted. The engine ignores it.
-No tool lists detached rules yet.
-The user can point a detached rule at a new category.
+No screen lists detached rules yet. See F-053.
+The user can point a detached rule at a new category in code.
 
 **I-013 Rule confidence differs from the old engine** — Accepted — 2026-10-23
 Only the rule record sets a confidence limit. A part of `AllOf` has no confidence of its own.
@@ -294,3 +372,15 @@ The new engine drops weak matches before it ranks them. The old engine ranked fi
 It has no `below_confidence` outcome. The old statistics counted that case as no match.
 It does not have the old `new rule` branch, which could replace a manual categorization.
 Its default policy is `SAFE`. The old default was `AUTO_ONLY`.
+
+**I-017 Categorization blocks the window** — Closed — 2026-10-24
+The app ran `categorize` on the thread of the interface. The window did not respond for about 7 seconds.
+The app now runs it as a task (F-049). Large imports and the report still run on the interface thread.
+
+**I-018 Old interface faults kept on purpose** — Accepted — 2026-10-24
+The label "Accounts Persons" lost its `&` mnemonic character. Some scroll areas have a gray background.
+The port kept both faults to keep the look identical to the old app.
+
+**I-019 Old names in the scripts** — Open — 2026-10-24
+Some files in `scripts/` and `.claude/settings.local.json` still use the name `budgeter`.
+Update them, or delete the files that nothing uses.

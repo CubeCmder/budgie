@@ -1,0 +1,779 @@
+{
+  "Income": {
+    "subs": {
+      "Employment": {
+        "description": "Employment income",
+        "subs": {
+          "Salary": {
+            "description": "Regular salary, wages, bonus and overtime pay",
+            "regex": [
+              "DÉPÔT DE PAIE NV",
+              "PAYROLL DEPOSIT",
+              "SALAIRE",
+              "PAYE",
+              "BONUS",
+              "COMMISSION",
+              "OVERTIME",
+              "TEMPS SUPP"
+            ],
+            "keys": [
+              "salary",
+              "paie",
+              "wages",
+              "bonus",
+              "commission",
+              "overtime"
+            ]
+          }
+        }
+      },
+      "Insurance Payouts": {
+        "description": "Insurance claim payments",
+        "subs": {
+          "Insurance Claims": {
+            "description": "Insurance payouts",
+            "regex": [
+              "PAIEMENT DIVERS IND ALL",
+              "ASSURANCE"
+            ],
+            "keys": [
+              "insurance payout",
+              "claim"
+            ]
+          }
+        }
+      },
+      "Government Benefits": {
+        "description": "Government payments and benefits",
+        "subs": {
+          "Government Benefits": {
+            "description": "Tax refunds, CCB, and other government benefits",
+            "regex": [
+              "GST CANADA",
+              "SOLIDARITY TAX CREDIT",
+              "CCB",
+              "CHILD BENEFIT"
+            ],
+            "keys": [
+              "tax refund",
+              "child benefit",
+              "ccb",
+              "government benefit"
+            ]
+          }
+        }
+      },
+      "Investment Income": {
+        "description": "Returns from investments",
+        "subs": {
+          "Investment Income": {
+            "description": "Dividends, interest, and capital gains",
+            "regex": [
+              "DIVIDEND",
+              "DIVIDENDE",
+              "INTEREST",
+              "INTERET",
+              "CAPITAL GAIN"
+            ],
+            "keys": [
+              "dividend",
+              "interest",
+              "capital gain",
+              "investment gain"
+            ]
+          }
+        }
+      },
+      "Other Income": {
+        "description": "Miscellaneous income",
+        "subs": {
+          "Reimbursements": {
+            "description": "Expense reimbursements and refunds",
+            "regex": [
+              "REIMBURSEMENT",
+              "REMBOURSEMENT"
+            ],
+            "keys": [
+              "reimbursement"
+            ]
+          },
+          "Miscellaneous": {
+            "description": "Other income — transfers, gifts received, e-transfers",
+            "regex": [
+              "E-TRANSFER - AUTODEPOSIT",
+              "DÉPÔT AUTO - VIREMENTS",
+              "VIREMENT PAR BANQUE EN DIRECT"
+            ],
+            "keys": [
+              "gift",
+              "cadeau"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "Savings": {
+    "subs": {
+      "Registered Accounts": {
+        "description": "Tax-advantaged registered accounts",
+        "subs": {
+          "TFSA": {
+            "description": "Tax-Free Savings Account",
+            "regex": [],
+            "keys": []
+          },
+          "RRSP": {
+            "description": "Registered Retirement Savings Plan",
+            "regex": [
+              "RRSP",
+              "REER"
+            ],
+            "keys": [
+              "rrsp",
+              "reer"
+            ]
+          },
+          "Other Registered": {
+            "description": "FHSA, RESP and other registered accounts",
+            "regex": [
+              "FHSA",
+              "CELIAPP",
+              "RESP",
+              "REEE"
+            ],
+            "keys": [
+              "fhsa",
+              "celiapp",
+              "resp",
+              "reee"
+            ]
+          }
+        }
+      },
+      "Non-Registered Savings": {
+        "description": "Taxable investment and savings accounts",
+        "subs": {
+          "Investments": {
+            "description": "Brokerage and crypto accounts",
+            "regex": [],
+            "keys": [
+              "brokerage",
+              "investment account",
+              "crypto",
+              "bitcoin",
+              "ethereum"
+            ]
+          },
+          "General Savings": {
+            "description": "Emergency fund, vacation fund, short-term goals",
+            "regex": [],
+            "keys": [
+              "emergency",
+              "vacation savings",
+              "down payment",
+              "house fund"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "Expense": {
+    "subs": {
+      "Housing": {
+        "description": "Housing and home expenses",
+        "subs": {
+          "Mortgage": {
+            "description": "Mortgage payment",
+            "regex": [
+              "MORTGAGE",
+              "HYPOTHEQUE"
+            ],
+            "keys": [
+              "mortgage",
+              "hypotheque"
+            ]
+          },
+          "Property Tax": {
+            "description": "Municipal/property taxes",
+            "regex": [
+              "PROPERTY TAX",
+              "TAXE FONCIERE"
+            ],
+            "keys": [
+              "property tax"
+            ]
+          },
+          "Home Insurance": {
+            "description": "Home/tenant insurance",
+            "regex": [
+              "HOME INSURANCE",
+              "ASSURANCE HABITATION"
+            ],
+            "keys": [
+              "home insurance",
+              "tenant insurance"
+            ]
+          },
+          "Utilities": {
+            "description": "Electricity, gas, water",
+            "regex": [
+              "HYDRO",
+              "GAZ",
+              "EAU"
+            ],
+            "keys": [
+              "hydro",
+              "electricity",
+              "gas",
+              "water"
+            ]
+          },
+          "Internet & Phone": {
+            "description": "Internet and phone services",
+            "regex": [
+              "FACTURE BELL CANADA",
+              "VIDEOTRON",
+              "ROGERS",
+              "TELUS"
+            ],
+            "keys": [
+              "internet",
+              "phone",
+              "bell",
+              "videotron",
+              "rogers"
+            ]
+          },
+          "Maintenance": {
+            "description": "Home repairs, maintenance and improvements",
+            "regex": [],
+            "keys": [
+              "maintenance",
+              "repair"
+            ]
+          }
+        }
+      },
+      "Transportation": {
+        "description": "Transportation expenses",
+        "subs": {
+          "Fuel": {
+            "description": "Gasoline/diesel",
+            "regex": [
+              "SHELL",
+              "PETRO CANADA",
+              "PETRO-CANADA",
+              "ULTRAMAR",
+              "ESSO"
+            ],
+            "keys": [
+              "shell",
+              "petro canada",
+              "ultramar",
+              "esso",
+              "gas",
+              "fuel"
+            ]
+          },
+          "Maintenance & Repairs": {
+            "description": "Car maintenance and repairs",
+            "regex": [
+              "CANADIAN TIRE"
+            ],
+            "keys": [
+              "oil change",
+              "tire",
+              "repair"
+            ]
+          },
+          "Car Expenses": {
+            "description": "Car payment, insurance, parking, car rental",
+            "regex": [
+              "CAR INSURANCE",
+              "AUTO INSURANCE",
+              "AVIS",
+              "ENTERPRISE"
+            ],
+            "keys": [
+              "car payment",
+              "auto loan",
+              "car insurance",
+              "auto insurance",
+              "parking",
+              "stationnement",
+              "avis",
+              "rental",
+              "enterprise"
+            ]
+          },
+          "Transit & Rideshare": {
+            "description": "Public transit, Uber, taxis",
+            "regex": [
+              "(?i)^(?=.*UBER)(?!.*UBEREATS).*$",
+              "TAXI"
+            ],
+            "keys": []
+          },
+          "Other": {
+            "description": "Other transportation expenses",
+            "regex": [
+              "PARC INDIGO",
+              "SUPERIOR PARKING LTD MONTREAL"
+            ],
+            "keys": [
+              "bixi",
+              "bike share"
+            ]
+          }
+        }
+      },
+      "Food": {
+        "description": "Food and dining",
+        "subs": {
+          "Groceries & Alcohol": {
+            "description": "Grocery shopping",
+            "regex": [
+              "IGA EXTRA",
+              "METRO",
+              "PROVIGO",
+              "ADONIS",
+              "COSTCO",
+              "MAXI",
+              "SUPER C",
+              "SAQ",
+              "LCBO",
+              "ALIMENTATION",
+              "BULK BARN",
+              "SUPERMARCHE PA",
+              "MARCHE BEACONSFIELD"
+            ],
+            "keys": [
+              "iga extra",
+              "GRIL",
+              "iga",
+              "metro",
+              "provigo",
+              "maxi",
+              "super c",
+              "saq",
+              "alcohol",
+              "beer",
+              "wine"
+            ]
+          },
+          "Restaurants & Cafes": {
+            "description": "Restaurants, fast food, and coffee shops",
+            "regex": [
+              "TAPAS",
+              "A&W",
+              "OLIVE GARDEN",
+              "BBQ",
+              "STEAK",
+              "SUSHI",
+              "TIM HORTONS",
+              "MCDONALD",
+              "POPEYES",
+              "DOMINOS",
+              "CHIPOTLE",
+              "STARBUCKS",
+              "CAFE",
+              "RESTAURANT",
+              "UBEREATS",
+              "LEPETITITALIEN",
+              "CABANE ERABLE",
+              "DISPATCH COFFEE",
+              "JAPONAIS"
+            ],
+            "keys": [
+              "restaurant",
+              "tapas",
+              "olive garden",
+              "bbq",
+              "steak",
+              "shawarma",
+              "sushi",
+              "tim hortons",
+              "mcdonald",
+              "popeyes",
+              "dominos",
+              "pizza",
+              "chipotle",
+              "cafe",
+              "coffee",
+              "starbucks"
+            ]
+          },
+          "Other": {
+            "description": "Other food expenses (specialty stores, work cafeteria)",
+            "regex": [
+              "FROMAGERIE",
+              "CAFETERIA NORDIK C/A BROSSARD"
+            ],
+            "keys": []
+          }
+        }
+      },
+      "Health & Personal Care": {
+        "description": "Health and personal care",
+        "subs": {
+          "Medical & Prescriptions": {
+            "description": "Doctor, dentist, vision, pharmacy",
+            "regex": [
+              "DENTIST",
+              "DENTAL",
+              "DOCTOR",
+              "CLINIC",
+              "PHARMACY",
+              "PHARMAPRIX",
+              "JEAN COUTU",
+              "OPTOMETRIST",
+              "EYEWEAR",
+              "GREICHE & SCAFF",
+              "CENTRE DENTAIRE"
+            ],
+            "keys": [
+              "dentist",
+              "doctor",
+              "medical",
+              "clinic",
+              "pharmaprix",
+              "pharmacy",
+              "jean coutu",
+              "prescription",
+              "optometrist",
+              "glasses",
+              "contacts"
+            ]
+          },
+          "Gym & Fitness": {
+            "description": "Gym memberships and fitness",
+            "regex": [
+              "GYM VITAL FORME",
+              "WORLD GYM"
+            ],
+            "keys": [
+              "gym vital forme",
+              "gym",
+              "fitness"
+            ]
+          },
+          "Personal Care": {
+            "description": "Hair, spa, grooming",
+            "regex": [
+              "BISTRO NORDIQUE",
+              "SCANDINAVE"
+            ],
+            "keys": [
+              "bistro nordique",
+              "scandinave",
+              "spa",
+              "hair",
+              "salon"
+            ]
+          }
+        }
+      },
+      "Shopping & Entertainment": {
+        "description": "Retail and entertainment",
+        "subs": {
+          "Online Shopping": {
+            "description": "Amazon and other online retailers",
+            "regex": [
+              "AMAZON",
+              "AMZN MKTP"
+            ],
+            "keys": [
+              "amazon",
+              "online shopping",
+              "amzn mktp"
+            ]
+          },
+          "General Retail": {
+            "description": "Department stores, dollar stores, hardware",
+            "regex": [
+              "WALMART",
+              "CANADIAN TIRE",
+              "RONA",
+              "WAL-MART",
+              "DOLLARAMA",
+              "ARCHAMBAULT",
+              "LAMAISONSIMONS",
+              "DESERRES"
+            ],
+            "keys": [
+              "walmart",
+              "canadian tire",
+              "rona"
+            ]
+          },
+          "Home Goods": {
+            "description": "Furniture, home decor, appliances",
+            "regex": [
+              "IKEA",
+              "MARSHALLS",
+              "WINNERSHOMESENSE"
+            ],
+            "keys": [
+              "ikea",
+              "home decor",
+              "furniture"
+            ]
+          },
+          "Clothing & Accessories": {
+            "description": "Clothing, footwear, and accessories",
+            "regex": [
+              "L'EQUIPEUR",
+              "GAP",
+              "OLD NAVY",
+              "H&M",
+              "SPORTS EXPERTS",
+              "DYNAMITE"
+            ],
+            "keys": [
+              "l'equipeur",
+              "clothing",
+              "clothes"
+            ]
+          },
+          "Gaming": {
+            "description": "Video games and gaming purchases",
+            "regex": [
+              "PLAYSTATION",
+              "Xbox",
+              "Steam"
+            ],
+            "keys": [
+              "playstation",
+              "xbox",
+              "steam",
+              "gaming"
+            ]
+          },
+          "Entertainment": {
+            "description": "Movies, museums, events, hobbies",
+            "regex": [
+              "FAMOUS PLAYER",
+              "CINEPLEX",
+              "LEGO"
+            ],
+            "keys": [
+              "famous player",
+              "cineplex",
+              "museum",
+              "musee",
+              "cinema",
+              "lego",
+              "hobby"
+            ]
+          },
+          "Other": {
+            "description": "Other shopping",
+            "regex": [
+              "GIFT STORE",
+              "SOPHIE LAROCHE",
+              "SQDC",
+              "ONGLES BOISBRIAND"
+            ],
+            "keys": []
+          }
+        }
+      },
+      "Subscriptions & Services": {
+        "description": "Monthly subscriptions and services",
+        "subs": {
+          "Software & Cloud": {
+            "description": "Software and cloud subscriptions",
+            "regex": [
+              "GOOGLE",
+              "MICROSOFT",
+              "ADOBE",
+              "CLAUDE.AI SUBSCRIPTION"
+            ],
+            "keys": [
+              "google",
+              "microsoft",
+              "adobe",
+              "dropbox"
+            ]
+          },
+          "Streaming & Entertainment": {
+            "description": "Netflix, Disney+, Spotify, gaming services",
+            "regex": [
+              "NETFLIX",
+              "DISNEY",
+              "PRIME VIDEO"
+            ],
+            "keys": [
+              "netflix",
+              "disney",
+              "prime video",
+              "spotify",
+              "playstation plus",
+              "xbox gamepass",
+              "subscription"
+            ]
+          }
+        }
+      },
+      "Travel": {
+        "description": "Travel and vacation expenses",
+        "subs": {
+          "Transport": {
+            "description": "Flights and travel transport",
+            "regex": [
+              "AIR CANADA",
+              "WESTJET"
+            ],
+            "keys": [
+              "air canada",
+              "westjet",
+              "flight",
+              "airline"
+            ]
+          },
+          "Accommodation": {
+            "description": "Hotels and lodging",
+            "regex": [
+              "EXPEDIA",
+              "HOTEL",
+              "AIRBNB"
+            ],
+            "keys": [
+              "expedia",
+              "hotel",
+              "airbnb",
+              "booking"
+            ]
+          },
+          "Other": {
+            "description": "Activities, travel insurance, SIM cards",
+            "regex": [
+              "VIATOR",
+              "AIRALO"
+            ],
+            "keys": [
+              "viator",
+              "tour",
+              "attraction",
+              "airalo",
+              "travel insurance"
+            ]
+          }
+        }
+      },
+      "Taxes & Government": {
+        "description": "Government payments and taxes",
+        "subs": {
+          "Government Services": {
+            "description": "License, permits, professional orders, fines",
+            "regex": [
+              "SAAQ",
+              "PASSPORT",
+              "ORDRE DES ARCHITECTES",
+              "ORDRE DES ARCHITECTES"
+            ],
+            "keys": [
+              "saaq",
+              "passport",
+              "license",
+              "permit",
+              "fine",
+              "ticket",
+              "amende"
+            ]
+          }
+        }
+      },
+      "Financial": {
+        "description": "Financial fees and charges",
+        "subs": {
+          "Fees & Charges": {
+            "description": "Credit card fees and other financial charges",
+            "regex": [
+              "MEMBERSHIP FEE INSTALLMENT"
+            ],
+            "keys": [
+              "membership fee installment",
+              "annual fee"
+            ]
+          }
+        }
+      },
+      "Miscellaneous": {
+        "description": "Uncategorized expenses",
+        "subs": {
+          "Transfers": {
+            "description": "Money transfers sent",
+            "regex": [
+              "E-TRANSFER SENT",
+              "VIREMENT ENVOYÉ",
+              "TÉLÉVIREMENT AU COMPTE DE DÉPÔT"
+            ],
+            "keys": [
+              "virement"
+            ]
+          },
+          "Pets": {
+            "description": "Veterinary and pet expenses",
+            "regex": [
+              "VET",
+              "VETERINARY",
+              "CLINIQUE VETERINAIRE"
+            ],
+            "keys": [
+              "vet",
+              "veterinary"
+            ]
+          },
+          "Other": {
+            "description": "Cash withdrawals, gifts, donations, and other",
+            "regex": [
+              "RETRAIT",
+              "WITHDRAWAL"
+            ],
+            "keys": [
+              "retrait",
+              "withdrawal",
+              "cash",
+              "gift"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "Transfer": {
+    "subs": {
+      "Wealthsimple": {
+        "description": "Transfers to and from Wealthsimple investment accounts",
+        "subs": {
+          "WS Placements": {
+            "description": "TFSA, FHSA, RRSP and other Wealthsimple investment placements",
+            "regex": [
+              "PLACEMENT WS INVESTMENTS"
+            ],
+            "keys": [
+              "wealthsimple placement"
+            ]
+          }
+        }
+      },
+      "Credit Cards": {
+        "description": "Credit card balance payments — both sides captured via CSV import",
+        "subs": {
+          "Credit Card Payment": {
+            "description": "Payments toward credit card balances",
+            "regex": [
+              "PAYMENT - THANK YOU",
+              "ONLINE BANKING TRANSFER -",
+              "ONLINE TRANSFER TO DEPOSIT ACCOUNT-"
+            ],
+            "keys": []
+          }
+        }
+      }
+    }
+  }
+}

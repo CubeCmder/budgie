@@ -27,6 +27,8 @@ can be undone, and your work is saved to one small file as you go.
   50,000 transactions against 346 rules take about 7 seconds.
 - **Excel report.** One workbook: an editable transactions table (category dropdowns) and a summary sheet per
   category type whose totals are live formulas. `ExcelReport().export(state, "report.xlsx")`.
+- **A task list for long work.** Auto-categorize runs in the background with a progress bar; the sidebar shows what is
+  running, and a click opens the full list with errors and a cancel button. The window stays usable.
 - **Undo and redo for everything**, because every edit is a change applied to an immutable snapshot of the ledger.
 - **One project file.** SQLite, saved incrementally (a one-row save takes milliseconds), versioned with automatic
   upgrades and a backup, safe in a synced folder such as OneDrive.
@@ -110,11 +112,13 @@ budgie/                     the package
 ├── interchange/                            import and export: formats, subjects, plans
 ├── matching.py  categorizer.py             rule matching and the categorization engine
 ├── gui/                                    the desktop app (PyQt5): pages, style, project manager
+├── progress.py                             progress callback and cancellation, without any UI
 ├── reports/                                Excel report
 ├── project/                                the SQLite project file: tables, migrations, autosave
 ├── assets/budgie.png                       the mascot
 └── DIARY.md                                ideas and issues log
 tests/                      the test suite
+samples/                    made-up statements for two people, plus categories (for demos and tests)
 dev_files/                  sample statements and categories.json (not tracked)
 ```
 
