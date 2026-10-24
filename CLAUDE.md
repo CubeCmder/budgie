@@ -42,6 +42,7 @@ LedgerState ──(a Change: LedgerState -> LedgerState)──▶ new LedgerStat
 - **`budgie/readers/`** — strict CSV parsing: delimiter/encoding detection, date format inference, money parsing, column mapping. Bad rows are reported with their line numbers, not raised.
 - **`budgie/interchange/`** — one vocabulary for all import and export: a **Format** (how bytes look: CSV, JSON), a **Subject** (what moves: transactions, categories), a **Batch**, a **Plan** and a **Verdict**. `Import(subject, format).prepare(state, path)` returns a `Plan`; `plan.verdict(...)` returns a `Resolution`, which is a change with a report. `Export(subject, format).run(...)` is the mirror.
 - **`budgie/matching.py`, `categorizer.py`, `categorization.py`** — rules (regex and fuzzy keyword specs, combinable) and the categorization engine. `categorize(state, ...)` returns a change with a report; `OverridePolicy` says which existing categorizations it may replace.
+- **`budgie/reports/`** — `ExcelReport().export(state, path, accounts, date_range)` writes the Excel workbook (needs Excel 365 for `XLOOKUP`): an editable transactions table plus formula-driven summary sheets per category type. `build_rows` is the testable data layer. It never changes the state.
 - **`budgie/project/`** — the project file (SQLite): tables declared in one registry, versioned with migrations (backup first), revision check against outside changes, `AutoSave`.
 - **`budgie/DIARY.md`** — ideas, the horizon and known issues. It has its own writing rules (ASD-STE100 Simplified Technical English). **Do not change it without the user's permission** (its rule R7), and follow its rules when you do.
 
@@ -61,7 +62,7 @@ LedgerState ──(a Change: LedgerState -> LedgerState)──▶ new LedgerStat
 
 ## Test Suite
 
-`tests/` (about 670 tests plus subtests). There is no shared `conftest.py`: each file builds small ledgers itself. Conventions that matter:
+`tests/` (about 700 tests plus subtests). There is no shared `conftest.py`: each file builds small ledgers itself. Conventions that matter:
 - Map iteration order is arbitrary (hash order). Never depend on it in a test; pick records by a property, not with `next(iter(...))`.
 - New behavior is checked by *breaking it on purpose*: change the code in a known way and confirm a test fails. Tests that pass either way are not tests.
 - Tests that need `dev_files/categories.json` skip when it is absent (`dev_files/` is not tracked).

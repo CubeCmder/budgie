@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="budgie/assets/budgie.png" width="360" alt="Budgie, the mascot: a green budgerigar standing on a stack of gold coins">
+  <img src="budgie/assets/budgie_no_bg.png" width="360" alt="Budgie, the mascot: a green budgerigar standing on a stack of gold coins">
 </p>
 
 # Budgie
@@ -8,8 +8,8 @@ Personal budgeting that never changes your data behind your back. Budgie imports
 transactions into categories with rules, and shows **what a change will do before it does it**. Every change
 can be undone, and your work is saved to one small file as you go.
 
-> **Status: porting.** The new core described here is complete and tested. The desktop UI and the Excel
-> reports come next.
+> **Status: porting.** The new core described here is complete and tested. The desktop UI
+> comes next.
 
 ---
 
@@ -24,6 +24,8 @@ can be undone, and your work is saved to one small file as you go.
 - **Auto-categorization with a preview.** The engine ranks matches (subcategory beats category beats type, exact
   beats fuzzy), respects what you categorized by hand, and returns a change you can look at, apply, or undo.
   50,000 transactions against 346 rules take about 7 seconds.
+- **Excel report.** One workbook: an editable transactions table (category dropdowns) and a summary sheet per
+  category type whose totals are live formulas. `ExcelReport().export(state, "report.xlsx")`.
 - **Undo and redo for everything**, because every edit is a change applied to an immutable snapshot of the ledger.
 - **One project file.** SQLite, saved incrementally (a one-row save takes milliseconds), versioned with automatic
   upgrades and a backup, safe in a synced folder such as OneDrive.
@@ -105,6 +107,7 @@ budgie/                     the package
 ├── readers/                                CSV parsing: delimiters, dates, money, column mapping
 ├── interchange/                            import and export: formats, subjects, plans
 ├── matching.py  categorizer.py             rule matching and the categorization engine
+├── reports/                                Excel report
 ├── project/                                the SQLite project file: tables, migrations, autosave
 ├── assets/budgie.png                       the mascot
 └── DIARY.md                                ideas and issues log
