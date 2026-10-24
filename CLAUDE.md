@@ -1,0 +1,207 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+The project is called **Budgie** (mascot: a budgerigar on a stack of coins, `budgie/assets/budgie.png`). The package is `budgie/`.
+
+## Commands
+
+Dependencies and the virtual environment are managed with [uv](https://docs.astral.sh/uv/). Run `uv sync --extra dev` once to create `.venv` and install everything (core deps plus `pytest`/`ofxparse`/`pyqtdarktheme`).
+
+```bash
+# Run tests (pytest.ini sets pythonpath=. and testpaths=tests)
+uv run pytest
+
+# Run a single test file / a single test
+uv run pytest tests/test_categorizer.py
+uv run pytest tests/test_categorizer.py::TestRanking::test_priority_breaks_a_tie_of_equal_kind
+
+# Type-check (the package is checked with --strict; memo.py and showcase.py are known leftovers, see the diary)
+uv run --with mypy mypy --strict budgie
+```
+
+There is no build step. The desktop entry point (`budgie-ui`) returns with the UI port.
+
+## Architecture
+
+Budgie keeps the whole ledger as one **immutable snapshot** and changes it only through **changes** that can be previewed and undone:
+
+```
+LedgerState ──(a Change: LedgerState -> LedgerState)──▶ new LedgerState
+     │                                                     Session     current state, undo/redo, preview/commit
+     ├─ index (derived, rebuilt or carried forward)        ProjectFile SQLite project file, incremental saves
+     └─ graph/ nodes (rich, state-bound views)             AutoSave    saves after every change
+```
+
+- **`budgie/state.py`** — `LedgerState`: six immutable `immutables.Map`s (persons, accounts, transactions, categories, categorizations, rules). Every mutation is a pure `with_*` / `without_*` method that returns a new state, or `self` when nothing changes. States compare by identity, so "is it saved?" is `state is saved_state`.
+- **`budgie/links.py`** — every reference between stores is declared once (`LINKS`): whether a write needs its parent, and whether deleting a parent cascades, clears or keeps its children. `state.py` reads it; a new connection is one `Link`, no mutation method is edited.
+- **`budgie/index.py`, `diff.py`** — persistent reverse-relation index (ids only, maintained incrementally) and `diff(before, after)`, which also drives incremental saves.
+- **`budgie/session.py`** — `Session` holds the current state with undo/redo. `preview(change)` computes the new state and its diff without applying it; `commit` applies it. A change may carry a `label` and a `report`.
+- **`budgie/records/`** — frozen record dataclasses. `TransactionRecord.date` is timezone-aware and always UTC (`budgie/timeutil.py`: a statement date is midnight UTC of that day).
+- **`budgie/graph/`** — the node API (`state.ledger`): snapshot-bound handles that add relationships and change builders to records.
+- **`budgie/readers/`** — strict CSV parsing: delimiter/encoding detection, date format inference, money parsing, column mapping. Bad rows are reported with their line numbers, not raised.
+- **`budgie/interchange/`** — one vocabulary for all import and export: a **Format** (how bytes look: CSV, JSON), a **Subject** (what moves: transactions, categories), a **Batch**, a **Plan** and a **Verdict**. `Import(subject, format).prepare(state, path)` returns a `Plan`; `plan.verdict(...)` returns a `Resolution`, which is a change with a report. `Export(subject, format).run(...)` is the mirror.
+- **`budgie/matching.py`, `categorizer.py`, `categorization.py`** — rules (regex and fuzzy keyword specs, combinable) and the categorization engine. `categorize(state, ...)` returns a change with a report; `OverridePolicy` says which existing categorizations it may replace.
+- **`budgie/project/`** — the project file (SQLite): tables declared in one registry, versioned with migrations (backup first), revision check against outside changes, `AutoSave`.
+- **`budgie/DIARY.md`** — ideas, the horizon and known issues. It has its own writing rules (ASD-STE100 Simplified Technical English). **Do not change it without the user's permission** (its rule R7), and follow its rules when you do.
+
+## Key Domain Concepts
+
+**Category hierarchy (3 levels):** `CategoryLevel` One → Two → Three (type, category, subcategory). Level One roots are `Income`, `Savings`, `Expense`, `Transfer`. A transaction can be categorized at any level.
+
+**Rules are entities.** A `RuleRecord` has a target category, a spec (`RegexSpec`, `KeywordSpec`, `AllOf`, `AnyOf`, `Not`), confidence, priority and `enabled`. Deleting a category keeps its rules (detached, never used, can be re-pointed). Deleting a rule clears `matched_rule_id` on the categorizations it made.
+
+**Categorization engine.** Matches weaker than the minimum confidence are dropped *before* ranking, so a weak fuzzy hit cannot hide a strong exact one. Ranking is `(precision, exactness, priority, confidence)`. Manual and imported categorizations are never replaced by `OverridePolicy.SAFE` (the default). `type_fallback=True` files what is left under Income (amount >= 0) or Expense by the sign.
+
+**Sign convention.** Expenses are stored negative. `AccountType.get_sign_convention()` says how an account's files write them; `TransactionSubject` flips the sign for `PositiveIsExpense` (credit cards, loans). `CR`/`DR` markers are not supported.
+
+**Importing and duplicates.** Rows inside one file are never duplicates of each other. A row whose bank id (`external_id`) exists is a certain duplicate (`plan.known`). Without an id, a run of at least `min_run` (3) adjacent rows that already exist is quarantined (`plan.suspected`) until a `Verdict` releases it. A plan is only valid for the state it was made for (`StalePlanError`).
+
+**Everything is a change.** To edit the ledger, build a change (a function `LedgerState -> LedgerState`, usually from the node API or an `Import`/`categorize` result), `session.preview` it, then `commit`.
+
+## Test Suite
+
+`tests/` (about 670 tests plus subtests). There is no shared `conftest.py`: each file builds small ledgers itself. Conventions that matter:
+- Map iteration order is arbitrary (hash order). Never depend on it in a test; pick records by a property, not with `next(iter(...))`.
+- New behavior is checked by *breaking it on purpose*: change the code in a known way and confirm a test fails. Tests that pass either way are not tests.
+- Tests that need `dev_files/categories.json` skip when it is absent (`dev_files/` is not tracked).
+
+Test markers defined in `pytest.ini`: `slow`, `integration`.
+
+Tests may need to be extended in order to lock in some features/behaviors/invariants.
+
+## End Goal
+A personal finance or budgeting app for tracking expenses across categories.
+
+## Features
+
+   - Automatic categorisation:
+     - Different layers of categorisation (CategoryType, Category, SubCategory)
+   - Loading from csv:
+     - Support custom header shapes
+     - Automatically or manually resolve transaction type (credit or debit) and adjust transaction sign accordingly
+     - Support manual inputs for category through the importer
+   - Exporting to report
+     - Full transaction list
+     - Categories list
+     - Per CategoryType/Category/SubCategory breakdown
+     - Be able to alter the report post generation (changing a transaction's category) without impacting budgeter session (independently)
+   - Support user profiles
+     - Remember column mapping per account (for importing csv)
+## UI
+### 1. Aesthetic Principles
+
+The design follows one governing idea: data is the hero, chrome stays invisible.
+
+**Color palette.** The app background is a very slightly warm off-white (`#F7F6F3`) rather than pure white — softer on the eye for long sessions, and it lets pure-white (`#FFFFFF`) surface cards read as elevated without needing any drop shadow. The sidebar is near-black (`#1C1C1A`), grounding the app and keeping navigation visually separate from content. Three semantic colors carry meaning throughout: a deep green for income (`#1D9E75`), a coral-red for expenses (`#D85A30`), a deep purple for savings (`#7F77DD`). Amber (`#BA7517`) is reserved exclusively for "needs attention" — uncategorized cards, low-confidence badges, warning pills — so it never has to be reinterpreted per screen. A neutral blue accent (`#378ADD`, the same one used for selection and focus) marks manual categorization. CSV-sourced categorization stays neutral gray. Borders sit at a barely-there `#E8E6E0`, primary text at `#1A1A18`, muted text at `#78766E`, and hint text at `#B0AEA6`. Account identity, where it appears as a dot-tag, follows the per-account-type mapping defined alongside the palette tokens.
+
+**Typography.** A single typeface — Figtree — is used everywhere, paired with a structured size scale: small uppercase tracked labels for section headers, a default body size for most content, slightly elevated sizes for subtitles and toolbar labels, and two heading sizes for card titles and page titles. Weights are limited to four steps (regular, medium, semibold, bold) and used sparingly: semibold or bold reserved for headings and amounts, medium for navigation and primary actions, regular everywhere else. Financial figures use tabular numerals so columns align cleanly. Amounts read larger and bolder than the surrounding description text — the eye should land on money first.
+
+**Density.** Compact but not cramped. Transactions render as cards (see §2) with a comfortable variant and a denser compact variant, toggled from the list's density control. Filter panels and stat-card rows avoid wasted vertical space, since both are used constantly during a session.
+
+**Sidebar.** A dark, persistent sidebar suits a desktop tool that stays open for long stretches. Navigation buttons follow a role-based stylesheet pattern (`role="nav"`), with subdued resting text, a brightened hover state, and a clearly distinct active state. Section labels sit above grouped nav items in a small tracked uppercase style. An account balance strip at the sidebar's base gives a glanceable net position at all times — one row per account, colored dot, name, current balance.
+
+**Categorization feedback.** The source badge — auto / manual / csv / needs-review — stays persistent and visible without being loud: green for auto, blue for manual, neutral gray for csv, amber for needs-review. Cards needing attention get a faint amber background wash, just enough for the eye to pick them out while scanning. The primary workflow is the Status checklist's "Needs review" checkbox inside the filter panel (see §2.4): check it, work through the amber cards, uncheck when done.
+
+**No decorative elements.** Corner rounding stays subtle (small, medium, and large radii tokens, used purposefully — small for inputs, medium for buttons, large for cards). No gradients, no colored section headers, no drop shadows. Borders are 1px and barely visible. Charts reuse the same three semantic colors rather than introducing new ones. Color is reserved for meaning, not decoration.
+
+---
+
+### 2. Transactions View
+
+#### 2.1 Layout
+
+A persistent left filter panel sits between the navigation sidebar and the content area. The topbar carries the page title, a subtitle (transaction count, accounts in scope), a filter-panel toggle, and two actions: **Auto-categorize** and **Import CSV** — the same title-plus-actions topbar pattern used on every page.
+
+Below the topbar, a thin subheader row shows the live count ("142 txns · 18 need review") on the left and two icon toggles on the right: sort and density.
+
+#### 2.2 Transaction cards
+
+Each transaction renders as a rounded card with a 1px border. The card emphasizes density on its primary row, with secondary information falling to a second row only when present:
+
+- **Row 1 (always shown)** — checkbox, a colored icon bubble for the category type, the raw bank description (merchant data is sparse and unreliable across institutions, so the description is the dependable identifier), the category pill (`Food › Groceries`, or a dashed italic "Uncategorized" placeholder), the source badge, the date, the amount (bold, colored — coral-red for expenses, green for income), and an edit icon that only appears on hover.
+- **Row 2 (conditional)** — dot-tags carrying secondary metadata when applicable: account identity (color per institution), and the merchant name when one was successfully extracted. The row is omitted entirely when neither applies, so simple transactions stay single-line.
+
+Cards needing review get a faint amber background wash. Selected cards get a left border accent and a light tint in the selection-accent blue.
+
+#### 2.3 Multi-select and context menu
+
+- Click selects a card and clears any other selection.
+- Ctrl+click toggles a single card's selection without affecting the rest.
+- Shift+click selects a contiguous range from the last-selected card.
+- Right-click opens a context menu: **Edit Item…** (only when exactly one card is selected), **Categorize Selected**, **Clear Category**, **Delete N Item(s)**, **Select All**, **Deselect All**.
+
+The context menu gets a light skin to match the rest of the app — white background, 1px border in the same tone as card borders, small corner radius, Qt's default heavy drop-shadow suppressed where possible.
+
+#### 2.4 Filter panel (Transactions)
+
+A 280px animated panel (slide + fade via `QPropertyAnimation`), containing:
+
+- **Search** — free-text match against description and merchant.
+- **Accounts** — a checklist (default Qt checkbox styling), with a small colored dot-tag beneath each account label indicating institution identity.
+- **Status** — a checklist for Auto-categorized / Manual / Needs review, using the same colored dot-tag convention (green / blue / amber).
+- **Amount** — a custom-painted dual-handle range slider; flat gray track, solid blue fill between handles, white handles with a blue border, min/max labels above.
+- **Categories** — a scrollable checklist with `All` / `None` ghost mini-buttons and a muted count per row.
+- **Reset all filters** — a ghost link at the panel's base.
+
+#### 2.5 Category picker
+
+A search-plus-tree popup rather than a flat dropdown — necessary once the hierarchy grows past a couple of dozen subcategories:
+
+- An "Uncategorized" row at the top, followed by a divider.
+- Category groups, each with a bold header and indented subcategory rows showing a count.
+- Category headers are themselves clickable (an "assign to category" hint appears on hover), supporting category-level assignment per the `CategorizationTarget` precision spectrum — not every transaction needs to be forced down to a subcategory.
+- The selected subcategory is highlighted with a blue tint and a checkmark.
+- Footer buttons: `Clear`, `Cancel`, `Select`.
+
+---
+
+### 3. Dashboard View
+
+The dashboard is read-only — nothing here is directly editable. It answers "how did this period go?" at a glance.
+
+#### 3.1 Topbar and filters
+
+The topbar carries a filter-panel toggle, the page title, a subtitle (transaction count and categorization percentage for the loaded period), and two actions: **Auto-categorize** and **Re-run**.
+
+The dashboard's filter panel applies to every card on the page and covers a different set of dimensions than the Transactions panel:
+
+- **Persons** — which household members to include. Accounts are associated with a `Person` entity (one person per account); filtering by person filters by the accounts attributed to those people.
+- **Accounts** — which accounts to include directly.
+- **Date range** — a start date plus a duration (with presets like "last month" or "current month"), or optionally an explicit end date in place of a duration.
+
+#### 3.2 Stat cards
+
+Four cards in a row — Income, Expenses, Savings, Net — each a single large number in its semantic color (green, coral-red, purple, and plain near-black for Net, since it can move either direction). A small muted line below each adds context: source count, transaction count, account names.
+
+#### 3.3 Card grid
+
+Every card in the grid shares the same chrome: subtle rounded corners, a 1px border, and a topbar split from the card body by a thin divider line in the same tone as the border, so the two merge cleanly. The topbar's right-hand slot is reserved for card-level controls — typically an options button (gear/ellipsis) for cards with configurable settings, or a "view all" link for cards that pass through to another page. Card type determines what goes there; the slot's exact contract is left open at this stage of the design.
+
+**Grid layout (forward-looking).** The grid should ultimately be responsive and adjust to the application window size, with cards taking the space they need rather than living in fixed slots. The long-term target is a drag-and-drop flow layout: cards can be reordered, closed (removed from the dashboard), and new cards added as more card types are built. The initial implementation can use a fixed-size grid to sidestep the complexity of dynamic layout work; the dynamic version is a later iteration, not a v1 requirement.
+
+#### 3.4 Card types
+
+- **Periodic spending chart** — bar or line chart grouped by Income, Expenses, and Savings across the filtered period, using the same three semantic colors as the stat cards. The options button toggles periodization (daily/weekly/monthly).
+- **Top expense categories** — a ranked list: name, proportional bar, dollar amount. No percentages, no pie chart. Five categories by default; the options button adjusts the count.
+- **Recent transactions** — minimal: four or five most recent entries, each with a colored category icon, the subcategory label, and the amount. Read-only, with a "view all" link in the topbar slot linking to the Transactions page.
+- **Categorization health** — four progress bars showing the source breakdown: auto-categorized (green), manual override (blue), from CSV column (neutral gray), uncategorized (amber). Below the bars, a chip cluster surfaces the most common unmatched description strings.
+
+---
+
+### 4. Open Questions
+
+**Static period label vs. adjustable date filter.** If the sidebar carries a period label, it can fall out of sync with the Dashboard's adjustable date-range filter. Decide whether the sidebar label should track the active dashboard filter dynamically, or whether sidebar and dashboard date scopes should be treated as independent — and, in the latter case, surface the distinction somewhere visible.
+
+
+
+## Comments / Docstrings
+Every relevant piece of code needs to be properly documented. 
+Docstrings should be written in numpy format.
+Function docstrings should document all inputs as well as output format/shape.
+Class docstrings can be kept concise and document intent and expectations.
+
+Comment lines when the technique or its purpose is not trivially obvious.
+In other words, only when the code is trivially obvious that we can omit comments.
+
+Always provide extensive but clean type hints.

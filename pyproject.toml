@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "budgie"
+version = "0.1.0"
+description = "Personal budgeting tool: imports bank CSV/OFX statements, auto-categorizes transactions, and exports Excel reports."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "dateparser>=1.4.3",
+    "openpyxl>=3.1.5",
+    "pyqt5>=5.15.11",
+    "rapidfuzz>=3.14.6",
+    "quiffen",
+    "ollama",
+    "pydantic",
+    "immutables",
+    "cachetools",
+    "numpy"
+
+]
+
+[project.optional-dependencies]
+dev = [
+    "ofxparse>=0.21",
+    "pyqtdarktheme>=2.1.0",
+    "pytest>=9.1.1",
+]
+
+# The desktop entry point (budgie-ui) comes with the UI.
+
+[tool.hatch.build.targets.wheel]
+packages = ["budgie"]
+
+[tool.uv]
+required-environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]

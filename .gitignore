@@ -1,0 +1,21 @@
+/!trash/
+/dev_files/
+/.idea/
+/.vscode/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# uv / venv
+.venv/
+
+# local databases and generated reports
+*.sqlite
+*.db
+*.xlsx
+
+# one-time local tools (never committed)
+tools/local/
