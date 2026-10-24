@@ -98,11 +98,11 @@ Each feature and each issue is an entry. An entry has these fields:
 - F-011, F-040.
 
 ### Next
-- F-020, F-033, F-046.
+- F-020, F-033, F-046, F-055.
 
 ### Later
 - F-001, F-002, F-003, F-004, F-005, F-006, F-008, F-012, F-021, F-022, F-031, F-032.
-- F-041, F-042, F-043, F-044, F-045, F-047, F-048, F-050, F-051, F-052, F-053, F-054.
+- F-041, F-042, F-043, F-044, F-045, F-047, F-048, F-050, F-051, F-052, F-053, F-054, F-056.
 
 ---
 
@@ -294,6 +294,23 @@ The user will drop a file on the window to start an import.
 The app will find the kind of file from its content, for example a CSV statement or a JSON category file.
 A dropped CSV file will open the import wizard with the file loaded. A dropped JSON file will show the category preview.
 A drop of several files will start one import for each file.
+
+**F-055 Stale mark for automatic categorizations** — Next — 2026-10-24
+An automatic categorization will keep a fingerprint of the rule set it came from.
+The fingerprint is a hash of each rule and of the level of each category. Manual and imported categorizations have none.
+The app will compare it with the current rule set. A difference means the result may be out of date.
+The dashboard and the Categories page will show the count and open the preview of a new run. This needs schema version 3.
+
+**F-056 Separate store for automatic categorizations** — Future — 2026-10-24
+Automatic results will move to their own store with their fingerprint. Manual and imported results stay in `categorizations`.
+The effective category will be the manual one, or else the automatic one.
+This makes a full recompute simple and can remove most of `OverridePolicy`. It changes the link table, the diff, the save format, and the pages.
+
+**F-057 Auto-save switch and manual save** — Done — 2026-10-24
+The user can turn auto-save off in the project switcher. The setting stays on the machine.
+While it is off, an amber dot marks the project name and the window title. Ctrl+S or Save now writes the changes.
+A prompt to save, discard, or cancel appears before the user opens, creates, or closes a project, or quits, with unsaved changes.
+This also catches an automatic save that failed.
 
 ---
 
