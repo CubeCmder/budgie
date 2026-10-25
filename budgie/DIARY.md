@@ -95,14 +95,15 @@ Each feature and each issue is an entry. An entry has these fields:
 ## 3. Horizon
 
 ### Now
-- F-011, F-040.
+- F-011, F-040, F-060.
 
 ### Next
-- F-020, F-033, F-046, F-055.
+- F-059, F-058, F-020, F-033, F-046, F-055.
 
 ### Later
 - F-001, F-002, F-003, F-004, F-005, F-006, F-008, F-012, F-021, F-022, F-031, F-032.
 - F-041, F-042, F-043, F-044, F-045, F-047, F-048, F-050, F-051, F-052, F-053, F-054, F-056.
+- F-061, F-062, F-063, F-064.
 
 ---
 
@@ -311,6 +312,49 @@ The user can turn auto-save off in the project switcher. The setting stays on th
 While it is off, an amber dot marks the project name and the window title. Ctrl+S or Save now writes the changes.
 A prompt to save, discard, or cancel appears before the user opens, creates, or closes a project, or quits, with unsaved changes.
 This also catches an automatic save that failed.
+
+**F-058 Rule check** — Next — 2026-10-24
+A report on the Categories page will list the problems of the rule set. It will offer a fix for each problem, with a preview.
+- Redundant: a regex that is plain text and a keyword on the same category covers it. The fix keeps the keyword.
+- Conflicting: the same pattern on two categories. The engine picks one by rule identifier now, so the result is arbitrary. The user decides.
+- Invalid or unreachable: an invalid regex, a disabled rule, or a detached rule.
+- Plain text: a regex that is plain text. This is information only. See F-059.
+A test on the sample rules found 164 plain-text regexes in 166. It found 92 of them as duplicates of a keyword. Removing the 92 changed 1.6% of the results.
+Converting a regex to a keyword is slower than a plain-text test and changes more results (2.5%). Offer it only to gain typo tolerance.
+
+**F-059 Fast path for plain-text regexes** — Next — 2026-10-24
+The engine will run a regex that is plain text as a lowercase substring test. A case-insensitive plain-text regex matches in exactly the same cases.
+A test of 164 patterns on 30 000 texts took 1.74 s with `re.search` and 0.23 s with a substring test. The matches were the same.
+The regex rules cost about 2.8 s of a 5.5 s run in the full engine. The change must give the same decisions. A test will compare both paths.
+This depends on no other entry. F-058 uses the same test for plain text.
+
+### 4.6 Groups
+
+**F-060 Groups** — Active — 2026-10-25
+A group is a named set of transactions, for example the costs of a condo.
+A transaction can be in many groups. A group changes nothing in its transactions.
+The user picks the transactions by hand. A group can stay out of the totals of the dashboard.
+The group page shows the total, the types of category, and the transaction list.
+
+**F-061 Rules for groups** — Future — 2026-10-25
+A rule will put transactions in a group. It uses the same specs and the same matcher as a category rule.
+A transaction can match many groups, so the engine does not rank the rules.
+A rule never removes a membership that the user made by hand. This depends on F-060.
+
+**F-062 Rule specs for date, account, and amount** — Future — 2026-10-25
+A rule spec will match the date, the account, or the amount of a transaction.
+The specs work with `AllOf`, `AnyOf`, and `Not`. Category rules can use them too.
+F-063 needs them.
+
+**F-063 Statements as groups** — Future — 2026-10-25
+A statement is a group that a period and an account define.
+The export will make the statement on demand from these two criteria.
+This depends on F-061 and F-062. F-051 can use a statement for the balance check.
+
+**F-064 Planned amount for a group** — Future — 2026-10-25
+A group will have a planned amount.
+The group page will show the planned amount and the actual amount.
+This depends on F-060.
 
 ---
 

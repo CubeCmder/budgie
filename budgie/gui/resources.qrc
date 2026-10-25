@@ -8,6 +8,7 @@
     <file alias="dashboard.png">icons/dashboard.png</file>
     <file alias="export.png">icons/export.png</file>
     <file alias="gear.png">icons/gear.png</file>
+    <file alias="group.png">icons/group.png</file>
     <file alias="hamburger.png">icons/hamburger.png</file>
     <file alias="home.png">icons/home.png</file>
     <file alias="import.png">icons/import.png</file>

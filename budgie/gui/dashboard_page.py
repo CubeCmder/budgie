@@ -42,6 +42,7 @@ from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPe
 from budgie.gui import dashboard_data as data
 from budgie.gui.app import BudgieApp
 from budgie.gui.menus import ShadowLessQMenu
+from budgie.gui.group_data import without_hidden
 from budgie.gui.rows import CategoryView, Row, build_rows
 from budgie.gui.style import painted_icon
 from budgie.gui.transparent import make_transparent
@@ -1132,6 +1133,7 @@ class DashboardPage(QWidget):
         self._view: Optional[CategoryView] = None
         self._all_rows: list[Row] = []
         self._visible: list[Row] = []
+        self._left_out = 0              # transactions in hidden groups, left out of the figures
         self._period_mode = "monthly"
         self._top_n = 5
 
@@ -1369,9 +1371,11 @@ class DashboardPage(QWidget):
     def _apply(self) -> None:
         """Re-filter and recompute every stat card and grid card."""
         state = self._panel.state()
-        self._visible = [
+        in_scope = [
             r for r in self._all_rows if matches_filter_state(r, state)
         ]
+        # Transactions of a group marked "hide from totals" are left out of every figure and chart on this page.
+        self._visible, self._left_out = without_hidden(self._state, in_scope) if self._state is not None else (in_scope, 0)
         self._update_subtitle()
         self._update_stats()
         self._chart.set_data(data.periodize(self._visible, self._period_mode))
@@ -1386,7 +1390,10 @@ class DashboardPage(QWidget):
             self._subtitle.setText("No project open")
             return
         total, pct = data.categorized_share(self._visible)
-        self._subtitle.setText(f"{total} transactions · {pct:.0f}% categorized")
+        text = f"{total} transactions · {pct:.0f}% categorized"
+        if self._left_out:
+            text += f" · {self._left_out} in hidden groups left out"
+        self._subtitle.setText(text)
 
     def _update_stats(self) -> None:
         totals = data.flow_totals(self._visible)

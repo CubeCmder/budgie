@@ -48,7 +48,10 @@ from PyQt5.QtGui import QPixmap, QPainter, QColor, QFont, QFontMetrics, QCursor
 from budgie.categorization import Categorization
 from budgie.gui.app import BudgieApp
 from budgie.gui.category_picker import CategoryPicker
+from budgie.gui.group_dialogs import GroupDialog, name_taken, next_group_color
 from budgie.gui.menus import ShadowLessQMenu
+from budgie.grouping import add_to_group, create_group_with, remove_from_group
+from budgie.records.groups import GroupRecord
 from budgie.gui.rows import CategoryGroup, CategoryView, Row, build_rows
 from budgie.gui.style import painted_icon
 from budgie.ids import CategoryId, TransactionId
@@ -284,6 +287,8 @@ class TransactionCard(QFrame):
             tags.append(_DotTag(row.account.name, p.account_color(row.account.type.value)))
         if txn.merchant:
             tags.append(_DotTag(txn.merchant, p.text_hint))
+        for group in row.groups:
+            tags.append(_DotTag(f"▪ {group.name}", group.color or p.text_hint))
         if tags:
             row2 = QHBoxLayout()
             row2.setContentsMargins(52 if not compact else 48, 0, 0, 0)
@@ -1304,6 +1309,8 @@ class TransactionsPage(QWidget):
         clear_action = menu.addAction("Clear Category")
         clear_action.setEnabled(bool(selected))
         menu.addSeparator()
+        group_actions = self._add_group_menus(menu, selected)
+        menu.addSeparator()
         delete_action = menu.addAction(f"Delete {len(selected)} Item(s)")
         delete_action.setEnabled(bool(selected))
         menu.addSeparator()
@@ -1311,7 +1318,9 @@ class TransactionsPage(QWidget):
         deselect_action = menu.addAction("Deselect All")
 
         chosen = menu.exec_(global_pos)
-        if chosen is edit_action:
+        if chosen is not None and chosen in group_actions:
+            self._apply_group_action(group_actions[chosen], selected)
+        elif chosen is edit_action:
             self._edit_transaction(selected[0])
         elif chosen is categorize_action:
             self._open_picker(selected, global_pos)
@@ -1326,6 +1335,76 @@ class TransactionsPage(QWidget):
         elif chosen is deselect_action:
             self._selected_ids.clear()
             self._sync_selection_visuals()
+
+    def _add_group_menus(self, menu: QMenu, selected: list[Row]) -> dict:
+        """Add "Add to group" and "Remove from group" submenus; return what each action does.
+
+        Parameters
+        ----------
+        menu : QMenu
+            The context menu.
+        selected : list[Row]
+            The selected rows; the submenus are disabled when there are none.
+
+        Returns
+        -------
+        dict
+            ``{action: (kind, group)}`` with kind ``"add"``, ``"remove"`` or ``"new"`` (``group`` is ``None`` for
+            ``"new"``), for ``_apply_group_action``.
+        """
+        actions: dict = {}
+        state = self._state
+        groups = sorted(state.groups.values(), key=lambda g: g.name.lower()) if state is not None else []
+        add_menu = ShadowLessQMenu("Add to group", menu)
+        add_menu.setEnabled(bool(selected))
+        for group in groups:
+            actions[add_menu.addAction(group.name)] = ("add", group)
+        if groups:
+            add_menu.addSeparator()
+        actions[add_menu.addAction("New group…")] = ("new", None)
+        menu.addMenu(add_menu)
+        member_of = {g.id: g for row in selected for g in row.groups}
+        remove_menu = ShadowLessQMenu("Remove from group", menu)
+        remove_menu.setEnabled(bool(member_of))
+        for group in sorted(member_of.values(), key=lambda g: g.name.lower()):
+            actions[remove_menu.addAction(group.name)] = ("remove", group)
+        menu.addMenu(remove_menu)
+        return actions
+
+    def _apply_group_action(self, action: tuple, selected: list[Row]) -> None:
+        """Do what a group submenu item says with the selected rows.
+
+        Parameters
+        ----------
+        action : tuple
+            ``(kind, group)`` from ``_add_group_menus``.
+        selected : list[Row]
+            The rows the menu was opened for.
+        """
+        kind, group = action
+        ids = [r.id for r in selected]
+        if kind == "add":
+            self._edit(add_to_group(group.id, ids), f"Add {len(ids)} transaction(s) to {group.name}")
+        elif kind == "remove":
+            self._edit(remove_from_group(group.id, ids), f"Remove {len(ids)} transaction(s) from {group.name}")
+        else:
+            self._new_group_with(ids)
+
+    def _new_group_with(self, transaction_ids: list) -> None:
+        """Ask for a name, then make the group and put the transactions in it (one undo step)."""
+        state = self._state
+        if state is None:
+            return
+        dialog = GroupDialog(parent=self.window())
+        if dialog.exec_() != QDialog.Accepted:
+            return
+        name, note, hide = dialog.values()
+        existing = list(state.groups.values())
+        if name_taken(name, existing):
+            QMessageBox.warning(self, "Cannot add group", f"A group named “{name}” already exists.")
+            return
+        group = GroupRecord(uuid4(), name, next_group_color(len(existing)), note, hide)
+        self._edit(create_group_with(group, transaction_ids), f"New group {name} with {len(transaction_ids)} transaction(s)")
 
     def _select_solo(self, card: TransactionCard) -> None:
         self._selected_ids = {card.row.id}

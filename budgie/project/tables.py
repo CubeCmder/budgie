@@ -17,6 +17,7 @@ from budgie.categorization import Categorization, CategorizationSource
 from budgie.project import specs
 from budgie.records.account import AccountRecord, AccountType, SignConvention
 from budgie.records.categories import CategoryLevel, CategoryRecord
+from budgie.records.groups import GroupRecord, MembershipRecord, MembershipSource, membership_id
 from budgie.records.person import PersonRecord
 from budgie.records.rules import RuleRecord
 from budgie.records.transaction import TransactionRecord
@@ -142,6 +143,26 @@ def _categorization_back(r: Row) -> tuple[Any, Any]:
     return UUID(r[0]), record
 
 
+def _group(key: Any, g: GroupRecord) -> Row:
+    return (str(g.id), g.name, g.color, g.note, int(g.hide_from_totals))
+
+
+def _group_back(r: Row) -> tuple[Any, Any]:
+    record = GroupRecord(UUID(r[0]), r[1], r[2], r[3], bool(r[4]))
+    return record.id, record
+
+
+def _membership(key: Any, m: MembershipRecord) -> Row:
+    return (str(m.id), str(m.group_id), str(m.transaction_id), m.source.value)
+
+
+def _membership_back(r: Row) -> tuple[Any, Any]:
+    record = MembershipRecord(UUID(r[1]), UUID(r[2]), MembershipSource(r[3]))
+    if str(record.id) != r[0]:
+        raise ValueError("a membership row whose id is not the one of its group and transaction")
+    return record.id, record
+
+
 #: Every table, in the order a project is loaded. Rules come before categorizations, which may cite them.
 TABLES: tuple[Table, ...] = (
     Table("persons", "persons", ("id", "name", "color"),
@@ -172,4 +193,12 @@ TABLES: tuple[Table, ...] = (
           "CREATE TABLE categorizations (transaction_id TEXT PRIMARY KEY, target_id TEXT NOT NULL, source TEXT NOT NULL, "
           "confidence REAL NOT NULL, matched_pattern TEXT, matched_rule_id TEXT)",
           _categorization, _categorization_back),
+    Table("groups", "groups", ("id", "name", "color", "note", "hide_from_totals"),
+          "CREATE TABLE groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT, note TEXT NOT NULL, "
+          "hide_from_totals INTEGER NOT NULL)",
+          _group, _group_back),
+    Table("memberships", "memberships", ("id", "group_id", "transaction_id", "source"),
+          "CREATE TABLE memberships (id TEXT PRIMARY KEY, group_id TEXT NOT NULL, transaction_id TEXT NOT NULL, "
+          "source TEXT NOT NULL)",
+          _membership, _membership_back),
 )

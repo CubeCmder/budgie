@@ -8,11 +8,12 @@ from typing import TYPE_CHECKING, Any, Generic, NamedTuple, Optional, Protocol, 
 from immutables import Map
 
 from budgie.categorization import Categorization
-from budgie.ids import AccountId, CategoryId, PersonId, RuleId, TransactionId
+from budgie.ids import AccountId, CategoryId, GroupId, MembershipId, PersonId, RuleId, TransactionId
 from budgie.index import Delta, StateIndex, Stores
 from budgie.links import LINKS, OnDelete
 from budgie.records.account import AccountRecord
 from budgie.records.categories import CategoryLevel, CategoryRecord
+from budgie.records.groups import GroupRecord, MembershipRecord
 from budgie.records.person import PersonRecord
 from budgie.records.rules import RuleRecord
 from budgie.records.transaction import TransactionRecord
@@ -141,12 +142,15 @@ class LedgerState:
     categories:       Map[CategoryId,    CategoryRecord]    = field(default_factory=Map)
     categorizations:  Map[TransactionId, Categorization]    = field(default_factory=Map)  # category, source, confidence
     rules:            Map[RuleId,        RuleRecord]        = field(default_factory=Map)
+    groups:           Map[GroupId,       GroupRecord]       = field(default_factory=Map)  # named sets of transactions
+    memberships:      Map[MembershipId,  MembershipRecord]  = field(default_factory=Map)  # transaction in group
     # Lazily built, then carried forward incrementally by _replace. init=False so that a
     # stray dataclasses.replace() can never smuggle a stale index into a new state.
     _index: Optional[StateIndex] = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        for attr in ('persons', 'accounts', 'transactions', 'categories', 'categorizations', 'rules'):
+        for attr in ('persons', 'accounts', 'transactions', 'categories', 'categorizations', 'rules', 'groups',
+                     'memberships'):
             val = getattr(self, attr)
             if isinstance(val, Mapping) and not isinstance(val, Map):
                 object.__setattr__(self, attr, Map(val))
@@ -182,6 +186,7 @@ class LedgerState:
             categories=self.categories,
             categorizations=self.categorizations,
             rules=self.rules,
+            memberships=self.memberships,
         )
 
     @property
@@ -480,6 +485,73 @@ class LedgerState:
         """
         return self._replace(rules=_upsert(self.rules, rules))
 
+    def with_groups(self, groups: Iterable[GroupRecord]) -> "LedgerState":
+        """Insert or replace groups.
+
+        Parameters
+        ----------
+        groups : Iterable[GroupRecord]
+            Groups to upsert, matched by ``id``.
+
+        Returns
+        -------
+        LedgerState
+            The updated state (``self`` if nothing changed).
+        """
+        return self._replace(groups=_upsert(self.groups, groups))
+
+    def with_memberships(self, memberships: Iterable[MembershipRecord]) -> "LedgerState":
+        """Put transactions into groups.
+
+        Parameters
+        ----------
+        memberships : Iterable[MembershipRecord]
+            One per (group, transaction) pair, matched by the pair; writing a pair again replaces it.
+
+        Returns
+        -------
+        LedgerState
+            The updated state (``self`` if nothing changed).
+
+        Raises
+        ------
+        ValueError
+            If a membership names a group or a transaction that does not exist.
+        """
+        memberships = tuple(memberships)
+        self._enforce("memberships", memberships)
+        return self._replace(memberships=_upsert(self.memberships, memberships))
+
+    def without_memberships(self, membership_ids: Iterable[MembershipId]) -> "LedgerState":
+        """Take transactions out of groups.
+
+        Parameters
+        ----------
+        membership_ids : Iterable[MembershipId]
+            Ids of the memberships to remove (``MembershipRecord.id``); unknown ids are ignored.
+
+        Returns
+        -------
+        LedgerState
+            The updated state (``self`` if nothing changed). The transactions and groups stay.
+        """
+        return self._delete("memberships", membership_ids)
+
+    def without_groups(self, group_ids: Iterable[GroupId]) -> "LedgerState":
+        """Delete groups and their memberships. The transactions stay as they are.
+
+        Parameters
+        ----------
+        group_ids : Iterable[GroupId]
+            Group ids to delete; unknown ids are ignored.
+
+        Returns
+        -------
+        LedgerState
+            The updated state (``self`` if nothing changed).
+        """
+        return self._delete("groups", group_ids)
+
     def without_rules(self, rule_ids: Iterable[RuleId]) -> "LedgerState":
         """Delete rules. Categorizations they made stay, with their link to the rule cleared.
 
@@ -512,7 +584,7 @@ class LedgerState:
         return self._delete("categorizations", txn_ids)
 
     def without_transactions(self, txn_ids: Iterable[TransactionId]) -> "LedgerState":
-        """Delete transactions, cascading to their categorizations.
+        """Delete transactions, cascading to their categorizations and their memberships in groups.
 
         Parameters
         ----------

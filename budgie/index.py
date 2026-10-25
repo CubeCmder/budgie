@@ -36,9 +36,10 @@ from typing import Any, Generic, Optional, TypeAlias, TypedDict, TypeVar
 from immutables import Map
 
 from budgie.categorization import Categorization
-from budgie.ids import AccountId, CategoryId, PersonId, RuleId, TransactionId
+from budgie.ids import AccountId, CategoryId, GroupId, MembershipId, PersonId, RuleId, TransactionId
 from budgie.records.account import AccountRecord
 from budgie.records.categories import CategoryRecord
+from budgie.records.groups import MembershipRecord
 from budgie.records.rules import RuleRecord
 from budgie.records.transaction import TransactionRecord
 
@@ -79,6 +80,7 @@ class Stores(TypedDict):
     categories:      Mapping[CategoryId, CategoryRecord]
     categorizations: Mapping[TransactionId, Categorization]
     rules:           Mapping[RuleId, RuleRecord]
+    memberships:     Mapping[MembershipId, MembershipRecord]
 
 
 @dataclass(frozen=True)
@@ -127,6 +129,9 @@ RULES_BY_CATEGORY: RelationSpec[RuleRecord, CategoryId] = RelationSpec("rules", 
 CATEGORIZATIONS_BY_RULE: RelationSpec[Categorization, Optional[RuleId]] = RelationSpec(
     "categorizations", lambda z: z.matched_rule_id, skip_none=True)
 
+MEMBERS_BY_GROUP: RelationSpec[MembershipRecord, GroupId] = RelationSpec("memberships", lambda m: m.group_id)
+MEMBERSHIPS_BY_TXN: RelationSpec[MembershipRecord, TransactionId] = RelationSpec("memberships", lambda m: m.transaction_id)
+
 #: Every relation, keyed by its ``StateIndex`` attribute name. Adding a relationship means
 #: one spec above, one attribute on ``StateIndex`` and one entry here.
 SPECS: Mapping[str, RelationSpec[Any, Any]] = {
@@ -136,6 +141,8 @@ SPECS: Mapping[str, RelationSpec[Any, Any]] = {
     "txns_by_category":  TXNS_BY_CATEGORY,
     "rules_by_category": RULES_BY_CATEGORY,
     "categorizations_by_rule": CATEGORIZATIONS_BY_RULE,
+    "members_by_group":  MEMBERS_BY_GROUP,
+    "memberships_by_txn": MEMBERSHIPS_BY_TXN,
 }
 
 
@@ -256,6 +263,8 @@ class StateIndex:
     txns_by_category:  Relation[CategoryId, TransactionId]
     rules_by_category: Relation[CategoryId, RuleId]
     categorizations_by_rule: Relation[RuleId, TransactionId]
+    members_by_group:  Relation[GroupId, MembershipId]
+    memberships_by_txn: Relation[TransactionId, MembershipId]
 
     @classmethod
     def build(cls, stores: Stores) -> StateIndex:
@@ -320,6 +329,14 @@ class StateIndex:
     def categorizations_for_rule(self, rule_id: RuleId) -> Iterable[TransactionId]:
         """Ids of the transactions whose categorization was made by a rule."""
         return self.categorizations_by_rule.children(rule_id)
+
+    def memberships_for_group(self, group_id: GroupId) -> Iterable[MembershipId]:
+        """Ids of the memberships of a group (one per transaction in it)."""
+        return self.members_by_group.children(group_id)
+
+    def memberships_for_txn(self, transaction_id: TransactionId) -> Iterable[MembershipId]:
+        """Ids of the memberships of a transaction (one per group it is in)."""
+        return self.memberships_by_txn.children(transaction_id)
 
     # -- verification --------------------------------------------------------
 

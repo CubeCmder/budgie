@@ -15,5 +15,7 @@ AccountId = Annotated[UUID, "AccountId"]
 TransactionId = Annotated[UUID, "TransactionId"]
 CategoryId = Annotated[UUID, "CategoryId"]
 RuleId = Annotated[UUID, "RuleId"]
+GroupId = Annotated[UUID, "GroupId"]
+MembershipId = Annotated[UUID, "MembershipId"]
 
-__all__ = ["PersonId", "AccountId", "TransactionId", "CategoryId", "RuleId"]
+__all__ = ["PersonId", "AccountId", "TransactionId", "CategoryId", "RuleId", "GroupId", "MembershipId"]

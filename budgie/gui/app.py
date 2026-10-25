@@ -187,11 +187,13 @@ class MainWindow(QMainWindow):
         # Pages that are already ported; the others show a placeholder.
         from budgie.gui.categories_page import CategoriesPage
         from budgie.gui.dashboard_page import DashboardPage
+        from budgie.gui.groups_page import GroupsPage
         from budgie.gui.transactions_page import TransactionsPage
         self._page_factories: dict[str, type] = {
             "Dashboard": DashboardPage,
             "Transactions": TransactionsPage,
             "Categories": CategoriesPage,
+            "Groups": GroupsPage,
             "Accounts & Persons": AccountsPage,
             "Import": ImportPage,
         }

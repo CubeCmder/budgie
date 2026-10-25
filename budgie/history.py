@@ -22,6 +22,8 @@ _NOUNS: dict[str, tuple[str, str]] = {
     "categories": ("category", "categories"),
     "categorizations": ("categorization", "categorizations"),
     "rules": ("rule", "rules"),
+    "groups": ("group", "groups"),
+    "memberships": ("grouped transaction", "grouped transactions"),
 }
 
 DEFAULT_LABEL = "Change"

@@ -16,6 +16,7 @@ from budgie.project import migrations, specs
 from budgie.project.tables import TABLES
 from budgie.records.account import AccountRecord, AccountType, SignConvention
 from budgie.records.categories import CategoryLevel, CategoryRecord
+from budgie.records.groups import GroupRecord, MembershipRecord, MembershipSource
 from budgie.records.person import PersonRecord
 from budgie.records.rules import AllOf, AnyOf, KeywordSpec, MatchField, Not, RegexSpec, RuleRecord
 from budgie.records.transaction import TransactionRecord
@@ -23,7 +24,7 @@ from budgie.session import Session
 from budgie.state import LedgerState
 from budgie.timeutil import UTC
 
-STORES = ("persons", "accounts", "transactions", "categories", "categorizations", "rules")
+STORES = ("persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups", "memberships")
 
 
 def contents(state: LedgerState) -> dict[str, dict]:
@@ -50,6 +51,10 @@ def rich_state() -> LedgerState:
     state = (LedgerState().with_persons([pat, sam]).with_accounts([main, card])
              .with_categories([expense, food, groceries, income]).with_rules([detached, r_regex, r_nested])
              .with_transactions([t1, t2, t3]))
+    condo = GroupRecord(uuid4(), "Condo – été", "#7F77DD", "closing & furniture", True)
+    renos = GroupRecord(uuid4(), "Renos")
+    state = state.with_groups([condo, renos]).with_memberships([
+        MembershipRecord(condo.id, t1.id), MembershipRecord(condo.id, t3.id), MembershipRecord(renos.id, t1.id, MembershipSource.RULE)])
     return state.with_categorizations({
         t1.id: Categorization(groceries.id, CategorizationSource.AUTO_REGEX, 87.25, "DÉPÔT", r_regex.id),
         t2.id: Categorization(food.id, CategorizationSource.MANUAL),
@@ -194,7 +199,7 @@ class TestIncrementalSave(ProjectCase):
     def test_a_cascading_delete_removes_the_dependent_rows(self):
         after = self.state.without_accounts([self.main.id])
         result = self.project.save(after)
-        self.assertEqual(1 + 2 + 2, result.deleted)       # the account, its two transactions, their two categorizations
+        self.assertEqual(1 + 2 + 2 + 2, result.deleted)   # the account, its two transactions, their two categorizations, their two memberships
         self.assertEqual(contents(after), contents(self.reopen()))
         self.assertEqual(1, len(self.rows("accounts")))
 
@@ -533,6 +538,8 @@ class TestVersionOneToTwo(ProjectCase):
         """A genuine version 1 file: made by the current code, then its accounts table put back as it was."""
         ProjectFile.create(self.path)
         with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute("DROP TABLE groups")             # version 1 had no groups yet
+            connection.execute("DROP TABLE memberships")
             connection.execute("DROP TABLE accounts")
             connection.execute(self.V1_ACCOUNTS)
             connection.execute("INSERT INTO accounts VALUES (?, 'Old card', 'credit_card', 'Bank', '', '', 1, NULL)", (str(account_id),))
@@ -568,13 +575,93 @@ class TestVersionOneToTwo(ProjectCase):
         self.assertIsNone(loaded.accounts[implicit.id].sign_convention)
 
 
+class TestVersionTwoToThree(ProjectCase):
+    """The second migration: groups and their memberships."""
+
+    def make_version_two(self, state):
+        """A genuine version 2 file: made by the current code, then the group tables taken away."""
+        ProjectFile.create(self.path, state)
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute("DROP TABLE groups")
+            connection.execute("DROP TABLE memberships")
+            connection.execute("PRAGMA user_version = 2")
+            connection.commit()
+
+    def test_a_version_two_file_opens_with_no_groups_and_gets_a_backup(self):
+        account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
+        self.make_version_two(LedgerState().with_accounts([account]))
+        project, state = ProjectFile.open(self.path)
+        self.assertEqual(({account.id}, 0, 0), (set(state.accounts), len(state.groups), len(state.memberships)))
+        self.assertTrue(self.path.with_name(self.path.name + ".v2.bak").exists())
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(SCHEMA_VERSION, connection.execute("PRAGMA user_version").fetchone()[0])
+
+    def test_the_upgraded_file_can_keep_groups(self):
+        account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
+        txn = TransactionRecord(uuid4(), account.id, datetime(2026, 1, 1, tzinfo=timezone.utc), Decimal("-5"), "X")
+        self.make_version_two(LedgerState().with_accounts([account]).with_transactions([txn]))
+        project, state = ProjectFile.open(self.path)
+        group = GroupRecord(uuid4(), "Condo", "#7F77DD", "closing costs", True)
+        project.save(state.with_groups([group]).with_memberships([MembershipRecord(group.id, txn.id)]))
+        reopened = self.reopen()
+        self.assertEqual(group, reopened.groups[group.id])
+        self.assertEqual({(group.id, txn.id)}, {(m.group_id, m.transaction_id) for m in reopened.memberships.values()})
+
+
+class TestGroupsInTheFile(ProjectCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
+        self.txns = [TransactionRecord(uuid4(), self.account.id, datetime(2026, 1, i + 1, tzinfo=timezone.utc), Decimal("-5"), f"T{i}")
+                     for i in range(3)]
+        self.group = GroupRecord(uuid4(), "Condo")
+        self.state = (LedgerState().with_accounts([self.account]).with_transactions(self.txns).with_groups([self.group])
+                      .with_memberships([MembershipRecord(self.group.id, t.id) for t in self.txns[:2]]))
+        self.project = ProjectFile.create(self.path, self.state)
+
+    def test_groups_and_memberships_survive_a_reopen(self):
+        loaded = self.reopen()
+        self.assertEqual(self.group, loaded.groups[self.group.id])
+        self.assertEqual(set(self.state.memberships), set(loaded.memberships))
+        self.assertEqual(MembershipSource.MANUAL, next(iter(loaded.memberships.values())).source)
+
+    def test_an_edit_to_a_group_writes_only_that_row(self):
+        renamed = replace(self.group, name="Condo 2026", hide_from_totals=True)
+        result = self.project.save(self.state.with_groups([renamed]))
+        self.assertEqual((0, 1, 0), (result.inserted, result.updated, result.deleted))
+        self.assertTrue(self.reopen().groups[self.group.id].hide_from_totals)
+
+    def test_taking_a_transaction_out_deletes_one_row(self):
+        membership = MembershipRecord(self.group.id, self.txns[0].id)
+        result = self.project.save(self.state.without_memberships([membership.id]))
+        self.assertEqual((0, 0, 1), (result.inserted, result.updated, result.deleted))
+        self.assertEqual({self.txns[1].id}, {m.transaction_id for m in self.reopen().memberships.values()})
+
+    def test_deleting_a_group_or_a_transaction_removes_its_memberships_from_the_file(self):
+        self.project.save(self.state.without_groups([self.group.id]))
+        loaded = self.reopen()
+        self.assertEqual((0, 0, 3), (len(loaded.groups), len(loaded.memberships), len(loaded.transactions)))
+
+    def test_a_membership_row_with_a_wrong_id_is_refused(self):
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute("UPDATE memberships SET id = ? WHERE rowid = (SELECT MIN(rowid) FROM memberships)", (str(uuid4()),))
+            connection.commit()
+        with self.assertRaises(ProjectError):
+            ProjectFile.open(self.path)
+
+    def test_info_counts_the_group_tables(self):
+        info = ProjectFile.info(self.path)
+        self.assertEqual((1, 2), (info.counts["groups"], info.counts["memberships"]))
+
+
 class TestInfo(ProjectCase):
     def test_counts_and_times(self):
         state = rich_state()
         ProjectFile.create(self.path, state)
         info = ProjectFile.info(self.path)
         self.assertEqual(
-            {"persons": 2, "accounts": 2, "categories": 4, "rules": 3, "transactions": 3, "categorizations": 2}, info.counts)
+            {"persons": 2, "accounts": 2, "categories": 4, "rules": 3, "transactions": 3, "categorizations": 2,
+             "groups": 2, "memberships": 3}, info.counts)
         self.assertEqual((SCHEMA_VERSION, 0), (info.version, info.revision))
         self.assertTrue(info.created_at and info.saved_at)
 

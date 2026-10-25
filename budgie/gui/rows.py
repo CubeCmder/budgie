@@ -16,6 +16,7 @@ from budgie.categorization import Categorization
 from budgie.ids import CategoryId, TransactionId
 from budgie.records.account import AccountRecord
 from budgie.records.categories import CategoryLevel, CategoryRecord, CategoryType
+from budgie.records.groups import GroupRecord
 from budgie.records.transaction import TransactionRecord
 from budgie.state import LedgerState
 
@@ -118,6 +119,8 @@ class Row:
         Names of the target from its level-One root, empty when not filed.
     cat_type : CategoryType or None
         The type of the target, ``None`` when not filed.
+    groups : tuple[GroupRecord, ...]
+        The groups the transaction is in, by name (empty when it is in none).
     """
 
     txn: TransactionRecord
@@ -126,6 +129,7 @@ class Row:
     target: Optional[CategoryRecord]
     path: tuple[str, ...]
     cat_type: Optional[CategoryType]
+    groups: tuple[GroupRecord, ...] = ()
 
     @property
     def id(self) -> TransactionId:
@@ -227,6 +231,11 @@ def build_rows(state: LedgerState) -> list[Row]:
         One per transaction, in no particular order (the ledger keeps none; pages sort).
     """
     view = CategoryView(state)
+    in_groups: dict[TransactionId, list[GroupRecord]] = {}
+    for membership in state.memberships.values():
+        group = state.groups.get(membership.group_id)
+        if group is not None:
+            in_groups.setdefault(membership.transaction_id, []).append(group)
     rows = []
     for txn in state.transactions.values():
         categorization = state.categorizations.get(txn.id)
@@ -235,6 +244,7 @@ def build_rows(state: LedgerState) -> list[Row]:
             txn, state.accounts[txn.account_id], categorization if target is not None else None, target,
             view.path(target.id) if target is not None else (),
             view.type_of(target.id) if target is not None else None,
+            tuple(sorted(in_groups.get(txn.id, ()), key=lambda g: g.name.lower())),
         ))
     return rows
 

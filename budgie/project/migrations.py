@@ -18,7 +18,7 @@ from collections.abc import Callable
 from budgie.project.tables import TABLES
 
 #: The version this code writes and reads natively.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 #: Stored in the file header to tell a Budgie project from any other SQLite file ("BUDG").
 APPLICATION_ID = 0x42554447
@@ -32,8 +32,18 @@ def _v1_to_v2(connection: sqlite3.Connection) -> None:
     connection.execute("ALTER TABLE accounts ADD COLUMN sign_convention INTEGER")
 
 
+def _v2_to_v3(connection: sqlite3.Connection) -> None:
+    """Version 3: groups, and the memberships of transactions in them."""
+    connection.execute(
+        "CREATE TABLE groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT, note TEXT NOT NULL, "
+        "hide_from_totals INTEGER NOT NULL)")
+    connection.execute(
+        "CREATE TABLE memberships (id TEXT PRIMARY KEY, group_id TEXT NOT NULL, transaction_id TEXT NOT NULL, "
+        "source TEXT NOT NULL)")
+
+
 #: ``MIGRATIONS[n]`` upgrades a version ``n`` database to ``n + 1``.
-MIGRATIONS: dict[int, Migration] = {1: _v1_to_v2}
+MIGRATIONS: dict[int, Migration] = {1: _v1_to_v2, 2: _v2_to_v3}
 
 #: The ``meta`` table holds facts about the file itself, not about the ledger.
 META_DDL = "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"

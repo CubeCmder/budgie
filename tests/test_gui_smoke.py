@@ -17,15 +17,18 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 try:
     from PyQt5.QtCore import QEvent, QSettings
-    from PyQt5.QtWidgets import QApplication
+    from PyQt5.QtWidgets import QApplication, QDialog, QLabel
     HAVE_QT = True
 except ImportError:   # pragma: no cover
     HAVE_QT = False
 
 from budgie.categorization import Categorization
+from budgie.gui.rows import build_rows
+from budgie.grouping import create_group_with, members_of
 from budgie.project import ProjectFile
 from budgie.records.account import AccountRecord, AccountType
 from budgie.records.categories import CategoryLevel, CategoryRecord
+from budgie.records.groups import GroupRecord
 from budgie.records.person import PersonRecord
 from budgie.records.rules import KeywordSpec, RuleRecord
 
@@ -1107,3 +1110,209 @@ class TestCategoryFilterWindow(GuiCase):
         dashboard_panel = self.page("Dashboard")._panel
         dashboard_panel.focus_categories({("sub", self.coffee.id)})
         self.assertEqual({("sub", self.coffee.id)}, set(dashboard_panel.state().categories))
+
+
+class TestGroupsUi(GuiCase):
+    """Groups from the Transactions page and the Groups page, and their effect on the dashboard."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        by_text = {t.description: t for t in self.projects.state.transactions.values()}
+        self.tim, self.iga = by_text["TIM HORTONS #1"], by_text["IGA EXTRA"]
+        self.mystery, self.payroll = by_text["MYSTERY SHOP"], by_text["PAYROLL DEPOSIT"]
+        self.transactions = self.page("Transactions")
+        self.groups_page = self.page("Groups")
+
+    def rows_of(self, *txns):
+        wanted = {t.id for t in txns}
+        return [r for r in build_rows(self.projects.state) if r.id in wanted]
+
+    def make_group(self, name="Condo", *txns, hide=False):
+        group = GroupRecord(uuid4(), name, "#7F77DD", "", hide)
+        self.projects.apply(create_group_with(group, [t.id for t in txns]), f"New group {name}")
+        flush()
+        return group
+
+    def answer_group_dialog(self, name, hide=False, note=""):
+        """Make the next GroupDialog 'typed' with these values and accepted; returns the restore function."""
+        from budgie.gui import group_dialogs
+        original = group_dialogs.GroupDialog.exec_
+
+        def run(dialog):
+            dialog._name.setText(name)
+            dialog._note.setPlainText(note)
+            dialog._hide.setChecked(hide)
+            return QDialog.Accepted
+        group_dialogs.GroupDialog.exec_ = run
+        self.addCleanup(setattr, group_dialogs.GroupDialog, "exec_", original)
+
+    def test_the_groups_page_is_in_the_sidebar_after_categories(self):
+        names = list(self.window._page_index)
+        self.assertEqual(names.index("Categories") + 1, names.index("Groups"))
+
+    def test_with_no_group_the_page_explains_what_a_group_is(self):
+        texts = [label.text() for label in self.groups_page.findChildren(QLabel)]
+        self.assertTrue(any("Groups collect the transactions" in t for t in texts))
+
+    def test_new_group_from_a_selection_makes_the_group_and_fills_it_in_one_undo_step(self):
+        self.answer_group_dialog("Condo")
+        self.transactions._new_group_with([self.tim.id, self.iga.id])
+        state = self.projects.state
+        group = next(g for g in state.groups.values() if g.name == "Condo")
+        self.assertEqual({self.tim.id, self.iga.id}, set(members_of(state, group.id)))
+        self.window._undo()
+        self.assertEqual((0, 0), (len(self.projects.state.groups), len(self.projects.state.memberships)))
+
+    def test_a_group_name_that_exists_is_refused(self):
+        from PyQt5.QtWidgets import QMessageBox
+        self.make_group("Condo")
+        self.answer_group_dialog("condo")
+        shown = []
+        original = QMessageBox.warning
+        QMessageBox.warning = staticmethod(lambda *a, **k: shown.append(a[2]))
+        self.addCleanup(setattr, QMessageBox, "warning", original)
+        self.transactions._new_group_with([self.tim.id])
+        self.assertEqual(1, len(self.projects.state.groups))
+        self.assertTrue(shown and "already exists" in shown[0])
+
+    def test_the_menu_actions_add_and_remove_with_one_undo_step_each(self):
+        group = self.make_group("Condo")
+        rows = self.rows_of(self.tim, self.iga)
+        self.transactions._apply_group_action(("add", group), rows)
+        self.assertEqual(2, len(members_of(self.projects.state, group.id)))
+        flush()
+        self.transactions._apply_group_action(("remove", group), self.rows_of(self.tim))
+        self.assertEqual({self.iga.id}, set(members_of(self.projects.state, group.id)))
+        self.window._undo()
+        self.assertEqual(2, len(members_of(self.projects.state, group.id)))
+
+    def test_the_context_menu_lists_the_groups_and_only_removes_from_groups_the_selection_is_in(self):
+        from PyQt5.QtWidgets import QMenu
+        condo = self.make_group("Condo", self.tim)
+        self.make_group("Trip")
+        menu = QMenu()
+        actions = self.transactions._add_group_menus(menu, self.rows_of(self.tim))
+        by_kind = {}
+        for action, (kind, group) in actions.items():
+            by_kind.setdefault(kind, []).append(group.name if group else None)
+        self.assertEqual({"add": ["Condo", "Trip"], "new": [None], "remove": ["Condo"]}, {k: sorted(v, key=str) for k, v in by_kind.items()})
+        self.assertEqual(condo.id, next(g.id for kind, g in actions.values() if kind == "remove"))
+
+    def test_the_menu_is_off_without_a_selection(self):
+        from PyQt5.QtWidgets import QMenu
+        self.make_group("Condo", self.tim)
+        menu = QMenu()
+        self.transactions._add_group_menus(menu, [])
+        self.assertEqual({"Add to group": False, "Remove from group": False}, {a.text(): a.isEnabled() for a in menu.actions()})
+
+    def test_a_card_shows_the_groups_of_its_transaction(self):
+        self.make_group("Condo", self.tim)
+        self.window.show()
+        flush()
+        texts = {label.text() for card in self.transactions._cards for label in card.findChildren(QLabel) if card.row.id == self.tim.id}
+        self.assertIn("▪ Condo", texts)
+
+    def test_the_groups_page_summarizes_the_chosen_group(self):
+        self.make_group("Condo", self.tim, self.iga, self.payroll)
+        page = self.groups_page
+        self.assertEqual("1 group", page._subtitle.text())
+        summary = page._summary
+        self.assertEqual(3, summary.count)
+        self.assertEqual(3, page._table.rowCount())
+        self.assertAlmostEqual(1000.0 - 4.50 - 30.0, summary.total)
+
+    def test_redrawing_leaves_exactly_one_table_and_no_stale_widgets(self):
+        from PyQt5.QtWidgets import QTableWidget
+        self.make_group("Condo", self.tim, self.iga)
+        for _ in range(3):
+            self.groups_page._reload()
+        flush()
+        tables = [t for t in self.groups_page.findChildren(QTableWidget) if t.parentWidget() is not None]
+        self.assertEqual(1, len(tables))
+        names = [label.text() for label in self.groups_page.findChildren(QLabel) if label.text() == "Condo"]
+        self.assertEqual(2, len(names))                 # the list item and the header of the detail, not more
+
+    def test_removing_selected_rows_takes_them_out_of_the_group_only(self):
+        group = self.make_group("Condo", self.tim, self.iga)
+        page = self.groups_page
+        self.assertEqual("IGA EXTRA", page._table.item(0, 1).text())            # newest first
+        page._table.selectRow(1)                                                # the older one: TIM HORTONS
+        page._remove_selected()
+        self.assertEqual({self.iga.id}, set(members_of(self.projects.state, group.id)))
+        self.assertEqual(4, len(self.projects.state.transactions))
+
+    def test_delete_keeps_the_transactions(self):
+        from PyQt5.QtWidgets import QMessageBox
+        group = self.make_group("Condo", self.tim)
+        original = QMessageBox.question
+        QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
+        self.addCleanup(setattr, QMessageBox, "question", original)
+        self.groups_page._delete_group()
+        state = self.projects.state
+        self.assertEqual((0, 0, 4), (len(state.groups), len(state.memberships), len(state.transactions)))
+        self.assertNotIn(group.id, state.groups)
+
+    def test_edit_renames_and_sets_the_hide_flag(self):
+        group = self.make_group("Condo", self.tim)
+        self.answer_group_dialog("Condo 2026", hide=True, note="closing costs")
+        self.groups_page._edit_group()
+        saved = self.projects.state.groups[group.id]
+        self.assertEqual(("Condo 2026", True, "closing costs"), (saved.name, saved.hide_from_totals, saved.note))
+
+    def test_the_new_group_button_adds_an_empty_group(self):
+        self.answer_group_dialog("Trip")
+        self.groups_page._new_group()
+        self.assertEqual(["Trip"], [g.name for g in self.projects.state.groups.values()])
+        self.assertEqual(0, self.groups_page._summary.count)
+
+    def test_a_hidden_group_is_left_out_of_the_dashboard_figures_and_says_so(self):
+        dashboard = self.page("Dashboard")
+        before = len(dashboard._visible)
+        self.make_group("Condo", self.tim, self.iga, hide=True)
+        self.assertEqual(before - 2, len(dashboard._visible))
+        self.assertIn("2 in hidden groups left out", dashboard._subtitle.text())
+        self.projects.apply(lambda s: s.with_groups([dataclasses.replace(next(iter(s.groups.values())), hide_from_totals=False)]), "Show")
+        flush()
+        self.assertEqual(before, len(dashboard._visible))
+        self.assertNotIn("hidden groups", dashboard._subtitle.text())
+
+    def test_a_hidden_group_still_shows_on_the_transactions_page(self):
+        self.make_group("Condo", self.tim, hide=True)
+        self.assertIn(self.tim.id, {r.id for r in self.transactions._visible})
+
+    def test_the_picker_lists_what_is_not_in_the_group_and_returns_the_checked(self):
+        from PyQt5.QtCore import Qt
+        from budgie.gui.group_pick import AddTransactionsDialog
+        group = self.make_group("Condo", self.tim)
+        candidates = [r for r in build_rows(self.projects.state) if r.id not in members_of(self.projects.state, group.id)]
+        dialog = AddTransactionsDialog("Condo", candidates)
+        self.addCleanup(dialog.close)
+        self.assertEqual(3, dialog._table.rowCount())
+        self.assertFalse(dialog._add.isEnabled())
+        dialog._search.setText("iga")
+        self.assertEqual(1, dialog._table.rowCount())
+        dialog._table.item(0, 0).setCheckState(Qt.Checked)
+        dialog._search.setText("")                                       # the choice survives a new search
+        self.assertEqual([self.iga.id], dialog.selected_ids())
+        self.assertEqual("Add 1", dialog._add.text())
+
+    def test_the_page_adds_what_the_picker_returns(self):
+        from budgie.gui import groups_page
+        group = self.make_group("Condo", self.tim)
+        original = groups_page.AddTransactionsDialog
+        picked = [self.iga.id, self.mystery.id]
+
+        class Fake:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def exec_(self):
+                return QDialog.Accepted
+
+            def selected_ids(self):
+                return picked
+        groups_page.AddTransactionsDialog = Fake
+        self.addCleanup(setattr, groups_page, "AddTransactionsDialog", original)
+        self.groups_page._add_transactions()
+        self.assertEqual({self.tim.id, self.iga.id, self.mystery.id}, set(members_of(self.projects.state, group.id)))

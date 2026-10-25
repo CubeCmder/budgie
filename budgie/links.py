@@ -111,6 +111,9 @@ LINKS: tuple[Link, ...] = (
     Link("categories", OnDelete.CASCADE, "Categorizations reference unknown categories", relation="txns_by_category"),
     Link("rules", OnDelete.CLEAR, "Categorizations reference unknown rules", relation="categorizations_by_rule",
          clear=lambda categorization: replace(categorization, matched_rule_id=None)),
+    # A group is only a view: deleting a group or a transaction removes the memberships and nothing else.
+    Link("groups", OnDelete.CASCADE, "Memberships reference unknown groups", relation="members_by_group"),
+    Link("transactions", OnDelete.CASCADE, "Memberships reference unknown transactions", relation="memberships_by_txn"),
     # A rule outlives its category so it can be pointed at another one.
     Link("categories", OnDelete.KEEP, "", relation="rules_by_category", enforce=False),
 )
