@@ -950,3 +950,160 @@ class TestTooltipsStayReadable(GuiCase):
                         break
                     node = node.parentWidget()
         self.assertEqual([], offenders)
+
+
+class TestCategoryFilterWindow(GuiCase):
+    """The category filter is a tree window: any category or subcategory can be picked."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        by_text = {t.description: t for t in self.projects.state.transactions.values()}
+        self.tim, self.iga = by_text["TIM HORTONS #1"], by_text["IGA EXTRA"]
+        self.mystery, self.payroll = by_text["MYSTERY SHOP"], by_text["PAYROLL DEPOSIT"]
+        self.projects.apply(lambda s: s.with_categorizations({
+            self.tim.id: Categorization(self.coffee.id),         # a subcategory: Expense > Food > Coffee
+            self.iga.id: Categorization(self.food.id),           # filed at the category Food itself
+            self.payroll.id: Categorization(self.pay.id),        # Income > Employment (no subcategories)
+        }), "File")
+        flush()
+        self.panel = self.page("Transactions")._panel
+
+    def passing(self):
+        """Descriptions of the transactions that pass the panel's category filter."""
+        from budgie.gui.rows import build_rows
+        from budgie.gui.transactions_page import matches_filter_state
+        state = self.panel.state()
+        return sorted(r.txn.description for r in build_rows(self.projects.state) if matches_filter_state(r, state))
+
+    def open_dialog(self):
+        from budgie.gui.category_filter_dialog import CategoryFilterDialog
+        dialog = CategoryFilterDialog(self.panel._cat_roots, self.panel._selected_leaves())
+        self.addCleanup(dialog.close)
+        return dialog
+
+    def apply_through_the_panel(self, change):
+        """Open the window from the panel, let ``change(dialog)`` act, and press Apply."""
+        from budgie.gui import transactions_page
+        original = transactions_page.CategoryFilterDialog.exec_
+
+        def run(dialog):
+            change(dialog)
+            return transactions_page.QDialog.Accepted
+        transactions_page.CategoryFilterDialog.exec_ = run
+        try:
+            self.panel._open_categories()
+        finally:
+            transactions_page.CategoryFilterDialog.exec_ = original
+
+    def leaf(self, dialog, key):
+        return next(item for item, node in dialog._leaves if node.key == key)
+
+    def test_nothing_is_filtered_at_first(self):
+        self.assertEqual("All categories", self.panel._cat_button.text())
+        self.assertIsNone(self.panel.state().categories)
+        self.assertEqual(4, len(self.passing()))
+
+    def test_a_subcategory_can_be_unchecked_on_its_own(self):
+        from PyQt5.QtCore import Qt
+        self.apply_through_the_panel(lambda d: self.leaf(d, ("sub", self.coffee.id)).setCheckState(0, Qt.Unchecked))
+        self.assertEqual(["IGA EXTRA", "MYSTERY SHOP", "PAYROLL DEPOSIT"], self.passing())     # only the Coffee one is out
+        self.assertEqual("Uncategorized, Income, Food › Directly in Food", self.panel._cat_button.toolTip())
+
+    def test_only_a_subcategory_shows_just_its_transactions(self):
+        self.panel.focus_categories({("sub", self.coffee.id)})
+        self.assertEqual(["TIM HORTONS #1"], self.passing())
+
+    def test_a_category_key_from_another_page_means_the_category_and_its_subcategories(self):
+        self.panel.focus_categories({("cat", self.food.id)})                  # "View all matches" of Food
+        self.assertEqual(["IGA EXTRA", "TIM HORTONS #1"], self.passing())
+
+    def test_uncategorized_is_a_line_of_its_own(self):
+        self.panel.focus_categories({"uncat"})
+        self.assertEqual(["MYSTERY SHOP"], self.passing())
+
+    def test_unchecking_one_child_leaves_the_parent_partly_checked_and_all_children_check_it(self):
+        from PyQt5.QtCore import Qt
+        dialog = self.open_dialog()
+        food = next(item for item, node in dialog._items if node.ref == self.food.id and node.kind == "cat")
+        self.assertEqual(Qt.Checked, food.checkState(0))
+        self.leaf(dialog, ("sub", self.coffee.id)).setCheckState(0, Qt.Unchecked)
+        self.assertEqual(Qt.PartiallyChecked, food.checkState(0))
+        self.leaf(dialog, ("sub", self.coffee.id)).setCheckState(0, Qt.Checked)
+        self.assertEqual(Qt.Checked, food.checkState(0))
+
+    def test_checking_a_category_checks_everything_below_it(self):
+        from PyQt5.QtCore import Qt
+        dialog = self.open_dialog()
+        dialog._set_visible(False)
+        self.assertEqual(frozenset(), dialog.selected())
+        food = next(item for item, node in dialog._items if node.ref == self.food.id and node.kind == "cat")
+        food.setCheckState(0, Qt.Checked)
+        self.assertEqual({("sub", self.coffee.id), ("cat", self.food.id)}, set(dialog.selected()))
+
+    def test_the_search_hides_what_does_not_match_and_select_all_acts_on_what_is_shown(self):
+        dialog = self.open_dialog()
+        dialog._set_visible(False)
+        dialog._search.setText("coffee")
+        dialog._set_visible(True)
+        self.assertEqual({("sub", self.coffee.id)}, set(dialog.selected()))
+        shown = [node.label for item, node in dialog._leaves if not dialog._is_hidden(item)]
+        self.assertEqual(["Coffee"], shown)
+
+    def test_a_search_that_matches_a_category_shows_everything_below_it(self):
+        dialog = self.open_dialog()
+        dialog._search.setText("food")
+        shown = {node.label for item, node in dialog._leaves if not dialog._is_hidden(item)}
+        self.assertEqual({"Coffee", "Directly in Food"}, shown)
+
+    def test_hide_empty_hides_lines_without_transactions(self):
+        empty = CategoryRecord(uuid4(), "Dining", CategoryLevel.Three, self.food.id)        # nothing is filed there
+        self.projects.apply(lambda s: s.with_categories([empty]), "Add")
+        flush()
+        dialog = self.open_dialog()
+        before = len([1 for item, _ in dialog._leaves if not dialog._is_hidden(item)])
+        dialog._hide_empty.setChecked(True)
+        after = {node.label for item, node in dialog._leaves if not dialog._is_hidden(item)}
+        self.assertLess(len(after), before)
+        self.assertTrue(all(node.count > 0 for item, node in dialog._leaves if not dialog._is_hidden(item)))
+
+    def test_invert_swaps_the_lines_shown(self):
+        dialog = self.open_dialog()
+        dialog._set_visible(False)
+        from PyQt5.QtCore import Qt
+        self.leaf(dialog, ("sub", self.coffee.id)).setCheckState(0, Qt.Checked)
+        dialog._invert_visible()
+        self.assertNotIn(("sub", self.coffee.id), dialog.selected())
+        self.assertIn("uncat", dialog.selected())
+
+    def test_only_this_checks_a_line_and_what_is_below_it(self):
+        dialog = self.open_dialog()
+        food = next(item for item, node in dialog._items if node.ref == self.food.id and node.kind == "cat")
+        dialog._only(food)
+        self.assertEqual({("sub", self.coffee.id), ("cat", self.food.id)}, set(dialog.selected()))
+
+    def test_the_footer_counts_categories_and_transactions(self):
+        dialog = self.open_dialog()
+        self.assertIn("transactions", dialog._summary.text())
+        dialog._set_visible(False)
+        self.assertTrue(dialog._summary.text().startswith("0 of"))
+
+    def test_the_button_names_what_is_selected_and_reset_restores_everything(self):
+        self.panel.focus_categories({("sub", self.coffee.id)})
+        self.assertEqual("Food › Coffee", self.panel._cat_button.toolTip())
+        self.panel.reset()
+        self.assertEqual("All categories", self.panel._cat_button.text())
+        self.assertIsNone(self.panel.state().categories)
+
+    def test_a_category_added_later_starts_checked_and_what_was_unchecked_stays_so(self):
+        self.panel.focus_categories({("sub", self.coffee.id)})
+        extra = CategoryRecord(uuid4(), "Dining", CategoryLevel.Three, self.food.id)
+        self.projects.apply(lambda s: s.with_categories([extra]), "Add")
+        flush()
+        self.assertIn(("sub", extra.id), self.panel._selected_leaves())      # new lines start checked
+        self.assertNotIn(("cat", self.pay.id), self.panel._selected_leaves())  # what was unchecked stays unchecked
+
+    def test_the_dashboard_panel_filters_the_same_way(self):
+        dashboard_panel = self.page("Dashboard")._panel
+        dashboard_panel.focus_categories({("sub", self.coffee.id)})
+        self.assertEqual({("sub", self.coffee.id)}, set(dashboard_panel.state().categories))

@@ -53,6 +53,8 @@ from budgie.gui.rows import CategoryGroup, CategoryView, Row, build_rows
 from budgie.gui.style import painted_icon
 from budgie.ids import CategoryId, TransactionId
 from budgie.records.account import AccountRecord
+from budgie.gui.category_filter import CategoryNode, all_leaf_keys, build_tree, expand_keys, selection_summary
+from budgie.gui.category_filter_dialog import CategoryFilterDialog
 from budgie.records.categories import CategoryType
 from budgie.records.transaction import TransactionRecord
 from budgie.state import LedgerState
@@ -558,7 +560,7 @@ def matches_filter_state(row: Row, state: FilterState) -> bool:
         # Floats on both sides: the slider's bounds are floats, and a Decimal compares exactly against them.
         if not (lo <= float(txn.amount) <= hi):
             return False
-    if state.categories is not None and row.category_key not in state.categories:
+    if state.categories is not None and row.filter_key not in state.categories:
         return False
     return True
 
@@ -666,31 +668,24 @@ class FilterPanel(QFrame):
         self._amount.changed.connect(self._on_amount_changed)
         layout.addWidget(self._amount)
 
-        # Categories, with All / None ghost mini-buttons
-        cat_header = QHBoxLayout()
+        # Categories: one button that says what is selected and opens the tree window
         cat_lbl = QLabel("CATEGORIES")
         cat_lbl.setProperty("role", "filter-section")
-        cat_header.addWidget(cat_lbl)
-        cat_header.addStretch()
-        all_btn = QPushButton("All")
-        none_btn = QPushButton("None")
-        for btn, value in ((all_btn, True), (none_btn, False)):
-            btn.setProperty("role", "ghost")
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.clicked.connect(lambda _, v=value: self._categories.set_all(v))
-        cat_header.addWidget(all_btn)
-        cat_header.addWidget(none_btn)
-        layout.addLayout(cat_header)
+        layout.addWidget(cat_lbl)
+        self._cat_button = QPushButton("All categories")
+        self._cat_button.setObjectName("categoryFilterButton")
+        self._cat_button.setCursor(Qt.PointingHandCursor)
+        self._cat_button.setStyleSheet(
+            f"#categoryFilterButton {{ text-align: left; padding: 6px 8px; background: {p.surface};"
+            f" border: 1px solid {p.border}; border-radius: {s.radius_sm}px; color: {p.text_primary}; }}"
+            f"#categoryFilterButton:hover {{ border-color: {p.accent}; }}"
+        )
+        self._cat_button.clicked.connect(self._open_categories)
+        layout.addWidget(self._cat_button)
 
-        self._categories = _CheckList()
-        self._categories.changed.connect(self.changed)
-        cat_scroll = QScrollArea()
-        cat_scroll.setWidgetResizable(True)
-        cat_scroll.setFrameShape(QFrame.NoFrame)
-        cat_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        cat_scroll.setMaximumHeight(180)
-        cat_scroll.setWidget(self._categories)
-        layout.addWidget(cat_scroll)
+        # The category tree and what is unchecked in it (new categories start checked).
+        self._cat_roots: list[CategoryNode] = []
+        self._cat_unchecked: set = set()
 
         layout.addSpacing(s.spacing_md)
         reset = QPushButton("Reset all filters")
@@ -755,20 +750,14 @@ class FilterPanel(QFrame):
             for name, acct in sorted(account_by_name.items())
         ])
 
-        # Categories: Uncategorized, each Category, plus type-level buckets
-        key_counts: dict = {}
+        # Categories: a tree of type > category > subcategory, with the transactions filed at each
+        counts: dict = {}
         for row in rows:
-            key = row.category_key
-            key_counts[key] = key_counts.get(key, 0) + 1
-        items = [("uncat", "Uncategorized", p.amber, key_counts.get("uncat", 0))]
-        for cat in categories:
-            key = ("cat", cat.id)
-            items.append((key, cat.name, None, key_counts.get(key, 0)))
-        for cat_type in CategoryType:
-            key = ("type", cat_type.value)
-            if key in key_counts:
-                items.append((key, f"{cat_type.value} (type-level)", None, key_counts[key]))
-        self._categories.set_items(items)
+            counts[row.filter_key] = counts.get(row.filter_key, 0) + 1
+        type_names = [key[1] for key in counts if isinstance(key, tuple) and key[0] == "type"]
+        self._cat_roots = build_tree(categories, counts, extra_type_keys=type_names)
+        self._cat_unchecked &= all_leaf_keys(self._cat_roots)
+        self._refresh_categories_button()
 
     def state(self) -> FilterState:
         """Return the current filter snapshot for the page's matcher."""
@@ -783,8 +772,8 @@ class FilterPanel(QFrame):
             accounts=None if self._accounts.all_checked() else self._accounts.checked_keys(),
             statuses=None if self._status.all_checked() else self._status.checked_keys(),
             amount=self._amount.values(),
-            categories=None if self._categories.all_checked()
-                       else self._categories.checked_keys(),
+            categories=None if not self._cat_unchecked
+                       else all_leaf_keys(self._cat_roots) - self._cat_unchecked,
         )
 
     def reset(self) -> None:
@@ -797,7 +786,9 @@ class FilterPanel(QFrame):
                 edit.blockSignals(True)
                 edit.setDate(date)
                 edit.blockSignals(False)
-        for checklist in (self._persons, self._accounts, self._status, self._categories):
+        self._cat_unchecked.clear()
+        self._refresh_categories_button()
+        for checklist in (self._persons, self._accounts, self._status):
             for _, cb in checklist._rows:
                 cb.blockSignals(True)
                 cb.setChecked(True)
@@ -808,12 +799,42 @@ class FilterPanel(QFrame):
         self.changed.emit()
 
     def focus_category(self, key) -> None:
-        """Scope the categories checklist to exactly ``key``."""
-        self._categories.check_only(key)
+        """Scope the category filter to exactly ``key`` (see ``focus_categories``)."""
+        self.focus_categories({key})
 
     def focus_categories(self, keys: set) -> None:
-        """Scope the categories checklist to exactly the keys in ``keys``."""
-        self._categories.check_keys(keys)
+        """Scope the category filter to exactly ``keys``.
+
+        Parameters
+        ----------
+        keys : set
+            Keys in the roll-up vocabulary of the other pages: ``"uncat"``, ``("type", name)``, ``("cat", id)``
+            (the category and every subcategory below it) or ``("sub", id)``.
+        """
+        wanted = expand_keys(keys, self._cat_roots)
+        self._cat_unchecked = set(all_leaf_keys(self._cat_roots) - wanted)
+        self._refresh_categories_button()
+        self.changed.emit()
+
+    def _selected_leaves(self) -> frozenset:
+        """The leaf keys of the category tree that pass the filter."""
+        return all_leaf_keys(self._cat_roots) - self._cat_unchecked
+
+    def _refresh_categories_button(self) -> None:
+        """Say on the button what the category filter selects."""
+        summary = selection_summary(self._cat_roots, self._selected_leaves())
+        room = self.WIDTH - 2 * 14 - 24
+        self._cat_button.setText(self._cat_button.fontMetrics().elidedText(summary, Qt.ElideRight, room))
+        self._cat_button.setToolTip(summary)
+
+    def _open_categories(self) -> None:
+        """Open the tree window; Apply sets the filter."""
+        dialog = CategoryFilterDialog(self._cat_roots, self._selected_leaves(), parent=self.window())
+        if dialog.exec_() != QDialog.Accepted:
+            return
+        self._cat_unchecked = set(all_leaf_keys(self._cat_roots) - dialog.selected())
+        self._refresh_categories_button()
+        self.changed.emit()
 
     def _on_amount_changed(self) -> None:
         self._update_amount_label()

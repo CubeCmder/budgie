@@ -22,7 +22,8 @@ from budgie.state import LedgerState
 #: An automatic match below this confidence (percent) is shown as "needs review".
 REVIEW_BELOW = 60.0
 
-#: A filter-panel bucket: ``"uncat"``, ``("cat", category_id)`` or ``("type", "Income")``.
+#: A category bucket: ``"uncat"``, ``("cat", category_id)``, ``("sub", subcategory_id)`` or ``("type", "Income")``.
+#: ``Row.category_key`` rolls a subcategory up to its category; ``Row.filter_key`` keeps the subcategory.
 CategoryKey = Union[str, tuple[str, object]]
 
 #: Level names, as the old pages called them.
@@ -196,6 +197,20 @@ class Row:
         if target.level == CategoryLevel.Two:
             return ("cat", target.id)
         return ("type", self.cat_type.value if self.cat_type is not None else target.name)
+
+    @property
+    def filter_key(self) -> CategoryKey:
+        """The most specific bucket the transaction is filed under, for the category filter.
+
+        Unlike ``category_key`` a subcategory does not roll up: ``"uncat"``, ``("sub", id)`` for a
+        subcategory, ``("cat", id)`` for a transaction filed at the category itself and ``("type", name)``
+        for one filed at a type. Selecting a whole category selects the category's own bucket and every
+        subcategory bucket (see ``category_filter.expand_keys``).
+        """
+        target = self.target
+        if target is not None and target.level == CategoryLevel.Three:
+            return ("sub", target.id)
+        return self.category_key
 
 
 def build_rows(state: LedgerState) -> list[Row]:
