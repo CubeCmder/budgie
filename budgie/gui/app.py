@@ -34,6 +34,35 @@ from budgie.gui.style import ColorPalette, Icons, Sizing, Typography, build_styl
 
 _ASSETS = Path(__file__).resolve().parents[1] / "assets"
 
+# Windows groups taskbar buttons by this id; without our own, the app shows under python.exe with its icon.
+APP_USER_MODEL_ID = "Budgie.Desktop"
+
+
+def app_icon() -> QIcon:
+    """The application icon (the budgie holding a coin), used by the window frame, taskbar and dialogs.
+
+    Returns
+    -------
+    QIcon
+        Built from ``assets/app_icon.png``; Qt scales it to every size the platform asks for.
+        Empty when the file is missing (the window then shows the platform default).
+    """
+    return QIcon(str(_ASSETS / "app_icon.png"))
+
+
+def _claim_taskbar_identity() -> None:
+    """On Windows, give the process its own app id so the taskbar shows our icon, not python.exe's.
+
+    Must run before the first window is shown. Does nothing on other platforms or when the call fails.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)  # type: ignore[attr-defined]
+    except (AttributeError, OSError):
+        pass
+
 
 # ── Application manager ────────────────────────────────────────────────────────
 
@@ -170,7 +199,7 @@ class MainWindow(QMainWindow):
         self.resize(1200, 720)
         self.setMinimumSize(900, 560)
         self.setStyleSheet(f"QMainWindow {{ background: {p.main_bg}; }}")
-        self.setWindowIcon(QIcon(str(_ASSETS / "budgie.png")))
+        self.setWindowIcon(app_icon())
         central = QWidget()
         self.setCentralWidget(central)
 
@@ -298,7 +327,9 @@ class MainWindow(QMainWindow):
 
 def start() -> None:
     """Create the application, reopen the most recent project (if it still exists) and run."""
+    _claim_taskbar_identity()
     app = BudgieApp(sys.argv)
+    app.setWindowIcon(app_icon())      # every window and dialog inherits it
     window = MainWindow()
 
     recent = app.projects.recent_projects()

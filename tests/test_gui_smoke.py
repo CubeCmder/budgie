@@ -267,6 +267,39 @@ class TestAccountsPage(GuiCase):
         self.assertFalse(AccountsPage._name_taken("alex", page._persons(), keep=self.person))
 
 
+class TestAppIcon(GuiCase):
+    def test_the_icon_file_exists_and_the_window_uses_it(self):
+        from budgie.gui.app import app_icon
+        icon = app_icon()
+        self.assertFalse(icon.isNull())
+        self.assertFalse(icon.pixmap(32, 32).isNull())
+        self.assertFalse(self.window.windowIcon().isNull())
+
+
+class TestEnterConfirmsDialogs(GuiCase):
+    """Enter must press the confirming button, not Cancel (which is added first to the footer)."""
+
+    def test_enter_in_the_person_dialog_accepts_it(self):
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtTest import QTest
+        from budgie.gui.accounts_page import PersonDialog
+        dialog = PersonDialog()
+        dialog.show()
+        QTest.keyClicks(dialog._name, "Alex")
+        QTest.keyClick(dialog._name, Qt.Key_Return)
+        self.assertEqual(PersonDialog.Accepted, dialog.result())
+        self.assertEqual("Alex", dialog.name())
+
+    def test_the_account_dialog_defaults_to_save_not_cancel(self):
+        from PyQt5.QtWidgets import QPushButton
+        from budgie.gui.accounts_page import AccountDialog
+        self.seed()
+        dialog = AccountDialog(list(self.app.projects.state.persons.values()))
+        buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
+        self.assertTrue(buttons["Save"].isDefault())
+        self.assertFalse(buttons["Cancel"].autoDefault())
+
+
 class TestDashboard(GuiCase):
     def test_the_stat_cards_add_up_the_rows(self):
         self.seed()

@@ -32,6 +32,7 @@ from budgie.gui.app import BudgieApp
 from budgie.gui.category_ops import Condition, spec_from_conditions
 from budgie.gui.style import painted_icon
 from budgie.records.rules import RuleSpec
+from budgie.gui.dialog_buttons import make_default
 
 
 class RuleEditorDialog(QDialog):
@@ -94,6 +95,7 @@ class RuleEditorDialog(QDialog):
         add_btn.setCursor(Qt.PointingHandCursor)
         add_btn.clicked.connect(self.accept)
         footer.addWidget(add_btn)
+        make_default(add_btn, cancel_btn)
         layout.addLayout(footer)
 
     # =========================================================================

@@ -55,6 +55,7 @@ from budgie.matching import describe, errors
 from budgie.records.categories import CategoryLevel, CategoryRecord, CategoryType
 from budgie.records.rules import KeywordSpec, RegexSpec, RuleRecord
 from budgie.state import LedgerState
+from budgie.gui.dialog_buttons import make_default
 
 _MONO = "Consolas"
 
@@ -278,6 +279,7 @@ class ImportCategoriesDialog(QDialog):
         self._import_btn.setEnabled(False)
         self._import_btn.clicked.connect(self.accept)
         footer.addWidget(self._import_btn)
+        make_default(self._import_btn, cancel_btn)
         layout.addLayout(footer)
 
     def _browse(self) -> None:
@@ -361,6 +363,7 @@ class NewCategoryDialog(QDialog):
         create_btn.setProperty("role", "primary")
         create_btn.clicked.connect(self.accept)
         footer.addWidget(create_btn)
+        make_default(create_btn, cancel_btn)
         layout.addLayout(footer)
 
     def accept(self) -> None:

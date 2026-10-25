@@ -41,6 +41,7 @@ from budgie.ids import AccountId, PersonId
 from budgie.records.account import AccountRecord, AccountType, SignConvention
 from budgie.records.person import PersonRecord
 from budgie.state import LedgerState
+from budgie.gui.dialog_buttons import make_default
 
 # Rotation used when creating persons, so avatars land on palette colors
 # instead of Person's random default.
@@ -192,6 +193,7 @@ class PersonDialog(QDialog):
         save_btn.setProperty("role", "primary")
         save_btn.clicked.connect(self.accept)
         footer.addWidget(save_btn)
+        make_default(save_btn, cancel_btn)
         layout.addLayout(footer)
         self._name.setFocus()
 
@@ -257,6 +259,7 @@ class AccountDialog(QDialog):
         save_btn.setProperty("role", "primary")
         save_btn.clicked.connect(self.accept)
         footer.addWidget(save_btn)
+        make_default(save_btn, cancel_btn)
         layout.addLayout(footer)
 
         if account is not None:

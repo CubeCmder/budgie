@@ -57,6 +57,7 @@ from budgie.records.categories import CategoryType
 from budgie.records.transaction import TransactionRecord
 from budgie.state import LedgerState
 from budgie.timeutil import as_utc
+from budgie.gui.dialog_buttons import make_default
 
 
 # A row (transaction + account + categorization) and its classification live in budgie.gui.rows.
@@ -882,6 +883,7 @@ class TransactionEditor(QDialog):
         save_btn.setProperty("role", "primary")
         save_btn.clicked.connect(self.accept)
         footer.addWidget(save_btn)
+        make_default(save_btn, cancel_btn)
         layout.addLayout(footer)
 
         if row is not None:

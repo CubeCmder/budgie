@@ -35,6 +35,7 @@ from budgie.gui.app import BudgieApp
 from budgie.gui.rows import CategoryView
 from budgie.session import Preview
 from budgie.state import LedgerState
+from budgie.gui.dialog_buttons import make_default
 
 
 @dataclass(frozen=True)
@@ -228,6 +229,7 @@ class CategorizePreviewDialog(QDialog):
         apply_btn.setEnabled(bool(self._changes))
         apply_btn.clicked.connect(self.accept)
         footer.addWidget(apply_btn)
+        make_default(apply_btn, cancel_btn)
         layout.addLayout(footer)
 
 
