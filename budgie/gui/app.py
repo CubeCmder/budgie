@@ -26,10 +26,13 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from budgie.gui.history_rows import step_note
 from budgie.gui.pages import _TOOLS, _VIEWS
 from budgie.gui.project_manager import ProjectManager
 from budgie.gui.tasks import TaskManager
+from budgie.gui.transparent import make_transparent
 from budgie.gui.unsaved import settle_unsaved
+from budgie.history import label_of
 from budgie.gui.style import ColorPalette, Icons, Sizing, Typography, build_stylesheet
 
 _ASSETS = Path(__file__).resolve().parents[1] / "assets"
@@ -129,7 +132,7 @@ class PlaceholderPage(QWidget):
         outer.setSpacing(s.spacing_md)
 
         header = QWidget()
-        header.setStyleSheet("background: transparent;")
+        make_transparent(header, border=False)
         header_layout = QVBoxLayout(header)
         header_layout.setContentsMargins(0, 0, 0, 0)
         header_layout.setSpacing(4)
@@ -177,6 +180,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         # Imported here: these modules resolve BudgieApp from this module,
         # so importing them at the top level would be circular.
+        from budgie.gui.history_widgets import UndoNote
         from budgie.gui.sidebar import Sidebar
         from budgie.gui.accounts_page import AccountsPage
         from budgie.gui.import_wizard import ImportPage
@@ -266,22 +270,53 @@ class MainWindow(QMainWindow):
         for sequence in (QKeySequence.Redo, QKeySequence("Ctrl+Shift+Z")):
             QShortcut(sequence, self, activated=self._redo)
         QShortcut(QKeySequence.Save, self, activated=self._save)
+        QShortcut(QKeySequence("Ctrl+H"), self, activated=self.sidebar.history_bar.open_history)
+        bar = self.sidebar.history_bar
+        bar.undoRequested.connect(self._undo)
+        bar.redoRequested.connect(self._redo)
+        bar.jumpRequested.connect(self._jump)
+        bar.popup.jumpRequested.connect(self._jump)
+        self.note = UndoNote(self.stack)
 
     def _switch_page(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
         self.sidebar.set_active(index)
 
     def _undo(self) -> None:
-        """Undo the last change of the open project, if any."""
+        """Undo the last change of the open project, if any, and say what was undone."""
         projects = BudgieApp.instance().projects
         if projects.session is not None and projects.session.can_undo:
-            projects.undo()
+            preview = projects.undo()
+            if preview is not None:
+                self.note.show_note(step_note("undo", label_of(preview.label)), "Redo", self._redo)
 
     def _redo(self) -> None:
-        """Redo the last undone change of the open project, if any."""
+        """Redo the last undone change of the open project, if any, and say what was redone."""
         projects = BudgieApp.instance().projects
         if projects.session is not None and projects.session.can_redo:
-            projects.redo()
+            preview = projects.redo()
+            if preview is not None:
+                self.note.show_note(step_note("redo", label_of(preview.label)), "Undo", self._undo)
+
+    def _jump(self, position: int) -> None:
+        """Go to a point of the history (all the steps at once) and say where the project stands now.
+
+        Parameters
+        ----------
+        position : int
+            Commits applied after the jump; 0 is the start. Ignored when no project is open or it is out of range.
+        """
+        projects = BudgieApp.instance().projects
+        if projects.session is None:
+            return
+        before = projects.history().applied
+        try:
+            steps = projects.jump_to(position)
+        except IndexError:
+            return
+        if steps:
+            current = projects.history().current
+            self.note.show_note(step_note("jump", current.label if current else ""), "Back", lambda: self._jump(before))
 
     def _save(self) -> None:
         """Save the open project now (Ctrl+S). Does nothing when nothing is unsaved; a failure is reported."""

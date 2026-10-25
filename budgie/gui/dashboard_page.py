@@ -44,6 +44,7 @@ from budgie.gui.app import BudgieApp
 from budgie.gui.menus import ShadowLessQMenu
 from budgie.gui.rows import CategoryView, Row, build_rows
 from budgie.gui.style import painted_icon
+from budgie.gui.transparent import make_transparent
 from budgie.gui.transactions_page import (
     FilterPanel,
     _ElideLabel,
@@ -152,7 +153,7 @@ class DashboardCard(QFrame):
         outer.addWidget(divider)
 
         body_host = QWidget()
-        body_host.setStyleSheet("background: transparent; border: none;")
+        make_transparent(body_host)
         self.body = QVBoxLayout(body_host)
         self.body.setContentsMargins(s.spacing_md, 12, s.spacing_md, s.spacing_md)
         self.body.setSpacing(s.spacing_sm)
@@ -421,7 +422,7 @@ class RankedBarList(QWidget):
         top = max(value for _, value in items) or 1.0
         for name, value in items:
             row = QWidget()
-            row.setStyleSheet("background: transparent; border: none;")
+            make_transparent(row)
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(0, 0, 0, 0)
             row_layout.setSpacing(10)
@@ -581,7 +582,7 @@ class RecentList(QWidget):
         for row in rows:
             txn = row.txn
             entry = QWidget()
-            entry.setStyleSheet("background: transparent; border: none;")
+            make_transparent(entry)
             entry_layout = QHBoxLayout(entry)
             entry_layout.setContentsMargins(0, 0, 0, 0)
             entry_layout.setSpacing(10)
@@ -1008,7 +1009,7 @@ class CategoryPieCard(DashboardCard):
 
         legend_host = QWidget()
         legend_host.setFixedWidth(230)
-        legend_host.setStyleSheet("background: transparent; border: none;")
+        make_transparent(legend_host)
         self._legend = QVBoxLayout(legend_host)
         self._legend.setContentsMargins(0, 0, 0, 0)
         self._legend.setSpacing(2)

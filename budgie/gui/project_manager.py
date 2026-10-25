@@ -21,6 +21,7 @@ from typing import Optional
 from PyQt5.QtCore import QObject, QSettings, pyqtSignal
 
 from budgie.project import AutoSave, ProjectError, ProjectFile
+from budgie.history import History
 from budgie.session import Change, Preview, Session
 from budgie.state import LedgerState
 
@@ -229,6 +230,53 @@ class ProjectManager(QObject):
     def redo(self) -> Optional[Preview]:
         """Redo the last undone change; ``None`` when there is nothing to redo."""
         return self._require().redo()
+
+    def jump_to(self, position: int) -> int:
+        """Go to the state after ``position`` commits, undoing or redoing several at once (one redraw).
+
+        Parameters
+        ----------
+        position : int
+            0 is the state before the oldest kept commit; ``len(history())`` the latest.
+
+        Returns
+        -------
+        int
+            Commits undone (negative) or redone (positive); 0 when already there.
+        """
+        return self._require().jump_to(position)
+
+    def history(self) -> History:
+        """The commits the open project remembers (empty with no project open). See ``Session.history``."""
+        if self._session is None:
+            return History((), 0, LedgerState())
+        return self._session.history()
+
+    def saved_position(self) -> Optional[int]:
+        """Where in ``history()`` the project file stands, or ``None`` (no project, or no kept state is the saved one)."""
+        if self._session is None or self._project is None:
+            return None
+        return self._session.history().saved_position(self._project.saved_state)
+
+    @property
+    def can_undo(self) -> bool:
+        """Whether there is a change to undo."""
+        return self._session is not None and self._session.can_undo
+
+    @property
+    def can_redo(self) -> bool:
+        """Whether there is an undone change to redo."""
+        return self._session is not None and self._session.can_redo
+
+    @property
+    def undo_label(self) -> Optional[str]:
+        """What undo would revert, or ``None``."""
+        return self._session.undo_label if self._session is not None else None
+
+    @property
+    def redo_label(self) -> Optional[str]:
+        """What redo would reapply, or ``None``."""
+        return self._session.redo_label if self._session is not None else None
 
     # ── Internals ────────────────────────────────────────────────────────────
 

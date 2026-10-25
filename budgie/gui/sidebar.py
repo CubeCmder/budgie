@@ -40,6 +40,7 @@ from PyQt5.QtGui import (
 from budgie.gui.app import BudgieApp
 from budgie.gui.project_manager import FILE_FILTER, PROJECT_SUFFIX, ProjectManager
 from budgie.gui.style import painted_icon as _painted_icon
+from budgie.gui.transparent import make_transparent
 from budgie.gui.unsaved import settle_unsaved
 
 
@@ -102,7 +103,7 @@ class _NavItem(QPushButton):
         super().__init__(label, parent)
         self._label = label
         self.setProperty("role", "nav")
-        self.setStyleSheet("background: transparent;")
+        make_transparent(self, border=False)
         self.setCheckable(True)
         self.setFlat(True)
         self.setCursor(Qt.PointingHandCursor)
@@ -198,7 +199,7 @@ class _PopupRow(QPushButton):
         # Children must not swallow the click meant for the row button.
         for child in self.findChildren(QWidget):
             child.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-            child.setStyleSheet("background: transparent; border: none;")
+            make_transparent(child)
 
 
 class ProjectSwitcherPopup(QWidget):
@@ -696,7 +697,7 @@ class Sidebar(QWidget):
 
         nav_widget = QWidget()
         nav_widget.setObjectName("navArea")
-        nav_widget.setStyleSheet("background: transparent;")#f"#navArea {{ background: {p.sidebar_bg}; }}")
+        nav_widget.setStyleSheet("#navArea { background: transparent; }")   # a selector, not a bare declaration: see transparent.py
         nav_widget.setAttribute(Qt.WA_StyledBackground, True)
         nav_layout = QVBoxLayout(nav_widget)
         nav_layout.setContentsMargins(s.spacing_sm, 12, s.spacing_sm, 6)
@@ -706,6 +707,12 @@ class Sidebar(QWidget):
 
         # nav_scroll.setWidget(nav_widget)
         outer.addWidget(nav_widget, stretch=1)
+
+        # Undo, redo and the history list.
+        from budgie.gui.history_widgets import HistoryBar   # imported here for the same reason as TaskPill below
+        outer.addWidget(_HRule())
+        self.history_bar = HistoryBar()
+        outer.addWidget(self.history_bar)
 
         # Running tasks: one line, hidden until the first task; the popup holds the full list.
         from budgie.gui.task_widgets import TaskPill   # imported here: task_widgets imports app, like this module
@@ -719,7 +726,7 @@ class Sidebar(QWidget):
         # Collapse toggle pinned at the very bottom, under its own divider.
         outer.addWidget(_HRule())
         toggle = QPushButton()
-        toggle.setStyleSheet("background: transparent;")
+        make_transparent(toggle, border=False)
         toggle.setProperty("role", "nav")
         toggle.setProperty("compact", "true")   # icon-only, always centered
         toggle.setFlat(True)
@@ -805,6 +812,7 @@ class Sidebar(QWidget):
         # Restore content (invisible at opacity 0) before sliding so layout is correct.
         self._switcher.set_collapsed(False)
         self._tasks_pill.set_compact(False)
+        self.history_bar.set_compact(False)
         for section in self.sections.values():
             section.expand()
         self._nav_fx.setOpacity(0.0)
@@ -820,6 +828,7 @@ class Sidebar(QWidget):
     def _on_collapse_done(self) -> None:
         if self._collapsed:
             self._tasks_pill.set_compact(True)
+            self.history_bar.set_compact(True)
             self._switcher.set_collapsed(True)
             for section in self.sections.values():
                 section.collapse()

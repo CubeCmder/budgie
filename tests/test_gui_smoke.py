@@ -817,3 +817,136 @@ class TestTaskList(GuiCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestUndoHistoryUi(GuiCase):
+    """The undo and redo buttons, their drop-downs, the history popup and the note after a step."""
+
+    def setUp(self):
+        super().setUp()
+        self.bar = self.window.sidebar.history_bar
+        self.window.show()
+
+    def add_people(self, *names):
+        for name in names:
+            person = PersonRecord(uuid4(), name, "#123456")
+            self.projects.apply(lambda s, p=person: s.with_persons([p]), f"Add {name}")
+
+    def test_the_buttons_are_off_without_changes_and_name_the_action_when_on(self):
+        self.assertFalse(self.bar.undo_button.isEnabled())
+        self.assertEqual("Nothing to undo", self.bar.undo_button.toolTip())
+        self.open_project()
+        self.add_people("Ann")
+        flush()
+        self.assertTrue(self.bar.undo_button.isEnabled())
+        self.assertIn("Undo: Add Ann", self.bar.undo_button.toolTip())
+        self.assertFalse(self.bar.redo_button.isEnabled())
+
+    def test_clicking_undo_undoes_one_step_and_the_note_offers_redo(self):
+        self.open_project()
+        self.add_people("Ann", "Bob")
+        self.bar.undo_button.click()
+        self.assertEqual({"Ann"}, {p.name for p in self.projects.state.persons.values()})
+        self.assertEqual("Undid: Add Bob", self.window.note._text.text())
+        self.assertEqual("Redo", self.window.note._action.text())
+        self.window.note._action.click()
+        self.assertEqual(2, len(self.projects.state.persons))
+
+    def test_a_drop_down_lists_the_next_steps_and_choosing_one_jumps(self):
+        self.open_project()
+        self.add_people("Ann", "Bob", "Cy")
+        menu = self.bar.undo_button.menu()
+        menu.aboutToShow.emit()
+        titles = [a.text().split("\t")[0] for a in menu.actions() if a.isEnabled()]
+        self.assertEqual(["Add Cy", "Add Bob", "Add Ann"], titles)
+        next(a for a in menu.actions() if a.text().startswith("Add Bob")).trigger()     # undo Bob and Cy
+        self.assertEqual({"Ann"}, {p.name for p in self.projects.state.persons.values()})
+        redo_menu = self.bar.redo_button.menu()
+        redo_menu.aboutToShow.emit()
+        self.assertEqual(["Add Bob", "Add Cy"], [a.text().split("\t")[0] for a in redo_menu.actions() if a.isEnabled()])
+
+    def test_the_popup_lists_every_commit_with_the_current_one_marked(self):
+        from budgie.gui.history_widgets import _RowButton
+        from budgie.gui.history_rows import RowKind
+        self.open_project()
+        self.add_people("Ann", "Bob", "Cy")
+        self.projects.undo()
+        self.bar.popup.rebuild()
+        rows = [w.row for w in self.bar.popup.findChildren(_RowButton)]
+        self.assertEqual(["Add Cy", "Add Bob", "Add Ann", "Start"], [r.title for r in rows])
+        self.assertEqual([RowKind.UNDONE, RowKind.CURRENT, RowKind.APPLIED, RowKind.START], [r.kind for r in rows])
+
+    def test_clicking_a_row_jumps_there_in_one_redraw_and_back_returns(self):
+        from budgie.gui.history_widgets import _RowButton
+        self.open_project()
+        self.add_people("Ann", "Bob", "Cy")
+        redraws = []
+        self.projects.stateChanged.connect(redraws.append)
+        self.bar.popup.rebuild()
+        start = next(w for w in self.bar.popup.findChildren(_RowButton) if w.row.title == "Start")
+        start.click()
+        self.assertEqual(0, len(self.projects.state.persons))
+        self.assertEqual(1, len(redraws))                                   # three steps, one redraw
+        self.assertEqual("Went back to the start", self.window.note._text.text())
+        self.window.note._action.click()                                    # Back
+        self.assertEqual(3, len(self.projects.state.persons))
+
+    def test_the_saved_point_is_marked(self):
+        from budgie.gui.history_widgets import _RowButton
+        self.open_project()
+        self.add_people("Ann", "Bob")
+        self.projects.set_autosave_enabled(False)
+        self.addCleanup(self.projects.save)       # leave nothing unsaved: closing the window would ask about it
+        self.projects.save()                      # the file now holds Ann and Bob
+        self.add_people("Cy")                     # not saved: auto-save is off
+        self.projects.undo()
+        self.bar.popup.rebuild()
+        saved = [w.row.title for w in self.bar.popup.findChildren(_RowButton) if w.row.saved]
+        self.assertEqual(["Add Bob"], saved)
+
+    def test_the_popup_opens_with_ctrl_h_and_says_so_when_empty(self):
+        from PyQt5.QtWidgets import QLabel
+        self.open_project()
+        self.addCleanup(self.bar.popup.hide)
+        self.bar.open_history()
+        self.assertTrue(self.bar.popup.isVisible())
+        self.assertTrue(any("Nothing has been changed" in label.text() for label in self.bar.popup.findChildren(QLabel)))
+        self.bar.popup.hide()
+
+    def test_the_buttons_follow_a_change_made_elsewhere(self):
+        self.open_project()
+        self.assertFalse(self.bar.undo_button.isEnabled())
+        self.add_people("Ann")
+        self.assertTrue(self.bar.undo_button.isEnabled())
+        self.window._undo()
+        self.assertTrue(self.bar.redo_button.isEnabled())
+
+    def test_the_collapsed_sidebar_keeps_only_the_history_button(self):
+        self.bar.set_compact(True)
+        self.assertEqual((True, True, ""), (self.bar.undo_button.isHidden(), self.bar.redo_button.isHidden(), self.bar.history_button.text()))
+        self.bar.set_compact(False)
+        self.assertEqual("History", self.bar.history_button.text())
+
+
+class TestTooltipsStayReadable(GuiCase):
+    def test_no_widget_with_a_tooltip_inherits_a_selectorless_stylesheet(self):
+        """A bare ``background: transparent;`` on a widget (or any ancestor) also applies to its tooltip, which
+        then paints black text on a transparent, dark panel. Use a selector (``QPushButton { ... }``) instead."""
+        from PyQt5.QtWidgets import QWidget
+        self.seed()
+        self.window.show()
+        flush()
+        offenders = []
+        roots = [*self.window._pages.values(), self.window.sidebar]
+        for root in roots:
+            for widget in [root, *root.findChildren(QWidget)]:
+                if not widget.toolTip():
+                    continue
+                node = widget
+                while node is not None and node is not self.window:
+                    sheet = node.styleSheet()
+                    if sheet and "{" not in sheet:
+                        offenders.append((type(widget).__name__, widget.toolTip()[:30], sheet[:40]))
+                        break
+                    node = node.parentWidget()
+        self.assertEqual([], offenders)

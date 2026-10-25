@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Optional
 
 from budgie.diff import StateDiff, diff
+from budgie.history import History, HistoryEntry, describe_diff, label_of
 from budgie.state import LedgerState
 
 if TYPE_CHECKING:
@@ -37,12 +39,15 @@ class Preview:
     report : object, optional
         Whatever the change says about itself beyond the diff (an import's problems, skipped
         duplicates and notes, for instance); taken from the change's ``report`` attribute.
+    when : datetime, optional
+        When the preview was made (UTC). It is not part of equality: two previews of the same change are equal.
     """
     label:  str
     before: LedgerState
     after:  LedgerState
     diff:   StateDiff
     report: object = None
+    when:   Optional[datetime] = field(default=None, compare=False)
 
     @property
     def is_noop(self) -> bool:
@@ -127,7 +132,8 @@ class Session:
         after = change(self._state)
         # Rich changes (nodes.LabeledChange) carry their own label
         label = label or getattr(change, "label", "")
-        return Preview(label, self._state, after, diff(self._state, after), getattr(change, "report", None))
+        return Preview(label, self._state, after, diff(self._state, after), getattr(change, "report", None),
+                       datetime.now(timezone.utc))
 
     def commit(self, preview: Preview) -> LedgerState:
         """Make a previewed change current and record it for undo.
@@ -206,6 +212,58 @@ class Session:
         self._undo.append(preview)
         self._set_state(preview.after)
         return preview
+
+    def history(self) -> History:
+        """The commits the session remembers, oldest first, as a read-only snapshot.
+
+        Returns
+        -------
+        History
+            Applied commits, then the undone ones that can be redone. ``History.applied`` says where the
+            session stands. Taking a snapshot costs one pass over the commits (at most ``max_history``).
+        """
+        applied = list(self._undo)
+        undone = list(reversed(self._redo))            # the nearest redo comes first
+        entries = tuple(
+            HistoryEntry(i, label_of(p.label), describe_diff(p.diff), p.when, i <= len(applied), p.before, p.after)
+            for i, p in enumerate(applied + undone, start=1)
+        )
+        base = applied[0].before if applied else (undone[0].before if undone else self._state)
+        return History(entries, len(applied), base)
+
+    def jump_to(self, position: int) -> int:
+        """Move to the state after ``position`` commits, undoing or redoing as many as needed in one go.
+
+        Subscribers are told once, with the final state, not once per step, so a long jump redraws once.
+
+        Parameters
+        ----------
+        position : int
+            0 for the state before the oldest kept commit up to ``len(history())`` for the latest.
+            The current position changes nothing.
+
+        Returns
+        -------
+        int
+            How many commits were undone (negative) or redone (positive); 0 when already there.
+
+        Raises
+        ------
+        IndexError
+            If ``position`` is outside the history.
+        """
+        here = len(self._undo)
+        total = here + len(self._redo)
+        if not 0 <= position <= total:
+            raise IndexError(f"history position {position} is outside 0..{total}")
+        steps = position - here
+        for _ in range(-steps):                         # undo: newest applied commit moves to the redo list
+            self._redo.append(self._undo.pop())
+        for _ in range(steps):                          # redo: nearest undone commit moves back
+            self._undo.append(self._redo.pop())
+        if steps:
+            self._set_state(self._undo[-1].after if self._undo else self._redo[-1].before)
+        return steps
 
     def reset(self, state: LedgerState) -> None:
         """Replace the state wholesale (e.g. after loading a snapshot) and clear history.

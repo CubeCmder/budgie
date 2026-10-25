@@ -21,6 +21,7 @@ from PyQt5.QtWidgets import (
 
 from budgie.gui.app import BudgieApp
 from budgie.gui.tasks import Task, TaskManager, TaskStatus
+from budgie.gui.transparent import make_transparent
 
 
 def _bar(track: str, fill: str) -> QProgressBar:
@@ -53,7 +54,7 @@ class _TaskRow(QFrame):
         self.task = task
         p = BudgieApp.instance().palette
         self._p = p
-        self.setStyleSheet("background: transparent; border: none;")
+        make_transparent(self)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 8, 12, 8)

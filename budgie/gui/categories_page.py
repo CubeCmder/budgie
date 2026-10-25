@@ -1107,7 +1107,7 @@ class CategoriesPage(QWidget):
         if built is not None:
             spec, confidence = built
             rule = RuleRecord(uuid4(), category.id, spec, confidence)
-            self._edit(lambda s: s.with_rules([rule]), f"Add rule to {category.name}")
+            self._edit(lambda s: s.with_rules([rule]), f"Add rule {describe(spec)} to {category.name}")
 
     def _build_add_pattern_editor(self, category: CategoryRecord) -> QWidget:
         """Inline editor for the quick text kinds: kind combo + expression."""
@@ -1137,7 +1137,7 @@ class CategoriesPage(QWidget):
                 QMessageBox.warning(self, "Invalid rule", problems[0])
                 return
             rule = RuleRecord(uuid4(), category.id, spec)
-            self._edit(lambda s: s.with_rules([rule]), f"Add rule to {category.name}")
+            self._edit(lambda s: s.with_rules([rule]), f"Add rule {describe(spec)} to {category.name}")
 
         def _cancel() -> None:
             self._adding_pattern = None
@@ -1283,7 +1283,7 @@ class CategoriesPage(QWidget):
 
     def _remove_rule(self, rule: RuleRecord) -> None:
         # The categorizations the rule made keep their category and lose only the link to the rule.
-        self._edit(lambda s: s.without_rules([rule.id]), "Remove rule")
+        self._edit(lambda s: s.without_rules([rule.id]), f"Remove rule {describe(rule.spec)}")
 
     def _move_subcategory(self, sub: CategoryRecord) -> None:
         """Reparent via a light menu of every other category, grouped label."""
