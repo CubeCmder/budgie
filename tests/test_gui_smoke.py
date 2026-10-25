@@ -3,6 +3,7 @@ project, and every edit goes through the project so it is saved and can be undon
 
 Nothing here opens a modal dialog: pages are driven through the same methods their buttons call.
 """
+import dataclasses
 import os
 import tempfile
 import unittest
@@ -243,6 +244,77 @@ class TestCategoriesPage(GuiCase):
         self.assertEqual(2, len(page._rules_of(self.coffee.id)))
         self.window._undo()
         self.assertEqual(1, len(page._rules_of(self.coffee.id)))
+
+
+class TestUpdateCategoriesFromFile(GuiCase):
+    """Import / update: a changed file brings the categories of the project up to date, in one undoable step."""
+
+    def tree_file(self, keys=("tim hortons",), extra=None) -> Path:
+        import json
+        coffee = {"keys": list(keys), "description": "Coffee shops"}
+        tree = {"Expense": {"subs": {"Food": {"subs": {"Coffee": coffee, **(extra or {})}}}}, "Income": {"subs": {"Employment": {}}}}
+        path = Path(self.folder.name) / "tree.json"
+        path.write_text(json.dumps(tree), encoding="utf-8")
+        return path
+
+    def dialog_for(self, path: Path):
+        from budgie.gui.categories_page import ImportCategoriesDialog
+        dialog = ImportCategoriesDialog(self.projects.state)
+        self.addCleanup(dialog.close)
+        dialog._path.setText(str(path))
+        dialog._update_preview()
+        return dialog
+
+    def test_the_preview_says_what_would_change(self):
+        self.seed()
+        dialog = self.dialog_for(self.tree_file(keys=("tim hortons", "starbucks")))
+        self.assertIn("1 updated (1 rule added, 1 description)", dialog._hint.text())
+        self.assertTrue(dialog._import_btn.isEnabled())
+        self.assertIn("Coffee: +1 rule", dialog._details.text())
+
+    def test_a_file_that_agrees_leaves_nothing_to_apply(self):
+        self.seed()
+        self.projects.apply(lambda s: s.with_categories([dataclasses.replace(self.coffee, description="Coffee shops")]), "Describe")
+        dialog = self.dialog_for(self.tree_file())
+        self.assertFalse(dialog._import_btn.isEnabled())
+
+    def test_switching_updates_off_leaves_only_new_categories(self):
+        self.seed()
+        path = self.tree_file(keys=("tim hortons", "starbucks"))
+        dialog = self.dialog_for(path)
+        dialog._update_existing.setChecked(False)
+        self.assertFalse(dialog._remove_missing.isEnabled())
+        self.assertFalse(dialog._import_btn.isEnabled())            # nothing is new, and updating is off
+
+    def test_the_removal_option_changes_the_plan(self):
+        self.seed()
+        path = self.tree_file(keys=("starbucks",))
+        dialog = self.dialog_for(path)
+        self.assertEqual(0, dialog.sync().rules_removed)
+        dialog._remove_missing.setChecked(True)
+        self.assertEqual(1, dialog.sync().rules_removed)
+
+    def test_the_page_applies_the_update_and_undo_reverts_it(self):
+        from budgie.gui import categories_page
+        self.seed()
+        page = self.page("Categories")
+        path = self.tree_file(keys=("tim hortons", "starbucks"), extra={"Bakery": {"keys": ["boulangerie"]}})
+
+        def accept(dialog):
+            dialog._path.setText(str(path))
+            dialog._update_preview()
+            return categories_page.QDialog.Accepted
+        original = categories_page.ImportCategoriesDialog.exec_
+        categories_page.ImportCategoriesDialog.exec_ = accept
+        self.addCleanup(setattr, categories_page.ImportCategoriesDialog, "exec_", original)
+        page._import_json()
+        state = self.projects.state
+        self.assertEqual(2, len(page._rules_of(self.coffee.id)))
+        self.assertEqual("Coffee shops", state.categories[self.coffee.id].description)
+        self.assertIn("Bakery", {c.name for c in state.categories.values()})
+        self.window._undo()
+        self.assertEqual(1, len(page._rules_of(self.coffee.id)))
+        self.assertNotIn("Bakery", {c.name for c in self.projects.state.categories.values()})
 
 
 class TestAccountsPage(GuiCase):

@@ -23,6 +23,7 @@ from uuid import uuid4
 from PyQt5.QtCore import QSize, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QIcon, QPainter, QPixmap
 from PyQt5.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -47,10 +48,8 @@ from budgie.gui.menus import ShadowLessQMenu
 from budgie.gui.rows import CategoryGroup, CategoryView, Row, build_rows
 from budgie.gui.style import painted_icon
 from budgie.ids import CategoryId
-from budgie.interchange import Import
-from budgie.interchange.core import Plan
+from budgie.interchange.category_sync import CategorySync, plan_sync
 from budgie.interchange.formats.json_format import JsonCategoryFormat
-from budgie.interchange.subjects.categories import CategoryEntry, CategorySubject
 from budgie.matching import describe, errors
 from budgie.records.categories import CategoryLevel, CategoryRecord, CategoryType
 from budgie.records.rules import KeywordSpec, RegexSpec, RuleRecord
@@ -230,19 +229,23 @@ class _PatternRow(QFrame):
 # ── Import-categories dialog ───────────────────────────────────────────────────
 
 class ImportCategoriesDialog(QDialog):
-    """File picker with a live preview of what importing it would do.
+    """File picker with a live preview of what importing or updating from it would do.
 
-    A category that already exists (same path) is never touched; the preview line says how many
-    are new, how many are already there, and how many of those say something different.
+    New categories (paths the project lacks) are always added. Categories that already exist can also be
+    brought up to date: the file's rules they lack are added and a changed description is taken over. A second
+    option removes the rules the file does not have. Renaming is not detected (a path is the identity of a
+    category), and no category is ever deleted.
     """
+
+    PREVIEW_LINES = 8
 
     def __init__(self, state: LedgerState, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._state = state
-        self._plan: Optional[Plan[CategoryEntry]] = None
-        self.setWindowTitle("Import Categories from JSON")
+        self._sync: Optional[CategorySync] = None
+        self.setWindowTitle("Import or Update Categories from JSON")
         self.setModal(True)
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(460)
         p = BudgieApp.instance().palette
         self._p = p
 
@@ -264,17 +267,31 @@ class ImportCategoriesDialog(QDialog):
         form.addRow("File", file_row)
         layout.addLayout(form)
 
-        self._hint = QLabel("Existing categories stay untouched; only new ones are added.")
+        self._update_existing = QCheckBox("Update existing categories (add missing rules, new descriptions)")
+        self._update_existing.setChecked(True)
+        self._update_existing.toggled.connect(self._on_options_changed)
+        layout.addWidget(self._update_existing)
+        self._remove_missing = QCheckBox("Also remove rules that are not in the file")
+        self._remove_missing.setToolTip("Rules you tuned or added in the app are removed too. Undo (Ctrl+Z) brings them back.")
+        self._remove_missing.toggled.connect(self._on_options_changed)
+        layout.addWidget(self._remove_missing)
+
+        self._hint = QLabel("Choose a file to see what would change.")
         self._hint.setWordWrap(True)
         self._hint.setStyleSheet(f"color: {p.text_muted};")
         layout.addWidget(self._hint)
+        self._details = QLabel()
+        self._details.setWordWrap(True)
+        self._details.setStyleSheet(f"color: {p.text_muted}; font-size: 11px;")
+        self._details.hide()
+        layout.addWidget(self._details)
 
         footer = QHBoxLayout()
         footer.addStretch()
         cancel_btn = QPushButton("Cancel")
         cancel_btn.clicked.connect(self.reject)
         footer.addWidget(cancel_btn)
-        self._import_btn = QPushButton("Import")
+        self._import_btn = QPushButton("Apply")
         self._import_btn.setProperty("role", "primary")
         self._import_btn.setEnabled(False)
         self._import_btn.clicked.connect(self.accept)
@@ -290,43 +307,48 @@ class ImportCategoriesDialog(QDialog):
             self._path.setText(path)
             self._update_preview()
 
+    def _on_options_changed(self) -> None:
+        """Removal only makes sense while updating; then plan again with the new options."""
+        self._remove_missing.setEnabled(self._update_existing.isChecked())
+        self._update_preview()
+
     def _update_preview(self) -> None:
-        """Read the file and say what importing it would do."""
-        self._plan = None
+        """Read the file and say what applying it would do."""
+        self._sync = None
         self._import_btn.setEnabled(False)
+        self._details.hide()
         text = self._path.text().strip()
         if not text:
             return
+        updating = self._update_existing.isChecked()
         try:
-            plan = Import(CategorySubject(), JsonCategoryFormat()).prepare(self._state, Path(text))
+            sync = plan_sync(self._state, Path(text), update_existing=updating,
+                             remove_missing=updating and self._remove_missing.isChecked(),
+                             label="Update categories" if updating else "Import categories")
         except (OSError, ValueError) as exc:
             self._hint.setStyleSheet(f"color: {self._p.expense};")
             self._hint.setText(f"Cannot read the file: {exc}")
             return
-        report = plan.verdict().report
-        bits = [f"{report.added} new"]
-        if report.known:
-            bits.append(f"{report.known} already present")
-        if report.differing:
-            bits.append(f"{report.differing} differ from the file and stay as they are")
-        if report.problems:
-            bits.append(f"{len(report.problems)} problem(s)")
-        self._hint.setStyleSheet(f"color: {self._p.amber if report.problems else self._p.text_muted};")
-        self._hint.setText(" · ".join(bits))
-        self._plan = plan
-        self._import_btn.setEnabled(report.added > 0)
+        self._hint.setStyleSheet(f"color: {self._p.amber if sync.problems else self._p.text_muted};")
+        self._hint.setText(sync.summary())
+        lines = sync.details(self.PREVIEW_LINES)
+        if lines:
+            self._details.setText("\n".join(lines))
+            self._details.show()
+        self._sync = sync
+        self._import_btn.setEnabled(not sync.is_empty)
 
     def accept(self) -> None:
-        if self._plan is None:
+        if self._sync is None:
             self._update_preview()
-        if self._plan is None:
+        if self._sync is None:
             QMessageBox.warning(self, "No file", "Choose a JSON file to import.")
             return
         super().accept()
 
-    def plan(self) -> Optional[Plan[CategoryEntry]]:
-        """The plan of the chosen file, ``None`` when it could not be read."""
-        return self._plan
+    def sync(self) -> Optional[CategorySync]:
+        """The plan for the chosen file and options, ``None`` when the file could not be read."""
+        return self._sync
 
 
 # ── New-category dialog ────────────────────────────────────────────────────────
@@ -441,10 +463,10 @@ class CategoriesPage(QWidget):
         topbar.addLayout(title_box)
         topbar.addStretch()
 
-        import_btn = QPushButton("Import JSON")
+        import_btn = QPushButton("Import / update")
         import_btn.setCursor(Qt.PointingHandCursor)
         import_btn.setIcon(painted_icon("folder", p.text_muted))
-        import_btn.setToolTip("Bulk-import a category tree from a JSON file")
+        import_btn.setToolTip("Import categories from a JSON file, or bring existing ones up to date with it")
         import_btn.clicked.connect(self._import_json)
         topbar.addWidget(import_btn)
 
@@ -1338,21 +1360,18 @@ class CategoriesPage(QWidget):
         self._edit(add_category(cat_type, name, new_id), f"Add category {name}")
 
     def _import_json(self) -> None:
-        """Bulk-import a category tree (with its rules) from a JSON file, after a preview line."""
+        """Import new categories from a JSON file and, when asked, update the existing ones, after a preview."""
         if self._state is None:
             return
         dialog = ImportCategoriesDialog(self._state, parent=self.window())
         if dialog.exec_() != QDialog.Accepted:
             return
-        plan = dialog.plan()
-        if plan is None:
+        sync = dialog.sync()
+        if sync is None or sync.is_empty:
             return
-        change = plan.verdict(label="Import categories")
         self._selection = None
-        if self._edit(change, change.label):
-            self._subtitle.setText(
-                self._subtitle.text().split("  —")[0] + f"  — imported {change.report.added} categories"
-            )
+        if self._edit(sync, sync.label):
+            self._subtitle.setText(self._subtitle.text().split("  —")[0] + f"  — {sync.summary()}")
 
     def _recategorize(self) -> None:
         """Preview, then apply, a categorization run with the current rules (manual ones are kept)."""
