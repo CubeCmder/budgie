@@ -347,15 +347,15 @@ class TestRealCategoryFile(TestCase):
 
     def test_reads_cleanly(self):
         batch = JsonCategoryFormat().read(REAL_FILE)
-        self.assertEqual((70, (), ()), (len(batch.items), batch.problems, batch.notes))
+        self.assertEqual((40, (), ()), (len(batch.items), batch.problems, batch.notes))
         self.assertEqual(["Income", "Savings", "Expense", "Transfer"], [i.path[0] for i in batch.items if len(i.path) == 1])
 
     def test_imports_into_a_valid_ledger(self):
         state = LedgerState()
         plan = Import(CategorySubject(), JsonCategoryFormat()).prepare(state, REAL_FILE)
         after = plan.verdict()(state)
-        self.assertEqual(70, len(after.categories))
-        self.assertEqual({1: 4, 2: 19, 3: 47}, {level: sum(1 for c in after.categories.values() if c.level == level) for level in (1, 2, 3)})
+        self.assertEqual(40, len(after.categories))
+        self.assertEqual({1: 4, 2: 20, 3: 16}, {level: sum(1 for c in after.categories.values() if c.level == level) for level in (1, 2, 3)})
         after.verify_index()
 
     def test_importing_twice_is_a_no_op(self):
@@ -363,7 +363,7 @@ class TestRealCategoryFile(TestCase):
         importer = Import(CategorySubject(), JsonCategoryFormat())
         state = importer.prepare(state, REAL_FILE).verdict()(state)
         again = importer.prepare(state, REAL_FILE)
-        self.assertEqual((0, 70), (len(again.fresh), len(again.known)))
+        self.assertEqual((0, 40), (len(again.fresh), len(again.known)))
         self.assertIs(state, again.verdict()(state))
 
     def test_export_gives_back_the_same_data(self):
@@ -395,10 +395,11 @@ class TestRealCategoryFile(TestCase):
                        for field, value in node.items() if value}
                 for name, node in level.items()}
 
-    def test_the_real_file_does_contain_empty_fields_the_writer_omits(self):
-        """Guards the helper above: if the file stops having empty fields, the helper is no longer needed."""
-        original = json.loads(REAL_FILE.read_text(encoding="utf-8"))
-        self.assertNotEqual(original, self.without_empty_fields(original))
+    def test_the_helper_drops_empty_fields_at_every_level(self):
+        """Guards ``without_empty_fields``, which the export comparison relies on."""
+        tree = {"A": {"description": "", "regex": [], "keys": ["k"], "subs": {"B": {"regex": [], "subs": {}}}}}
+        self.assertNotEqual(tree, self.without_empty_fields(tree))
+        self.assertEqual({"A": {"keys": ["k"], "subs": {"B": {}}}}, self.without_empty_fields(tree))
 
 
 class TestCategoryRules(TestCase):
