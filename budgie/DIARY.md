@@ -103,7 +103,7 @@ Each feature and each issue is an entry. An entry has these fields:
 ### Later
 - F-001, F-002, F-003, F-004, F-005, F-006, F-008, F-012, F-021, F-022, F-031, F-032.
 - F-041, F-042, F-043, F-044, F-045, F-047, F-048, F-050, F-051, F-052, F-053, F-054, F-056.
-- F-061, F-062, F-063, F-064.
+- F-061, F-062, F-063, F-064, F-065, F-066, F-067, F-068.
 
 ---
 
@@ -327,6 +327,28 @@ The engine will run a regex that is plain text as a lowercase substring test. A 
 A test of 164 patterns on 30 000 texts took 1.74 s with `re.search` and 0.23 s with a substring test. The matches were the same.
 The regex rules cost about 2.8 s of a 5.5 s run in the full engine. The change must give the same decisions. A test will compare both paths.
 This depends on no other entry. F-058 uses the same test for plain text.
+
+**F-065 Same account name for different people** — Future — 2026-10-25
+The Accounts page refuses an account name that another account already has, even for another person.
+Two people will be able to have an account with the same name, for example "Chequing". The name will be unique for one person only.
+The check is `_name_taken` in `accounts_page.py`. A list that shows only the account name will also need the person. See F-066.
+
+**F-066 Person in account dialogs** — Future — 2026-10-25
+A dialog that asks for an account name will show the name of the person, or will ask for it.
+After F-065, two accounts can have the same name. The name alone then does not tell them apart.
+This depends on F-065.
+
+**F-067 Match transfers between accounts** — Future — 2026-10-25
+The old program expanded a transfer. It made the other side in the target account and linked both with one `transfer_id`.
+Budgie will match the two sides of a transfer to each other, also when both sides exist in two imported files.
+A pair has opposite amounts, close dates, and two different accounts. The user will confirm a pair before the app links it.
+A one-sided transfer will get a new counterpart, as in F-004. This extends F-004 and F-047.
+
+**F-068 Transactions of a rule** — Future — 2026-10-25
+The Categories page shows the rules of a category. It does not show the transactions that each rule matched.
+The user will select a rule and open the list of its transactions. The Transactions page can show the list with its filters.
+An automatic categorization keeps `matched_rule_id`, and the index has this link. A manual categorization has no rule.
+The list can be out of date after a rule change. See F-055.
 
 ### 4.6 Groups
 
