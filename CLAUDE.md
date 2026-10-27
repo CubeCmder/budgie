@@ -77,6 +77,16 @@ Test markers defined in `pytest.ini`: `slow`, `integration`.
 
 Tests may need to be extended in order to lock in some features/behaviors/invariants.
 
+## Working Notes
+
+- **Privacy.** The repo holds only the scrambled `samples/`: no real names, places, shops or amounts, in code, tests, docs or screenshots. Real statements, `categories.json` and project files stay outside git (`dev_files/` is ignored). Analyse a real project file through a copy, and write to one only when the user asks, with the app closed and a backup first.
+- **Environment.** Python 3.14, PyQt5. If the repo sits on a synced folder (OneDrive), set `UV_LINK_MODE=copy` and use `uv run --no-sync`, or uv fails with "Access is denied".
+- **Screenshots.** Use the real platform plugin (`QT_QPA_PLATFORM=windows`) and the samples. `processEvents` can leave stale widgets in a grab; flush deferred deletes first.
+- **Qt traps.** A bare stylesheet on a widget leaks into its tooltips (select by a property, or use `make_transparent`). A `QPushButton` ignores inner layouts for sizing (use a `QFrame` row). Clear nested layouts recursively. Give dialogs a default button with `make_default`.
+- **Edits.** Give every change a label that says what it did: it is the text of the undo history. A hand-made category is `Categorization(target_id)` (source MANUAL), so auto-categorize never replaces it.
+- **Known issues.** Two equal exact rules are tie-broken by a random rule id, so the result can differ between runs. The Groups page imports `StatCard`, `DashboardCard`, `GroupedBarChart` and `_fmt_money` from `dashboard_page.py`; they belong in a shared module.
+- **Diary.** Read the Horizon part of `budgie/DIARY.md` for what is next. Do not change the diary without the user's permission.
+
 ## End Goal
 A personal finance or budgeting app for tracking expenses across categories.
 
