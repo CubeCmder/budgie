@@ -85,6 +85,7 @@ Tests may need to be extended in order to lock in some features/behaviors/invari
 - **Qt traps.** A bare stylesheet on a widget leaks into its tooltips (select by a property, or use `make_transparent`). A `QPushButton` ignores inner layouts for sizing (use a `QFrame` row). Clear nested layouts recursively. Give dialogs a default button with `make_default`.
 - **Edits.** Give every change a label that says what it did: it is the text of the undo history. A hand-made category is `Categorization(target_id)` (source MANUAL), so auto-categorize never replaces it.
 - **Known issues.** Two equal exact rules are tie-broken by a random rule id, so the result can differ between runs. The Groups page imports `StatCard`, `DashboardCard`, `GroupedBarChart` and `_fmt_money` from `dashboard_page.py`; they belong in a shared module.
+- **Private handoff.** If `dev_files/HANDOFF.md` exists, read it first: it holds the state of the user's real project and open tasks. It is not tracked; never copy its content into the repo.
 - **Diary.** Read the Horizon part of `budgie/DIARY.md` for what is next. Do not change the diary without the user's permission.
 
 ## End Goal
