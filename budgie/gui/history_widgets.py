@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PyQt5.QtCore import QPoint, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt5.QtCore import QPoint, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QTransform
 from PyQt5.QtWidgets import (
     QAction,
@@ -336,9 +336,9 @@ class HistoryBar(QWidget):
 
         self.popup = HistoryPopup(self)
         self.popup.jumpRequested.connect(self.jumpRequested)
-        self._projects.stateChanged.connect(lambda _state: self.refresh())
-        self._projects.projectChanged.connect(lambda _session: self.refresh())
-        self._projects.dirtyChanged.connect(lambda _dirty: self._refresh_popup())
+        self._projects.stateChanged.connect(self.refresh)
+        self._projects.projectChanged.connect(self.refresh)
+        self._projects.dirtyChanged.connect(self._refresh_popup)
         self.refresh()
 
     def set_compact(self, compact: bool) -> None:
@@ -353,6 +353,7 @@ class HistoryBar(QWidget):
         self.layout().setAlignment(Qt.AlignHCenter if compact else Qt.Alignment())
         self.layout().invalidate()
 
+    @pyqtSlot()
     def refresh(self) -> None:
         """Enable the buttons and name their actions from the open project."""
         projects = self._projects
@@ -365,6 +366,7 @@ class HistoryBar(QWidget):
         self.history_button.setToolTip("Show everything that was changed, and go back to any point (Ctrl+H)")
         self._refresh_popup()
 
+    @pyqtSlot()
     def _refresh_popup(self) -> None:
         """Keep an open popup in step with the project (a change or a save while it is shown)."""
         if self.popup.isVisible():

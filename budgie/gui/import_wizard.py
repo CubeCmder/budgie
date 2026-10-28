@@ -15,7 +15,7 @@ import json
 from pathlib import Path
 from typing import Optional
 
-from PyQt5.QtCore import QSettings, Qt
+from PyQt5.QtCore import QSettings, Qt, pyqtSlot
 from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import (
     QCheckBox,
@@ -592,8 +592,19 @@ class ImportPage(QWidget):
         layout.addWidget(self._launch)
         layout.addStretch()
 
-        app.projects.projectChanged.connect(lambda session: self._on_project_changed(session is not None))
+        app.projects.projectChanged.connect(self._on_session_changed)
         self._on_project_changed(app.projects.session is not None)
+
+    @pyqtSlot(object)
+    def _on_session_changed(self, session: object) -> None:
+        """Enable the launcher when a project is open.
+
+        Parameters
+        ----------
+        session : object
+            The open project's session, or ``None`` when no project is open.
+        """
+        self._on_project_changed(session is not None)
 
     def _on_project_changed(self, is_open: bool) -> None:
         self._launch.setEnabled(is_open)

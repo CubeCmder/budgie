@@ -31,7 +31,7 @@ from PyQt5.QtWidgets import (
     QScrollArea,
     QMessageBox,
 )
-from PyQt5.QtCore import Qt, QSize
+from PyQt5.QtCore import Qt, QSize, pyqtSlot
 from PyQt5.QtGui import QPixmap, QPainter, QColor, QFont, QPen, QCursor
 
 from budgie.gui.app import BudgieApp
@@ -403,14 +403,15 @@ class AccountsPage(QWidget):
         scroll.setWidget(list_widget)
         layout.addWidget(scroll, stretch=1)
 
-        app.projects.projectChanged.connect(lambda _session: self._reload())
-        app.projects.stateChanged.connect(lambda _state: self._reload())
+        app.projects.projectChanged.connect(self._reload)
+        app.projects.stateChanged.connect(self._reload)
         self._reload()
 
     # =========================================================================
     # Data
     # =========================================================================
 
+    @pyqtSlot()
     def _reload(self) -> None:
         """Take the open project's current ledger and redraw."""
         self._state = BudgieApp.instance().projects.state

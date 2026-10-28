@@ -30,7 +30,7 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import (
     Qt, QSize, QPoint, QPropertyAnimation, QEasingCurve, QParallelAnimationGroup,
     QSequentialAnimationGroup, QVariantAnimation, QAbstractAnimation,
-    QEvent, pyqtSignal,
+    QEvent, pyqtSignal, pyqtSlot,
 )
 from PyQt5.QtGui import (
     QIcon, QCursor, QPixmap, QPainter, QColor, QFont,
@@ -414,9 +414,9 @@ class ProjectSwitcherButton(QWidget):
         self._popup.saveRequested.connect(manager.save)
         self._suppress_next_click = False
 
-        manager.projectChanged.connect(lambda _session: self._refresh())
-        manager.stateChanged.connect(lambda _state: self._refresh())
-        manager.dirtyChanged.connect(lambda _dirty: self._refresh())
+        manager.projectChanged.connect(self._refresh)
+        manager.stateChanged.connect(self._refresh)
+        manager.dirtyChanged.connect(self._refresh)
         self._refresh()
 
     # ── State ────────────────────────────────────────────────────────────────
@@ -438,6 +438,7 @@ class ProjectSwitcherButton(QWidget):
             self._layout.setStretch(0, 0)
         self._refresh()
 
+    @pyqtSlot()
     def _refresh(self) -> None:
         """Sync glyph, name, and context line with the active project."""
         name = self._manager.name

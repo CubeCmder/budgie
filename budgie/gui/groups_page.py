@@ -11,7 +11,7 @@ from dataclasses import replace
 from typing import Callable, Optional
 from uuid import uuid4
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, pyqtSlot
 from PyQt5.QtGui import QBrush, QColor
 from PyQt5.QtWidgets import (
     QAbstractItemView,
@@ -170,8 +170,8 @@ class GroupsPage(QWidget):
         body.addWidget(detail_scroll, stretch=1)
         layout.addLayout(body, stretch=1)
 
-        app.projects.projectChanged.connect(lambda _session: self._reload())
-        app.projects.stateChanged.connect(lambda _state: self._reload())
+        app.projects.projectChanged.connect(self._reload)
+        app.projects.stateChanged.connect(self._reload)
         self._reload()
 
     # =========================================================================
@@ -194,6 +194,7 @@ class GroupsPage(QWidget):
             elif item.layout() is not None:
                 GroupsPage._clear(item.layout())
 
+    @pyqtSlot()
     def _reload(self) -> None:
         """Take the open project's ledger and redraw the list and the detail."""
         self._state = BudgieApp.instance().projects.state

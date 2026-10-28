@@ -35,7 +35,7 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import (
     Qt, QSize, QRectF, QPropertyAnimation, QEasingCurve,
-    QParallelAnimationGroup, QVariantAnimation, QAbstractAnimation, pyqtSignal,
+    QParallelAnimationGroup, QVariantAnimation, QAbstractAnimation, pyqtSignal, pyqtSlot,
 )
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 
@@ -1245,8 +1245,8 @@ class DashboardPage(QWidget):
         body_layout.addLayout(grid)
         body_layout.addStretch()
 
-        app.projects.projectChanged.connect(lambda _session: self._reload())
-        app.projects.stateChanged.connect(lambda _state: self._reload())
+        app.projects.projectChanged.connect(self._reload)
+        app.projects.stateChanged.connect(self._reload)
         self._reload()
 
     # =========================================================================
@@ -1349,6 +1349,7 @@ class DashboardPage(QWidget):
     # Data loading
     # =========================================================================
 
+    @pyqtSlot()
     def _reload(self) -> None:
         """Rebuild the row model and filter-panel data from the project's current ledger."""
         self._state = BudgieApp.instance().projects.state

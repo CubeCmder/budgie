@@ -41,7 +41,7 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import (
     Qt, QSize, QDate, QPropertyAnimation, QEasingCurve,
-    QParallelAnimationGroup, QVariantAnimation, QAbstractAnimation, pyqtSignal,
+    QParallelAnimationGroup, QVariantAnimation, QAbstractAnimation, pyqtSignal, pyqtSlot,
 )
 from PyQt5.QtGui import QPixmap, QPainter, QColor, QFont, QFontMetrics, QCursor
 
@@ -1126,18 +1126,20 @@ class TransactionsPage(QWidget):
         column.addWidget(scroll, stretch=1)
 
         app.projects.projectChanged.connect(self._on_project_changed)
-        app.projects.stateChanged.connect(lambda _state: self._reload())
+        app.projects.stateChanged.connect(self._reload)
         self._on_project_changed(app.projects.session)
 
     # =========================================================================
     # Data loading
     # =========================================================================
 
+    @pyqtSlot(object)
     def _on_project_changed(self, session) -> None:
         self._selected_ids.clear()
         self._anchor_index = None
         self._reload()
 
+    @pyqtSlot()
     def _reload(self) -> None:
         """Rebuild the row model and filter-panel data from the project's current ledger."""
         self._state = BudgieApp.instance().projects.state

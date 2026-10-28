@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar, cast
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, pyqtSlot
 from PyQt5.QtGui import QColor, QFont, QIcon, QKeySequence, QPalette
 from PyQt5.QtWidgets import (
     QApplication,
@@ -265,7 +265,7 @@ class MainWindow(QMainWindow):
 
         app.projects.projectChanged.connect(self._on_project_changed)
         app.projects.saveFailed.connect(self._on_save_failed)
-        app.projects.dirtyChanged.connect(lambda _dirty: self._update_title())
+        app.projects.dirtyChanged.connect(self._update_title)
 
         # Every edit is a change of the project, so any of them can be undone.
         QShortcut(QKeySequence.Undo, self, activated=self._undo)
@@ -347,10 +347,12 @@ class MainWindow(QMainWindow):
         self._switch_page(self._page_index["Transactions"])
         self._pages["Transactions"].focus_categories(keys)
 
+    @pyqtSlot(object)
     def _on_project_changed(self, session) -> None:
         """Reflect the open project in the window title."""
         self._update_title()
 
+    @pyqtSlot()
     def _update_title(self) -> None:
         """``Budgie — name`` for the open project, with a dot while it has unsaved changes."""
         projects = BudgieApp.instance().projects
