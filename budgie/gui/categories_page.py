@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from uuid import uuid4
 
-from PyQt5.QtCore import QSize, Qt, pyqtSignal
+from PyQt5.QtCore import QSize, Qt, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QColor, QCursor, QIcon, QPainter, QPixmap
 from PyQt5.QtWidgets import (
     QCheckBox,
@@ -50,7 +50,7 @@ from budgie.gui.style import painted_icon
 from budgie.ids import CategoryId
 from budgie.interchange.category_sync import CategorySync, plan_sync
 from budgie.interchange.formats.json_format import JsonCategoryFormat
-from budgie.matching import describe, errors
+from budgie.matching import describe, describe_rule, errors
 from budgie.records.categories import CategoryLevel, CategoryRecord, CategoryType
 from budgie.records.rules import KeywordSpec, RegexSpec, RuleRecord
 from budgie.state import LedgerState
@@ -502,7 +502,7 @@ class CategoriesPage(QWidget):
         body.addWidget(self._detail_scroll, stretch=1)
 
         app.projects.projectChanged.connect(self._on_project_changed)
-        app.projects.stateChanged.connect(lambda _state: self._reload())
+        app.projects.stateChanged.connect(self._reload)
         self._on_project_changed(app.projects.session)
 
     # =========================================================================
@@ -592,6 +592,7 @@ class CategoriesPage(QWidget):
     # Data helpers
     # =========================================================================
 
+    @pyqtSlot(object)
     def _on_project_changed(self, session) -> None:
         self._selection = None
         self._expanded.clear()
@@ -603,6 +604,7 @@ class CategoriesPage(QWidget):
         self._adding_sub = False
         self._renaming = False
 
+    @pyqtSlot()
     def _reload(self) -> None:
         """Take the project's current ledger, drop a selection that no longer exists, and redraw."""
         self._state = BudgieApp.instance().projects.state
@@ -638,7 +640,7 @@ class CategoriesPage(QWidget):
     def _rules_of(self, category_id: CategoryId) -> list[RuleRecord]:
         """The rules that target a category, in a stable order (by kind, then text)."""
         rules = [self._state.rules[i] for i in self._state.index.rules_for_category(category_id)]
-        return sorted(rules, key=lambda r: (type(r.spec).__name__, describe(r.spec)))
+        return sorted(rules, key=lambda r: (type(r.spec).__name__, describe_rule(r)))
 
     # =========================================================================
     # Refresh
@@ -1034,7 +1036,7 @@ class CategoriesPage(QWidget):
         )
         for rule, hits in zip(rules, result.hits):
             label, tag_role = rule_tag(rule.spec)
-            row = _PatternRow(label, tag_role, describe(rule.spec), hits)
+            row = _PatternRow(label, tag_role, describe_rule(rule), hits)
             row.deleteRequested.connect(lambda r=rule: self._remove_rule(r))
             layout.addWidget(row)
             layout.addSpacing(6)
@@ -1105,9 +1107,8 @@ class CategoriesPage(QWidget):
             return
         built = dialog.built_rule()
         if built is not None:
-            spec, confidence = built
-            rule = RuleRecord(uuid4(), category.id, spec, confidence)
-            self._edit(lambda s: s.with_rules([rule]), f"Add rule {describe(spec)} to {category.name}")
+            rule = built.to_record(uuid4(), category.id)
+            self._edit(lambda s: s.with_rules([rule]), f"Add rule {describe_rule(rule)} to {category.name}")
 
     def _build_add_pattern_editor(self, category: CategoryRecord) -> QWidget:
         """Inline editor for the quick text kinds: kind combo + expression."""
@@ -1283,7 +1284,7 @@ class CategoriesPage(QWidget):
 
     def _remove_rule(self, rule: RuleRecord) -> None:
         # The categorizations the rule made keep their category and lose only the link to the rule.
-        self._edit(lambda s: s.without_rules([rule.id]), f"Remove rule {describe(rule.spec)}")
+        self._edit(lambda s: s.without_rules([rule.id]), f"Remove rule {describe_rule(rule)}")
 
     def _move_subcategory(self, sub: CategoryRecord) -> None:
         """Reparent via a light menu of every other category, grouped label."""

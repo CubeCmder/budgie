@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
 from uuid import uuid4
 
 from budgie.errors import StalePlanError
@@ -24,8 +24,8 @@ from budgie.ids import RuleId
 from budgie.interchange.core import Problem
 from budgie.interchange.formats.json_format import JsonCategoryFormat
 from budgie.interchange.subjects.categories import CategoryEntry, CategoryItem, CategoryPath, CategorySubject, _paths
-from budgie.matching import describe
-from budgie.records.rules import RuleBody, RuleRecord, RuleSpec
+from budgie.matching import describe_rule
+from budgie.records.rules import RuleBody, RuleRecord
 from budgie.state import LedgerState
 
 
@@ -194,9 +194,9 @@ class CategorySync:
         return state
 
 
-def _spec_key(spec: RuleSpec) -> str:
-    """A hashable identity for what a rule matches (its text form), so two equal specs compare equal."""
-    return describe(spec)
+def _rule_key(rule: Union[RuleRecord, RuleBody]) -> str:
+    """A hashable identity for what a rule matches, spec and limits (their text form), so two equal rules compare equal."""
+    return describe_rule(rule)
 
 
 def diff_category(
@@ -220,10 +220,10 @@ def diff_category(
     CategoryDiff
         What to change; ``is_change`` is false when the category already agrees with the file.
     """
-    stored = {_spec_key(rule.spec): rule for rule in entry.rules}
+    stored = {_rule_key(rule): rule for rule in entry.rules}
     wanted: dict[str, RuleBody] = {}
     for body in item.rules:
-        wanted.setdefault(_spec_key(body.spec), body)      # a rule written twice in the file counts once
+        wanted.setdefault(_rule_key(body), body)      # a rule written twice in the file counts once
     added = tuple(body.to_record(make_id(), entry.record.id) for key, body in wanted.items() if key not in stored)
     removed = tuple(rule for key, rule in stored.items() if key not in wanted) if remove_missing else ()
     text = item.description if item.description and item.description != entry.record.description else None

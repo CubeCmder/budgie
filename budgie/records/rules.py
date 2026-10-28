@@ -4,12 +4,18 @@ A rule says "a transaction like this belongs in that category". It has two parts
 criterion, a small frozen tree of values (a regex, a keyword, or a combination of them). The
 *record* is the spec together with its target category and the knobs the user turns (confidence,
 priority, enabled). How a spec is evaluated lives in ``budgie.matching``; nothing here runs code.
+
+A rule may also carry *limits* on the amount and the date of a transaction. They are a field of the
+rule, beside the spec, never part of it: every rule has a spec that reads text, so no rule can be
+made of limits alone.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
 from enum import Enum
-from typing import Union
+from typing import Optional, Union
 
 from budgie.ids import CategoryId, RuleId
 
@@ -78,6 +84,87 @@ class Not:
 RuleSpec = Union[RegexSpec, KeywordSpec, AllOf, AnyOf, Not]
 
 
+class Direction(str, Enum):
+    """Which way money moves, by the sign of the amount (expenses are stored negative)."""
+    ANY = "any"
+    EXPENSE = "expense"
+    INCOME = "income"      # zero counts as income, like the sign fallback of the categorizer
+
+
+@dataclass(frozen=True)
+class AmountConstraint:
+    """The size of a transaction, compared without its sign; the sign is the ``direction``.
+
+    Attributes
+    ----------
+    minimum : Decimal
+        Smallest size that passes, inclusive. Never negative.
+    maximum : Decimal or None
+        Largest size that passes, inclusive; ``None`` for no upper limit. Equal to ``minimum`` for an exact amount.
+    direction : Direction
+        Whether only expenses, only income, or both pass.
+
+    Raises
+    ------
+    ValueError
+        If a limit is not a finite number, ``minimum`` is negative, ``maximum`` is below ``minimum``, or
+        the constraint lets every amount through.
+    """
+
+    minimum: Decimal = Decimal(0)
+    maximum: Optional[Decimal] = None
+    direction: Direction = Direction.ANY
+
+    def __post_init__(self) -> None:
+        if not self.minimum.is_finite() or (self.maximum is not None and not self.maximum.is_finite()):
+            raise ValueError("an amount limit must be a number")
+        if self.minimum < 0:
+            raise ValueError("the smallest amount cannot be negative; the direction picks expenses or income")
+        if self.maximum is not None and self.maximum < self.minimum:
+            raise ValueError(f"the largest amount ({self.maximum}) is below the smallest ({self.minimum})")
+        if self.minimum == 0 and self.maximum is None and self.direction is Direction.ANY:
+            raise ValueError("this amount limit lets every amount through")
+
+
+@dataclass(frozen=True)
+class DateConstraint:
+    """The calendar day of a transaction (its UTC date). Every part that is set must hold; an empty part allows all.
+
+    Attributes
+    ----------
+    weekdays : frozenset[int]
+        Days of the week that pass, 0 for Monday to 6 for Sunday (``date.weekday``).
+    days_of_month : frozenset[int]
+        Days of the month that pass, 1 to 31. A day a month does not have (31 in April) never passes there.
+    start, end : date or None
+        First and last day that pass, inclusive; ``None`` for no limit on that side.
+
+    Raises
+    ------
+    ValueError
+        If a weekday or day of the month is out of range, ``end`` is before ``start``, or nothing is set.
+    """
+
+    weekdays: frozenset[int] = frozenset()
+    days_of_month: frozenset[int] = frozenset()
+    start: Optional[date] = None
+    end: Optional[date] = None
+
+    def __post_init__(self) -> None:
+        if not self.weekdays <= frozenset(range(7)):
+            raise ValueError(f"weekdays must be 0 (Monday) to 6 (Sunday), got {sorted(self.weekdays)}")
+        if not self.days_of_month <= frozenset(range(1, 32)):
+            raise ValueError(f"days of the month must be 1 to 31, got {sorted(self.days_of_month)}")
+        if self.start is not None and self.end is not None and self.end < self.start:
+            raise ValueError(f"the last day ({self.end}) is before the first day ({self.start})")
+        if not (self.weekdays or self.days_of_month or self.start or self.end):
+            raise ValueError("this date limit lets every day through")
+
+
+#: A condition on something other than text. A rule holds these beside its spec; all of them must pass.
+Constraint = Union[AmountConstraint, DateConstraint]
+
+
 def _check_confidence(confidence: float) -> None:
     """Raise ``ValueError`` unless ``confidence`` is a percentage."""
     if not 0.0 <= confidence <= 100.0:
@@ -98,19 +185,22 @@ class RuleBody:
         Tie-break between rules of equal specificity; higher wins.
     enabled : bool
         A disabled rule is kept but never used.
+    constraints : tuple[Constraint, ...]
+        Amount and date limits that must all pass, beside a match of the spec. Empty: no limit.
     """
 
     spec: RuleSpec
     confidence: float = 100.0
     priority: int = 0
     enabled: bool = True
+    constraints: tuple[Constraint, ...] = ()
 
     def __post_init__(self) -> None:
         _check_confidence(self.confidence)
 
     def to_record(self, rule_id: RuleId, category_id: CategoryId) -> RuleRecord:
         """The rule record with this content, given an identity and a target."""
-        return RuleRecord(rule_id, category_id, self.spec, self.confidence, self.priority, self.enabled)
+        return RuleRecord(rule_id, category_id, self.spec, self.confidence, self.priority, self.enabled, self.constraints)
 
 
 @dataclass(frozen=True)
@@ -133,6 +223,8 @@ class RuleRecord:
         Tie-break between rules of equal specificity; higher wins.
     enabled : bool
         A disabled rule is kept but never used.
+    constraints : tuple[Constraint, ...]
+        Amount and date limits that must all pass, beside a match of the spec. Empty: no limit.
     """
 
     id: RuleId
@@ -141,6 +233,7 @@ class RuleRecord:
     confidence: float = 100.0
     priority: int = 0
     enabled: bool = True
+    constraints: tuple[Constraint, ...] = ()
 
     def __post_init__(self) -> None:
         _check_confidence(self.confidence)
@@ -148,4 +241,4 @@ class RuleRecord:
     @property
     def body(self) -> RuleBody:
         """The content of the rule, without its identity or target."""
-        return RuleBody(self.spec, self.confidence, self.priority, self.enabled)
+        return RuleBody(self.spec, self.confidence, self.priority, self.enabled, self.constraints)

@@ -199,6 +199,12 @@ A run takes 7 to 8 seconds for 50 000 transactions and 346 rules. It took 46 sec
 The batch gives the same decisions as the single comparisons. The regex rules are now the largest part of the time.
 Numba was tested. It gave the same scores but was slower than `cdist` and needs more dependencies.
 
+**F-069 Amount and date limits for rules** — Done — 2026-10-27
+A rule can have limits on the amount and the date of a transaction.
+The limits are a field of the rule, beside its text spec, so a rule of limits alone cannot exist.
+The JSON category file cannot hold these rules (see I-011).
+A limit on the account or the person will follow.
+
 ### 4.4 Quality and structure
 
 **F-020 Mutation tests for the interchange code** — Active — 2026-10-23

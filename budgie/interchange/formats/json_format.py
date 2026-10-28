@@ -1,11 +1,16 @@
 """JSON as an interchange format for the category tree.
 
-The file is one nested object. Each key is a category name. Its value may hold ``description``,
-``regex`` (a list of patterns), ``keys`` (a list of keywords) and ``subs`` (the children, in the same shape).
-Each pattern and each keyword becomes one rule of the category::
+The file is one nested object. Each key is a category name. Its value may hold ``description``, ``rules``
+(a list of rules) and ``subs`` (the children, in the same shape). A rule is an object with a required ``spec`` and
+optional ``confidence``, ``priority``, ``enabled`` (false for a disabled rule) and ``constraints`` (amount and date
+limits); a setting left out has its default::
 
     {"Expense": {"subs": {"Food": {"description": "...", "subs": {
-        "Groceries": {"description": "...", "regex": ["GROCER"], "keys": ["grocery"]}}}}}}
+        "Groceries": {"description": "...", "rules": [
+            {"spec": {"kind": "regex", "pattern": "GROCER", "field": "any"}},
+            {"spec": {"kind": "keyword", "keyword": "grocery", "threshold": 0.0}, "priority": 1}]}}}}}}
+
+Specs and limits are written as in the project file (``budgie.project.specs``), so every rule survives a write and a read.
 """
 from __future__ import annotations
 
@@ -18,9 +23,10 @@ from typing import Any, Optional
 from budgie.interchange.core import Batch, Location, Problem
 from budgie.interchange.subjects.categories import CategoryItem, CategoryPath
 from budgie.matching import describe, errors
-from budgie.records.rules import KeywordSpec, MatchField, RegexSpec, RuleBody
+from budgie.project import specs
+from budgie.records.rules import RuleBody
 
-_FIELDS = ("description", "regex", "keys", "subs")  # also the order they are written in
+_FIELDS = ("description", "rules", "subs")  # also the order they are written in
 _MAX_DEPTH = 3
 
 
@@ -50,11 +56,56 @@ def _reject_repeated_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def _strings(value: Any) -> Optional[tuple[str, ...]]:
-    """``value`` as a tuple of strings, or ``None`` when it is not a list of strings."""
-    if isinstance(value, list) and all(isinstance(entry, str) for entry in value):
-        return tuple(value)
-    return None
+def _rule_data(body: RuleBody) -> dict[str, Any]:
+    """A rule as one entry of ``rules``; settings at their default are left out."""
+    data: dict[str, Any] = {"spec": specs.to_data(body.spec)}
+    if body.confidence != 100.0:
+        data["confidence"] = body.confidence
+    if body.priority != 0:
+        data["priority"] = body.priority
+    if not body.enabled:
+        data["enabled"] = False
+    if body.constraints:
+        data["constraints"] = specs.constraints_to_data(body.constraints)
+    return data
+
+
+def _rule_body(data: Any) -> RuleBody:
+    """Rebuild a rule from one entry of ``rules``.
+
+    Parameters
+    ----------
+    data : Any
+        The entry as read from the file.
+
+    Returns
+    -------
+    RuleBody
+        The rule.
+
+    Raises
+    ------
+    ValueError
+        If the entry is not an object with a valid spec, or a setting or limit is of the wrong type or invalid.
+    """
+    if not isinstance(data, dict) or "spec" not in data:
+        raise ValueError("a rule must be an object with a spec")
+    unknown = sorted(set(data) - {"spec", "confidence", "priority", "enabled", "constraints"})
+    if unknown:
+        raise ValueError(f"unknown setting(s) {', '.join(map(repr, unknown))} in a rule")
+    if not isinstance(data["spec"], dict):
+        raise ValueError("the spec of a rule must be an object")
+    spec = specs.from_data(data["spec"])
+    if errors(spec):
+        raise ValueError(f"the spec {describe(spec)!r} is not valid: {'; '.join(errors(spec))}")
+    confidence, priority, enabled = data.get("confidence", 100.0), data.get("priority", 0), data.get("enabled", True)
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        raise ValueError("confidence must be a number")
+    if isinstance(priority, bool) or not isinstance(priority, int):
+        raise ValueError("priority must be a whole number")
+    if not isinstance(enabled, bool):
+        raise ValueError("enabled must be true or false")
+    return RuleBody(spec, float(confidence), priority, enabled, specs.constraints_from_data(data.get("constraints", [])))
 
 
 @dataclass(frozen=True)
@@ -128,35 +179,22 @@ class JsonCategoryFormat:
                 if unknown:
                     notes.append(f"{where}: unknown field(s) {', '.join(map(repr, unknown))} ignored")
                 description = body.get("description", "")
-                keys = _strings(body.get("keys", []))
-                patterns = _strings(body.get("regex", []))
+                rule_data = body.get("rules", [])
                 subs = body.get("subs", {})
                 if not isinstance(description, str):
                     reject("description must be text", "description")
-                elif keys is None:
-                    reject("keys must be a list of text", "keys")
-                elif patterns is None:
-                    reject("regex must be a list of text", "regex")
+                elif not isinstance(rule_data, list):
+                    reject("rules must be a list", "rules")
                 elif not isinstance(subs, dict):
                     reject("subs must be an object", "subs")
                 else:
-                    broken = self._first_broken_pattern(patterns)
-                    if broken is not None:
-                        problems.append(Problem(where, "regex", broken, "not a valid regular expression; "
-                                                "this node and its children are skipped"))
+                    try:
+                        rules = tuple(_rule_body(entry) for entry in rule_data)
+                    except ValueError as error:
+                        reject(f"a rule in rules is not valid ({error})", "rules")
                         continue
-                    rules = (*(RuleBody(RegexSpec(pattern)) for pattern in patterns),
-                             *(RuleBody(KeywordSpec(keyword)) for keyword in keys))
                     items.append(CategoryItem(path, description, rules))
                     self._walk(subs, path, items, problems, notes)
-
-    @staticmethod
-    def _first_broken_pattern(patterns: Sequence[str]) -> Optional[str]:
-        """The first pattern that does not compile, or ``None`` when all do."""
-        for pattern in patterns:
-            if errors(RegexSpec(pattern)):
-                return pattern
-        return None
 
     def write(self, sink: Path, items: Sequence[CategoryItem]) -> tuple[str, ...]:
         """Write category nodes as a nested tree.
@@ -172,53 +210,26 @@ class JsonCategoryFormat:
         Returns
         -------
         tuple[str, ...]
-            One note for each rule the file cannot hold, which is left out. The file holds a plain
-            pattern as ``regex`` and a plain keyword as ``keys``; a rule with a particular text
-            field, a keyword threshold, a combination, a lowered confidence, a priority, or one
-            that is disabled needs a richer format.
+            Notes about rules left out of the file. Always empty: every rule is written.
         """
         root: dict[str, Any] = {}
-        notes: list[str] = []
         for item in items:
             container = root
             node: dict[str, Any] = {}
             for name in item.path:
                 node = container.setdefault(name, {})
                 container = node.setdefault("subs", {})
-            patterns: list[str] = []
-            keywords: list[str] = []
-            for body in item.rules:
-                kind = self._plain_kind(body)
-                if kind == "regex":
-                    patterns.append(describe(body.spec))
-                elif kind == "keys":
-                    keywords.append(describe(body.spec))
-                else:
-                    notes.append(f"{' > '.join(item.path)}: the rule {describe(body.spec)!r} is not written "
-                                 "(this format holds only plain patterns and keywords)")
-            node.update(description=item.description, regex=tuple(patterns), keys=tuple(keywords))
+            node.update(description=item.description, rules=tuple(_rule_data(body) for body in item.rules))
         text = json.dumps(self._tidy(root), indent=2, ensure_ascii=False)
         sink.write_text(text + "\n", encoding=self.encoding)
-        return tuple(notes)
-
-    @staticmethod
-    def _plain_kind(body: RuleBody) -> Optional[str]:
-        """``"regex"`` or ``"keys"`` when the file can hold the rule exactly, otherwise ``None``."""
-        if (body.confidence, body.priority, body.enabled) != (100.0, 0, True):
-            return None
-        spec = body.spec
-        if isinstance(spec, RegexSpec) and spec.field is MatchField.ANY:
-            return "regex"
-        if isinstance(spec, KeywordSpec) and spec.threshold == 0.0:
-            return "keys"
-        return None
+        return ()
 
     def _tidy(self, level: dict[str, Any]) -> dict[str, Any]:
         """A copy of one level with empty fields removed and the fields in a fixed order."""
         result: dict[str, Any] = {}
         for name, node in level.items():
             entry: dict[str, Any] = {}
-            for field in _FIELDS[:3]:
+            for field in _FIELDS[:2]:
                 value = node.get(field)
                 if value:
                     entry[field] = list(value) if isinstance(value, tuple) else value

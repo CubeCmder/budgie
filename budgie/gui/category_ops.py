@@ -161,6 +161,38 @@ class Condition:
     negate: bool = False
 
 
+def parse_days_of_month(text: str) -> frozenset[int]:
+    """Read the days of the month a user typed.
+
+    Parameters
+    ----------
+    text : str
+        Days separated by commas or spaces; ``a-b`` is a range. For example ``"1, 15"`` or ``"1-5 28"``.
+        Blank means no day.
+
+    Returns
+    -------
+    frozenset[int]
+        The days, each 1 to 31.
+
+    Raises
+    ------
+    ValueError
+        With a message fit for the user, if a part is not a day of the month.
+    """
+    days: set[int] = set()
+    for part in text.replace(",", " ").split():
+        low, dash, high = part.partition("-")
+        try:
+            first, last = int(low), int(high) if dash else int(low)
+        except ValueError:
+            raise ValueError(f"'{part}' is not a day of the month. Write days like 1, 15 or 1-5.") from None
+        if not (1 <= first <= last <= 31):
+            raise ValueError(f"'{part}' is not a day of the month (1 to 31, a range from low to high).")
+        days.update(range(first, last + 1))
+    return frozenset(days)
+
+
 def spec_from_conditions(mode: str, conditions: Sequence[Condition]) -> RuleSpec:
     """Build the criterion a composite dialog describes.
 
@@ -199,5 +231,5 @@ def spec_from_conditions(mode: str, conditions: Sequence[Condition]) -> RuleSpec
     return AllOf(tuple(children)) if mode == "all" else AnyOf(tuple(children))
 
 
-__all__ = ["Condition", "RULE_TAGS", "RuleMatches", "add_category", "rule_matches", "rule_tag",
-           "sibling_name_taken", "spec_from_conditions"]
+__all__ = ["Condition", "RULE_TAGS", "RuleMatches", "add_category", "parse_days_of_month", "rule_matches",
+           "rule_tag", "sibling_name_taken", "spec_from_conditions"]

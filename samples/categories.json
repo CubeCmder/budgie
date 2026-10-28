@@ -6,23 +6,105 @@
         "subs": {
           "Salary": {
             "description": "Regular salary, wages, bonus and overtime pay",
-            "regex": [
-              "DÉPÔT DE PAIE NV",
-              "PAYROLL DEPOSIT",
-              "SALAIRE",
-              "PAYE",
-              "BONUS",
-              "COMMISSION",
-              "OVERTIME",
-              "TEMPS SUPP"
-            ],
-            "keys": [
-              "salary",
-              "paie",
-              "wages",
-              "bonus",
-              "commission",
-              "overtime"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "DÉPÔT DE PAIE NV",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "PAYROLL DEPOSIT",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "SALAIRE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "PAYE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "BONUS",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "COMMISSION",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "OVERTIME",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "TEMPS SUPP",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "salary",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "paie",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "wages",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "bonus",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "commission",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "overtime",
+                  "threshold": 0.0
+                }
+              }
             ]
           }
         }
@@ -32,13 +114,35 @@
         "subs": {
           "Insurance Claims": {
             "description": "Insurance payouts",
-            "regex": [
-              "PAIEMENT DIVERS IND ALL",
-              "ASSURANCE"
-            ],
-            "keys": [
-              "insurance payout",
-              "claim"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "PAIEMENT DIVERS IND ALL",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "ASSURANCE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "insurance payout",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "claim",
+                  "threshold": 0.0
+                }
+              }
             ]
           }
         }
@@ -48,17 +152,63 @@
         "subs": {
           "Government Benefits": {
             "description": "Tax refunds, CCB, and other government benefits",
-            "regex": [
-              "GST CANADA",
-              "SOLIDARITY TAX CREDIT",
-              "CCB",
-              "CHILD BENEFIT"
-            ],
-            "keys": [
-              "tax refund",
-              "child benefit",
-              "ccb",
-              "government benefit"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "GST CANADA",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "SOLIDARITY TAX CREDIT",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "CCB",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "CHILD BENEFIT",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "tax refund",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "child benefit",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "ccb",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "government benefit",
+                  "threshold": 0.0
+                }
+              }
             ]
           }
         }
@@ -68,18 +218,70 @@
         "subs": {
           "Investment Income": {
             "description": "Dividends, interest, and capital gains",
-            "regex": [
-              "DIVIDEND",
-              "DIVIDENDE",
-              "INTEREST",
-              "INTERET",
-              "CAPITAL GAIN"
-            ],
-            "keys": [
-              "dividend",
-              "interest",
-              "capital gain",
-              "investment gain"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "DIVIDEND",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "DIVIDENDE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "INTEREST",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "INTERET",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "CAPITAL GAIN",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "dividend",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "interest",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "capital gain",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "investment gain",
+                  "threshold": 0.0
+                }
+              }
             ]
           }
         }
@@ -89,24 +291,68 @@
         "subs": {
           "Reimbursements": {
             "description": "Expense reimbursements and refunds",
-            "regex": [
-              "REIMBURSEMENT",
-              "REMBOURSEMENT"
-            ],
-            "keys": [
-              "reimbursement"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "REIMBURSEMENT",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "REMBOURSEMENT",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "reimbursement",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Miscellaneous": {
             "description": "Other income — transfers, gifts received, e-transfers",
-            "regex": [
-              "E-TRANSFER - AUTODEPOSIT",
-              "DÉPÔT AUTO - VIREMENTS",
-              "VIREMENT PAR BANQUE EN DIRECT"
-            ],
-            "keys": [
-              "gift",
-              "cadeau"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "E-TRANSFER - AUTODEPOSIT",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "DÉPÔT AUTO - VIREMENTS",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "VIREMENT PAR BANQUE EN DIRECT",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "gift",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "cadeau",
+                  "threshold": 0.0
+                }
+              }
             ]
           }
         }
@@ -119,34 +365,100 @@
         "description": "Tax-advantaged registered accounts",
         "subs": {
           "TFSA": {
-            "description": "Tax-Free Savings Account",
-            "regex": [],
-            "keys": []
+            "description": "Tax-Free Savings Account"
           },
           "RRSP": {
             "description": "Registered Retirement Savings Plan",
-            "regex": [
-              "RRSP",
-              "REER"
-            ],
-            "keys": [
-              "rrsp",
-              "reer"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "RRSP",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "REER",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "rrsp",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "reer",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Other Registered": {
             "description": "FHSA, RESP and other registered accounts",
-            "regex": [
-              "FHSA",
-              "CELIAPP",
-              "RESP",
-              "REEE"
-            ],
-            "keys": [
-              "fhsa",
-              "celiapp",
-              "resp",
-              "reee"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "FHSA",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "CELIAPP",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "RESP",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "REEE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "fhsa",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "celiapp",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "resp",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "reee",
+                  "threshold": 0.0
+                }
+              }
             ]
           }
         }
@@ -156,23 +468,75 @@
         "subs": {
           "Investments": {
             "description": "Brokerage and crypto accounts",
-            "regex": [],
-            "keys": [
-              "brokerage",
-              "investment account",
-              "crypto",
-              "bitcoin",
-              "ethereum"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "brokerage",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "investment account",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "crypto",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "bitcoin",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "ethereum",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "General Savings": {
             "description": "Emergency fund, vacation fund, short-term goals",
-            "regex": [],
-            "keys": [
-              "emergency",
-              "vacation savings",
-              "down payment",
-              "house fund"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "emergency",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "vacation savings",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "down payment",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "house fund",
+                  "threshold": 0.0
+                }
+              }
             ]
           }
         }
@@ -186,72 +550,235 @@
         "subs": {
           "Mortgage": {
             "description": "Mortgage payment",
-            "regex": [
-              "MORTGAGE",
-              "HYPOTHEQUE"
-            ],
-            "keys": [
-              "mortgage",
-              "hypotheque"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "MORTGAGE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "HYPOTHEQUE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "mortgage",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "hypotheque",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Property Tax": {
             "description": "Municipal/property taxes",
-            "regex": [
-              "PROPERTY TAX",
-              "TAXE FONCIERE"
-            ],
-            "keys": [
-              "property tax"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "PROPERTY TAX",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "TAXE FONCIERE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "property tax",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Home Insurance": {
             "description": "Home/tenant insurance",
-            "regex": [
-              "HOME INSURANCE",
-              "ASSURANCE HABITATION"
-            ],
-            "keys": [
-              "home insurance",
-              "tenant insurance"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "HOME INSURANCE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "ASSURANCE HABITATION",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "home insurance",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "tenant insurance",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Utilities": {
             "description": "Electricity, gas, water",
-            "regex": [
-              "HYDRO",
-              "GAZ",
-              "EAU"
-            ],
-            "keys": [
-              "hydro",
-              "electricity",
-              "gas",
-              "water"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "HYDRO",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "GAZ",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "EAU",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "hydro",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "electricity",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "gas",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "water",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Internet & Phone": {
             "description": "Internet and phone services",
-            "regex": [
-              "FACTURE BELL CANADA",
-              "VIDEOTRON",
-              "ROGERS",
-              "TELUS"
-            ],
-            "keys": [
-              "internet",
-              "phone",
-              "bell",
-              "videotron",
-              "rogers"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "FACTURE BELL CANADA",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "VIDEOTRON",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "ROGERS",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "TELUS",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "internet",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "phone",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "bell",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "videotron",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "rogers",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Maintenance": {
             "description": "Home repairs, maintenance and improvements",
-            "regex": [],
-            "keys": [
-              "maintenance",
-              "repair"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "maintenance",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "repair",
+                  "threshold": 0.0
+                }
+              }
             ]
           }
         }
@@ -261,70 +788,265 @@
         "subs": {
           "Fuel": {
             "description": "Gasoline/diesel",
-            "regex": [
-              "SHELL",
-              "PETRO CANADA",
-              "PETRO-CANADA",
-              "ULTRAMAR",
-              "ESSO"
-            ],
-            "keys": [
-              "shell",
-              "petro canada",
-              "ultramar",
-              "esso",
-              "gas",
-              "fuel"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "SHELL",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "PETRO CANADA",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "PETRO-CANADA",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "ULTRAMAR",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "ESSO",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "shell",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "petro canada",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "ultramar",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "esso",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "gas",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "fuel",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Maintenance & Repairs": {
             "description": "Car maintenance and repairs",
-            "regex": [
-              "CANADIAN TIRE"
-            ],
-            "keys": [
-              "oil change",
-              "tire",
-              "repair"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "CANADIAN TIRE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "oil change",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "tire",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "repair",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Car Expenses": {
             "description": "Car payment, insurance, parking, car rental",
-            "regex": [
-              "CAR INSURANCE",
-              "AUTO INSURANCE",
-              "AVIS",
-              "ENTERPRISE"
-            ],
-            "keys": [
-              "car payment",
-              "auto loan",
-              "car insurance",
-              "auto insurance",
-              "parking",
-              "stationnement",
-              "avis",
-              "rental",
-              "enterprise"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "CAR INSURANCE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "AUTO INSURANCE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "AVIS",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "ENTERPRISE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "car payment",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "auto loan",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "car insurance",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "auto insurance",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "parking",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "stationnement",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "avis",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "rental",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "enterprise",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Transit & Rideshare": {
             "description": "Public transit, Uber, taxis",
-            "regex": [
-              "(?i)^(?=.*UBER)(?!.*UBEREATS).*$",
-              "TAXI"
-            ],
-            "keys": []
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "(?i)^(?=.*UBER)(?!.*UBEREATS).*$",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "TAXI",
+                  "field": "any"
+                }
+              }
+            ]
           },
           "Other": {
             "description": "Other transportation expenses",
-            "regex": [
-              "PARC INDIGO",
-              "SUPERIOR PARKING LTD MONTREAL"
-            ],
-            "keys": [
-              "bixi",
-              "bike share"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "PARC INDIGO",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "SUPERIOR PARKING LTD MONTREAL",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "bixi",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "bike share",
+                  "threshold": 0.0
+                }
+              }
             ]
           }
         }
@@ -334,84 +1056,445 @@
         "subs": {
           "Groceries & Alcohol": {
             "description": "Grocery shopping",
-            "regex": [
-              "IGA EXTRA",
-              "METRO",
-              "PROVIGO",
-              "ADONIS",
-              "COSTCO",
-              "MAXI",
-              "SUPER C",
-              "SAQ",
-              "LCBO",
-              "ALIMENTATION",
-              "BULK BARN",
-              "SUPERMARCHE PA",
-              "MARCHE BEACONSFIELD"
-            ],
-            "keys": [
-              "iga extra",
-              "GRIL",
-              "iga",
-              "metro",
-              "provigo",
-              "maxi",
-              "super c",
-              "saq",
-              "alcohol",
-              "beer",
-              "wine"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "IGA EXTRA",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "METRO",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "PROVIGO",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "ADONIS",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "COSTCO",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "MAXI",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "SUPER C",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "SAQ",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "LCBO",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "ALIMENTATION",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "BULK BARN",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "SUPERMARCHE PA",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "MARCHE BEACONSFIELD",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "iga extra",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "GRIL",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "iga",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "metro",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "provigo",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "maxi",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "super c",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "saq",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "alcohol",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "beer",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "wine",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Restaurants & Cafes": {
             "description": "Restaurants, fast food, and coffee shops",
-            "regex": [
-              "TAPAS",
-              "A&W",
-              "OLIVE GARDEN",
-              "BBQ",
-              "STEAK",
-              "SUSHI",
-              "TIM HORTONS",
-              "MCDONALD",
-              "POPEYES",
-              "DOMINOS",
-              "CHIPOTLE",
-              "STARBUCKS",
-              "CAFE",
-              "RESTAURANT",
-              "UBEREATS",
-              "LEPETITITALIEN",
-              "CABANE ERABLE",
-              "DISPATCH COFFEE",
-              "JAPONAIS"
-            ],
-            "keys": [
-              "restaurant",
-              "tapas",
-              "olive garden",
-              "bbq",
-              "steak",
-              "shawarma",
-              "sushi",
-              "tim hortons",
-              "mcdonald",
-              "popeyes",
-              "dominos",
-              "pizza",
-              "chipotle",
-              "cafe",
-              "coffee",
-              "starbucks"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "TAPAS",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "A&W",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "OLIVE GARDEN",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "BBQ",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "STEAK",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "SUSHI",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "TIM HORTONS",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "MCDONALD",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "POPEYES",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "DOMINOS",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "CHIPOTLE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "STARBUCKS",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "CAFE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "RESTAURANT",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "UBEREATS",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "LEPETITITALIEN",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "CABANE ERABLE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "DISPATCH COFFEE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "JAPONAIS",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "restaurant",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "tapas",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "olive garden",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "bbq",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "steak",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "shawarma",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "sushi",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "tim hortons",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "mcdonald",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "popeyes",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "dominos",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "pizza",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "chipotle",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "cafe",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "coffee",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "starbucks",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Other": {
             "description": "Other food expenses (specialty stores, work cafeteria)",
-            "regex": [
-              "FROMAGERIE",
-              "CAFETERIA NORDIK C/A BROSSARD"
-            ],
-            "keys": []
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "FROMAGERIE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "CAFETERIA NORDIK C/A BROSSARD",
+                  "field": "any"
+                }
+              }
+            ]
           }
         }
       },
@@ -420,57 +1503,255 @@
         "subs": {
           "Medical & Prescriptions": {
             "description": "Doctor, dentist, vision, pharmacy",
-            "regex": [
-              "DENTIST",
-              "DENTAL",
-              "DOCTOR",
-              "CLINIC",
-              "PHARMACY",
-              "PHARMAPRIX",
-              "JEAN COUTU",
-              "OPTOMETRIST",
-              "EYEWEAR",
-              "GREICHE & SCAFF",
-              "CENTRE DENTAIRE"
-            ],
-            "keys": [
-              "dentist",
-              "doctor",
-              "medical",
-              "clinic",
-              "pharmaprix",
-              "pharmacy",
-              "jean coutu",
-              "prescription",
-              "optometrist",
-              "glasses",
-              "contacts"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "DENTIST",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "DENTAL",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "DOCTOR",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "CLINIC",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "PHARMACY",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "PHARMAPRIX",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "JEAN COUTU",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "OPTOMETRIST",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "EYEWEAR",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "GREICHE & SCAFF",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "CENTRE DENTAIRE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "dentist",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "doctor",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "medical",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "clinic",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "pharmaprix",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "pharmacy",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "jean coutu",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "prescription",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "optometrist",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "glasses",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "contacts",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Gym & Fitness": {
             "description": "Gym memberships and fitness",
-            "regex": [
-              "GYM VITAL FORME",
-              "WORLD GYM"
-            ],
-            "keys": [
-              "gym vital forme",
-              "gym",
-              "fitness"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "GYM VITAL FORME",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "WORLD GYM",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "gym vital forme",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "gym",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "fitness",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Personal Care": {
             "description": "Hair, spa, grooming",
-            "regex": [
-              "BISTRO NORDIQUE",
-              "SCANDINAVE"
-            ],
-            "keys": [
-              "bistro nordique",
-              "scandinave",
-              "spa",
-              "hair",
-              "salon"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "BISTRO NORDIQUE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "SCANDINAVE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "bistro nordique",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "scandinave",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "spa",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "hair",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "salon",
+                  "threshold": 0.0
+                }
+              }
             ]
           }
         }
@@ -480,103 +1761,402 @@
         "subs": {
           "Online Shopping": {
             "description": "Amazon and other online retailers",
-            "regex": [
-              "AMAZON",
-              "AMZN MKTP"
-            ],
-            "keys": [
-              "amazon",
-              "online shopping",
-              "amzn mktp"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "AMAZON",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "AMZN MKTP",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "amazon",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "online shopping",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "amzn mktp",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "General Retail": {
             "description": "Department stores, dollar stores, hardware",
-            "regex": [
-              "WALMART",
-              "CANADIAN TIRE",
-              "RONA",
-              "WAL-MART",
-              "DOLLARAMA",
-              "ARCHAMBAULT",
-              "LAMAISONSIMONS",
-              "DESERRES"
-            ],
-            "keys": [
-              "walmart",
-              "canadian tire",
-              "rona"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "WALMART",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "CANADIAN TIRE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "RONA",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "WAL-MART",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "DOLLARAMA",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "ARCHAMBAULT",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "LAMAISONSIMONS",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "DESERRES",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "walmart",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "canadian tire",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "rona",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Home Goods": {
             "description": "Furniture, home decor, appliances",
-            "regex": [
-              "IKEA",
-              "MARSHALLS",
-              "WINNERSHOMESENSE"
-            ],
-            "keys": [
-              "ikea",
-              "home decor",
-              "furniture"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "IKEA",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "MARSHALLS",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "WINNERSHOMESENSE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "ikea",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "home decor",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "furniture",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Clothing & Accessories": {
             "description": "Clothing, footwear, and accessories",
-            "regex": [
-              "L'EQUIPEUR",
-              "GAP",
-              "OLD NAVY",
-              "H&M",
-              "SPORTS EXPERTS",
-              "DYNAMITE"
-            ],
-            "keys": [
-              "l'equipeur",
-              "clothing",
-              "clothes"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "L'EQUIPEUR",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "GAP",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "OLD NAVY",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "H&M",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "SPORTS EXPERTS",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "DYNAMITE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "l'equipeur",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "clothing",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "clothes",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Gaming": {
             "description": "Video games and gaming purchases",
-            "regex": [
-              "PLAYSTATION",
-              "Xbox",
-              "Steam"
-            ],
-            "keys": [
-              "playstation",
-              "xbox",
-              "steam",
-              "gaming"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "PLAYSTATION",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "Xbox",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "Steam",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "playstation",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "xbox",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "steam",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "gaming",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Entertainment": {
             "description": "Movies, museums, events, hobbies",
-            "regex": [
-              "FAMOUS PLAYER",
-              "CINEPLEX",
-              "LEGO"
-            ],
-            "keys": [
-              "famous player",
-              "cineplex",
-              "museum",
-              "musee",
-              "cinema",
-              "lego",
-              "hobby"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "FAMOUS PLAYER",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "CINEPLEX",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "LEGO",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "famous player",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "cineplex",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "museum",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "musee",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "cinema",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "lego",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "hobby",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Other": {
             "description": "Other shopping",
-            "regex": [
-              "GIFT STORE",
-              "SOPHIE LAROCHE",
-              "SQDC",
-              "ONGLES BOISBRIAND"
-            ],
-            "keys": []
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "GIFT STORE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "SOPHIE LAROCHE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "SQDC",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "ONGLES BOISBRIAND",
+                  "field": "any"
+                }
+              }
+            ]
           }
         }
       },
@@ -585,34 +2165,138 @@
         "subs": {
           "Software & Cloud": {
             "description": "Software and cloud subscriptions",
-            "regex": [
-              "GOOGLE",
-              "MICROSOFT",
-              "ADOBE",
-              "CLAUDE.AI SUBSCRIPTION"
-            ],
-            "keys": [
-              "google",
-              "microsoft",
-              "adobe",
-              "dropbox"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "GOOGLE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "MICROSOFT",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "ADOBE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "CLAUDE.AI SUBSCRIPTION",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "google",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "microsoft",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "adobe",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "dropbox",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Streaming & Entertainment": {
             "description": "Netflix, Disney+, Spotify, gaming services",
-            "regex": [
-              "NETFLIX",
-              "DISNEY",
-              "PRIME VIDEO"
-            ],
-            "keys": [
-              "netflix",
-              "disney",
-              "prime video",
-              "spotify",
-              "playstation plus",
-              "xbox gamepass",
-              "subscription"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "NETFLIX",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "DISNEY",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "PRIME VIDEO",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "netflix",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "disney",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "prime video",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "spotify",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "playstation plus",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "xbox gamepass",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "subscription",
+                  "threshold": 0.0
+                }
+              }
             ]
           }
         }
@@ -622,43 +2306,157 @@
         "subs": {
           "Transport": {
             "description": "Flights and travel transport",
-            "regex": [
-              "AIR CANADA",
-              "WESTJET"
-            ],
-            "keys": [
-              "air canada",
-              "westjet",
-              "flight",
-              "airline"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "AIR CANADA",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "WESTJET",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "air canada",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "westjet",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "flight",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "airline",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Accommodation": {
             "description": "Hotels and lodging",
-            "regex": [
-              "EXPEDIA",
-              "HOTEL",
-              "AIRBNB"
-            ],
-            "keys": [
-              "expedia",
-              "hotel",
-              "airbnb",
-              "booking"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "EXPEDIA",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "HOTEL",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "AIRBNB",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "expedia",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "hotel",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "airbnb",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "booking",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Other": {
             "description": "Activities, travel insurance, SIM cards",
-            "regex": [
-              "VIATOR",
-              "AIRALO"
-            ],
-            "keys": [
-              "viator",
-              "tour",
-              "attraction",
-              "airalo",
-              "travel insurance"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "VIATOR",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "AIRALO",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "viator",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "tour",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "attraction",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "airalo",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "travel insurance",
+                  "threshold": 0.0
+                }
+              }
             ]
           }
         }
@@ -668,20 +2466,84 @@
         "subs": {
           "Government Services": {
             "description": "License, permits, professional orders, fines",
-            "regex": [
-              "SAAQ",
-              "PASSPORT",
-              "ORDRE DES ARCHITECTES",
-              "ORDRE DES ARCHITECTES"
-            ],
-            "keys": [
-              "saaq",
-              "passport",
-              "license",
-              "permit",
-              "fine",
-              "ticket",
-              "amende"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "SAAQ",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "PASSPORT",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "ORDRE DES ARCHITECTES",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "ORDRE DES ARCHITECTES",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "saaq",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "passport",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "license",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "permit",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "fine",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "ticket",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "amende",
+                  "threshold": 0.0
+                }
+              }
             ]
           }
         }
@@ -691,12 +2553,28 @@
         "subs": {
           "Fees & Charges": {
             "description": "Credit card fees and other financial charges",
-            "regex": [
-              "MEMBERSHIP FEE INSTALLMENT"
-            ],
-            "keys": [
-              "membership fee installment",
-              "annual fee"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "MEMBERSHIP FEE INSTALLMENT",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "membership fee installment",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "annual fee",
+                  "threshold": 0.0
+                }
+              }
             ]
           }
         }
@@ -706,38 +2584,122 @@
         "subs": {
           "Transfers": {
             "description": "Money transfers sent",
-            "regex": [
-              "E-TRANSFER SENT",
-              "VIREMENT ENVOYÉ",
-              "TÉLÉVIREMENT AU COMPTE DE DÉPÔT"
-            ],
-            "keys": [
-              "virement"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "E-TRANSFER SENT",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "VIREMENT ENVOYÉ",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "TÉLÉVIREMENT AU COMPTE DE DÉPÔT",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "virement",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Pets": {
             "description": "Veterinary and pet expenses",
-            "regex": [
-              "VET",
-              "VETERINARY",
-              "CLINIQUE VETERINAIRE"
-            ],
-            "keys": [
-              "vet",
-              "veterinary"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "VET",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "VETERINARY",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "CLINIQUE VETERINAIRE",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "vet",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "veterinary",
+                  "threshold": 0.0
+                }
+              }
             ]
           },
           "Other": {
             "description": "Cash withdrawals, gifts, donations, and other",
-            "regex": [
-              "RETRAIT",
-              "WITHDRAWAL"
-            ],
-            "keys": [
-              "retrait",
-              "withdrawal",
-              "cash",
-              "gift"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "RETRAIT",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "WITHDRAWAL",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "retrait",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "withdrawal",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "cash",
+                  "threshold": 0.0
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "gift",
+                  "threshold": 0.0
+                }
+              }
             ]
           }
         }
@@ -751,11 +2713,21 @@
         "subs": {
           "WS Placements": {
             "description": "TFSA, FHSA, RRSP and other Wealthsimple investment placements",
-            "regex": [
-              "PLACEMENT WS INVESTMENTS"
-            ],
-            "keys": [
-              "wealthsimple placement"
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "PLACEMENT WS INVESTMENTS",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "keyword",
+                  "keyword": "wealthsimple placement",
+                  "threshold": 0.0
+                }
+              }
             ]
           }
         }
@@ -765,12 +2737,29 @@
         "subs": {
           "Credit Card Payment": {
             "description": "Payments toward credit card balances",
-            "regex": [
-              "PAYMENT - THANK YOU",
-              "ONLINE BANKING TRANSFER -",
-              "ONLINE TRANSFER TO DEPOSIT ACCOUNT-"
-            ],
-            "keys": []
+            "rules": [
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "PAYMENT - THANK YOU",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "ONLINE BANKING TRANSFER -",
+                  "field": "any"
+                }
+              },
+              {
+                "spec": {
+                  "kind": "regex",
+                  "pattern": "ONLINE TRANSFER TO DEPOSIT ACCOUNT-",
+                  "field": "any"
+                }
+              }
+            ]
           }
         }
       }

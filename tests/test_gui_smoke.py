@@ -30,6 +30,7 @@ from budgie.records.account import AccountRecord, AccountType
 from budgie.records.categories import CategoryLevel, CategoryRecord
 from budgie.records.groups import GroupRecord
 from budgie.records.person import PersonRecord
+from tests.test_interchange_categories import rules_json
 from budgie.records.rules import KeywordSpec, RuleRecord
 
 STATEMENT = (
@@ -69,11 +70,20 @@ class GuiCase(unittest.TestCase):
         # a QSettings object that is cleared and reused loses later writes, and tests must not touch real settings.
         self.app.projects._settings = QSettings(str(Path(self.folder.name) / "settings.ini"), QSettings.IniFormat)
         self.projects = self.app.projects
+        self.addCleanup(self._destroy_window)   # registered first, so it runs after the cleanups below
         self.addCleanup(self.projects.close_project)
         self.window = MainWindow()
         self.addCleanup(self.window.close)
         self.csv = Path(self.folder.name) / "statement.csv"
         self.csv.write_text(STATEMENT, encoding="utf-8")
+
+    def _destroy_window(self):
+        """Delete this test's window. One hidden window per test would keep listening to the shared project
+        manager, and every later edit would redraw all of them (the suite took six minutes)."""
+        window = getattr(self, "window", None)
+        if window is not None:
+            window.deleteLater()
+        flush()
 
     def open_project(self):
         assert self.projects.new_project(Path(self.folder.name) / "test.budgie"), self.projects.last_error
@@ -125,6 +135,17 @@ class TestShell(GuiCase):
         self.assertIn("1 persons · 1 accounts", self.page("Accounts & Persons")._subtitle.text())
         self.assertIn("2 categories · 1 subcategories", self.page("Categories")._subtitle.text())
         self.assertIn("4 transactions", self.page("Dashboard")._subtitle.text())
+
+    def test_a_destroyed_window_stops_listening_to_the_project(self):
+        """Pages connect with bound slots: a lambda would stay connected and call into deleted widgets."""
+        from budgie.gui.app import MainWindow
+        signals = (self.projects.stateChanged, self.projects.projectChanged, self.projects.dirtyChanged)
+        before = [self.projects.receivers(signal) for signal in signals]
+        extra = MainWindow()
+        self.assertGreater(self.projects.receivers(self.projects.stateChanged), before[0])
+        extra.deleteLater()
+        flush()
+        self.assertEqual([self.projects.receivers(signal) for signal in signals], before)
 
 
 class TestUndo(GuiCase):
@@ -254,7 +275,7 @@ class TestUpdateCategoriesFromFile(GuiCase):
 
     def tree_file(self, keys=("tim hortons",), extra=None) -> Path:
         import json
-        coffee = {"keys": list(keys), "description": "Coffee shops"}
+        coffee = {"rules": rules_json(keys=keys), "description": "Coffee shops"}
         tree = {"Expense": {"subs": {"Food": {"subs": {"Coffee": coffee, **(extra or {})}}}}, "Income": {"subs": {"Employment": {}}}}
         path = Path(self.folder.name) / "tree.json"
         path.write_text(json.dumps(tree), encoding="utf-8")
@@ -301,7 +322,7 @@ class TestUpdateCategoriesFromFile(GuiCase):
         from budgie.gui import categories_page
         self.seed()
         page = self.page("Categories")
-        path = self.tree_file(keys=("tim hortons", "starbucks"), extra={"Bakery": {"keys": ["boulangerie"]}})
+        path = self.tree_file(keys=("tim hortons", "starbucks"), extra={"Bakery": {"rules": rules_json(keys=["boulangerie"])}})
 
         def accept(dialog):
             dialog._path.setText(str(path))
@@ -1316,3 +1337,106 @@ class TestGroupsUi(GuiCase):
         self.addCleanup(setattr, groups_page, "AddTransactionsDialog", original)
         self.groups_page._add_transactions()
         self.assertEqual({self.tim.id, self.iga.id, self.mystery.id}, set(members_of(self.projects.state, group.id)))
+
+
+class TestRuleLimitsDialog(GuiCase):
+    """The composite rule dialog: optional amount and date limits that need a text condition."""
+
+    def dialog(self):
+        from budgie.gui.rule_editor import RuleEditorDialog
+        dialog = RuleEditorDialog()
+        self.addCleanup(dialog.deleteLater)
+        return dialog
+
+    def type_condition(self, dialog, text):
+        kind, expr, negate, _ = dialog._condition_rows[0]
+        expr.setText(text)
+
+    def test_nothing_is_limited_until_a_row_is_switched_on(self):
+        dialog = self.dialog()
+        self.assertEqual((), dialog._limits.constraints())
+        self.assertFalse(dialog._limits._minimum.isEnabled())
+        self.assertFalse(dialog._limits._start.isEnabled())
+
+    def test_switching_a_row_on_enables_its_fields_and_the_dates_follow_their_own_switch(self):
+        limits = self.dialog()._limits
+        limits._amount_on.setChecked(True)
+        self.assertTrue(limits._minimum.isEnabled())
+        limits._date_on.setChecked(True)
+        self.assertFalse(limits._start.isEnabled())            # the Date row is on, but "From" is not
+        limits._start_on.setChecked(True)
+        self.assertTrue(limits._start.isEnabled())
+        limits._date_on.setChecked(False)
+        self.assertFalse(limits._start.isEnabled())            # the row is off again: so is every field in it
+
+    def test_an_amount_range_reads_as_exact_money(self):
+        from budgie.records.rules import AmountConstraint, Direction
+        limits = self.dialog()._limits
+        limits._amount_on.setChecked(True)
+        limits._direction.setCurrentIndex(1)
+        limits._minimum.setValue(788.42)
+        limits._maximum.setValue(788.42)
+        self.assertEqual((AmountConstraint(Decimal("788.42"), Decimal("788.42"), Direction.EXPENSE),), limits.constraints())
+
+    def test_a_maximum_of_zero_means_no_maximum(self):
+        limits = self.dialog()._limits
+        limits._amount_on.setChecked(True)
+        limits._minimum.setValue(500)
+        self.assertIsNone(limits.constraints()[0].maximum)
+
+    def test_the_date_row_reads_weekdays_days_and_the_range(self):
+        from datetime import date
+        from PyQt5.QtCore import QDate
+        limits = self.dialog()._limits
+        limits._date_on.setChecked(True)
+        limits._weekday_boxes[0].setChecked(True)
+        limits._weekday_boxes[4].setChecked(True)
+        limits._days.setText("1, 15")
+        limits._start_on.setChecked(True)
+        limits._start.setDate(QDate(2026, 7, 1))
+        (found,) = limits.constraints()
+        self.assertEqual((frozenset({0, 4}), frozenset({1, 15}), date(2026, 7, 1), None),
+                         (found.weekdays, found.days_of_month, found.start, found.end))
+
+    def test_a_row_that_limits_nothing_or_makes_no_sense_is_a_value_error(self):
+        limits = self.dialog()._limits
+        limits._date_on.setChecked(True)
+        with self.assertRaises(ValueError):
+            limits.constraints()                               # no weekday, no day, no dates
+        limits._days.setText("40")
+        with self.assertRaises(ValueError):
+            limits.constraints()
+
+    def test_the_dialog_builds_a_rule_with_limits(self):
+        from budgie.records.rules import RegexSpec
+        dialog = self.dialog()
+        self.type_condition(dialog, "iga")
+        dialog._limits._amount_on.setChecked(True)
+        dialog._limits._minimum.setValue(100)
+        dialog.accept()
+        built = dialog.built_rule()
+        self.assertEqual(RegexSpec("iga"), built.spec)
+        self.assertEqual(Decimal("100.00"), built.constraints[0].minimum)
+        self.assertEqual(100.0, built.confidence)
+
+    def test_limits_without_a_text_condition_are_refused_with_a_message(self):
+        from PyQt5.QtWidgets import QMessageBox
+        dialog = self.dialog()
+        dialog._limits._amount_on.setChecked(True)
+        dialog._limits._minimum.setValue(100)
+        shown = []
+        original = QMessageBox.warning
+        QMessageBox.warning = staticmethod(lambda *args: shown.append(args[2]))
+        self.addCleanup(setattr, QMessageBox, "warning", original)
+        dialog.accept()
+        self.assertIsNone(dialog.built_rule())
+        self.assertEqual(1, len(shown))
+        self.assertIn("condition", shown[0])
+
+    def test_a_rule_without_limits_is_unchanged(self):
+        from budgie.records.rules import RegexSpec
+        dialog = self.dialog()
+        self.type_condition(dialog, "iga")
+        dialog.accept()
+        built = dialog.built_rule()
+        self.assertEqual((RegexSpec("iga"), ()), (built.spec, built.constraints))

@@ -12,7 +12,7 @@ from budgie.records.rules import KeywordSpec, RegexSpec
 from budgie.session import Session
 from budgie.state import LedgerState
 
-from tests.test_interchange_categories import SMALL, import_items, item
+from tests.test_interchange_categories import SMALL, import_items, item, rules_json
 
 
 class SyncCase(TestCase):
@@ -29,7 +29,7 @@ class SyncCase(TestCase):
     @staticmethod
     def groceries(regex=("GROCER",), keys=("grocery",), description="Supermarkets", extra=None) -> dict:
         """The SMALL tree, with the Groceries node set as given and ``extra`` nodes added beside it."""
-        food_subs = {"Groceries": {"description": description, "regex": list(regex), "keys": list(keys)}}
+        food_subs = {"Groceries": {"description": description, "rules": rules_json(regex, keys)}}
         food_subs.update(extra or {})
         return {"Expense": {"subs": {"Food": {"description": "Eating", "subs": food_subs}}}, "Income": {}}
 
@@ -106,7 +106,7 @@ class TestUpdateExisting(SyncCase):
 
 class TestNewCategories(SyncCase):
     def test_new_categories_come_with_their_rules(self):
-        extra = {"Restaurants": {"description": "Eating out", "regex": ["CAFE"], "keys": ["restaurant"]}}
+        extra = {"Restaurants": {"description": "Eating out", "rules": rules_json(["CAFE"], ["restaurant"])}}
         sync = plan_sync(self.state, self.write(self.groceries(extra=extra)))
         after = sync(self.state)
         self.assertEqual(5, len(after.categories))
@@ -114,14 +114,14 @@ class TestNewCategories(SyncCase):
         self.assertEqual(1, len(sync.new))
 
     def test_with_updating_off_only_new_categories_are_added(self):
-        extra = {"Restaurants": {"regex": ["CAFE"]}}
+        extra = {"Restaurants": {"rules": rules_json(["CAFE"])}}
         sync = plan_sync(self.state, self.write(self.groceries(regex=("GROCER", "IGA"), extra=extra)), update_existing=False)
         after = sync(self.state)
         self.assertEqual(5, len(after.categories))
         self.assertNotIn(RegexSpec("IGA"), self.specs_of(after, GROCERIES))
 
     def test_a_new_category_under_a_new_parent(self):
-        tree = {"Expense": {"subs": {"Travel": {"subs": {"Hotels": {"regex": ["HOTEL"]}}}}}}
+        tree = {"Expense": {"subs": {"Travel": {"subs": {"Hotels": {"rules": rules_json(["HOTEL"])}}}}}}
         after = plan_sync(self.state, self.write(tree))(self.state)
         self.assertEqual({RegexSpec("HOTEL")}, self.specs_of(after, ("Expense", "Travel", "Hotels")))
 
@@ -158,7 +158,7 @@ class TestAsAChange(SyncCase):
 
 class TestSummary(SyncCase):
     def test_the_summary_counts_what_would_happen(self):
-        extra = {"Restaurants": {"regex": ["CAFE"]}}
+        extra = {"Restaurants": {"rules": rules_json(["CAFE"])}}
         sync = plan_sync(self.state, self.write(self.groceries(regex=("GROCER", "IGA", "SAQ"), description="Food shops", extra=extra)))
         text = sync.summary()
         self.assertIn("1 new category", text)

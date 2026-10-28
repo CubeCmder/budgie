@@ -14,15 +14,18 @@ did not cover.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Optional
+from typing import Optional, Union
 
 import numpy as np
 from rapidfuzz import fuzz, process
 
-from budgie.records.rules import AllOf, AnyOf, KeywordSpec, MatchField, Not, RegexSpec, RuleRecord, RuleSpec
+from budgie.records.rules import (
+    AllOf, AmountConstraint, AnyOf, Constraint, Direction, KeywordSpec, MatchField, Not, RegexSpec, RuleBody,
+    RuleRecord, RuleSpec,
+)
 from budgie.records.transaction import TransactionRecord
 
 
@@ -264,8 +267,80 @@ def compile_spec(spec: RuleSpec, cutoff: float = 0.0, scores: Optional[KeywordSc
     return negation
 
 
-def compile_rule(rule: RuleRecord, minimum: float = 0.0, scores: Optional[KeywordScores] = None) -> Optional[Matcher]:
-    """Turn a rule into a function that gives the confidence it asserts for a prepared transaction.
+#: A compiled limit: whether a transaction passes it.
+Check = Callable[[TransactionRecord], bool]
+
+
+def compile_constraint(constraint: Constraint) -> Check:
+    """Turn an amount or date limit into a function that tests a transaction.
+
+    Parameters
+    ----------
+    constraint : Constraint
+        The limit.
+
+    Returns
+    -------
+    Check
+        ``True`` when the transaction passes. An amount is compared without its sign (the direction
+        reads the sign: an expense is below zero, income is zero or more); a date is the UTC day.
+    """
+    if isinstance(constraint, AmountConstraint):
+        minimum, maximum, direction = constraint.minimum, constraint.maximum, constraint.direction
+
+        def amount_passes(transaction: TransactionRecord) -> bool:
+            amount = transaction.amount
+            if direction is Direction.EXPENSE and amount >= 0:
+                return False
+            if direction is Direction.INCOME and amount < 0:
+                return False
+            size = abs(amount)
+            return size >= minimum and (maximum is None or size <= maximum)
+
+        return amount_passes
+
+    weekdays, days_of_month, start, end = constraint.weekdays, constraint.days_of_month, constraint.start, constraint.end
+
+    def date_passes(transaction: TransactionRecord) -> bool:
+        day = transaction.date.date()
+        if weekdays and day.weekday() not in weekdays:
+            return False
+        if days_of_month and day.day not in days_of_month:
+            return False
+        return (start is None or day >= start) and (end is None or day <= end)
+
+    return date_passes
+
+
+def compile_limits(constraints: Sequence[Constraint]) -> Optional[Check]:
+    """Combine the limits of a rule into one function.
+
+    Parameters
+    ----------
+    constraints : Sequence[Constraint]
+        The limits of a rule.
+
+    Returns
+    -------
+    Check or None
+        ``None`` when there is no limit, so a caller can skip the test. Otherwise ``True`` for a
+        transaction that passes every limit.
+    """
+    checks = [compile_constraint(constraint) for constraint in constraints]
+    if not checks:
+        return None
+
+    def passes_all(transaction: TransactionRecord) -> bool:
+        return all(check(transaction) for check in checks)
+
+    return passes_all
+
+
+def compile_rule_text(rule: RuleRecord, minimum: float = 0.0, scores: Optional[KeywordScores] = None) -> Optional[Matcher]:
+    """Turn the text part of a rule into a function that gives the confidence it asserts for a prepared transaction.
+
+    The limits of the rule are not tested here (see ``compile_limits``): the answer depends on the text only,
+    so a caller may keep it for every transaction with the same description and merchant.
 
     Parameters
     ----------
@@ -290,6 +365,36 @@ def compile_rule(rule: RuleRecord, minimum: float = 0.0, scores: Optional[Keywor
     def matcher(probe: Probe) -> Optional[float]:
         found = inner(probe)
         return None if found is None else min(found, cap)
+
+    return matcher
+
+
+def compile_rule(rule: RuleRecord, minimum: float = 0.0, scores: Optional[KeywordScores] = None) -> Optional[Matcher]:
+    """Turn a whole rule, text and limits, into a function that gives the confidence it asserts for a prepared transaction.
+
+    Parameters
+    ----------
+    rule : RuleRecord
+        The rule.
+    minimum : float, optional
+        A confidence below this counts as no match. Default 0: report every match.
+    scores : KeywordScores, optional
+        Keyword scores computed ahead (see ``compile_spec``); built for ``minimum``.
+
+    Returns
+    -------
+    Matcher or None
+        ``None`` when the rule can never reach ``minimum`` (see ``compile_rule_text``). Otherwise the
+        text's confidence for a transaction that also passes every limit, and ``None`` for one that does not.
+    """
+    text = compile_rule_text(rule, minimum, scores)
+    limits = compile_limits(rule.constraints)
+    if text is None or limits is None:
+        return text
+
+    def matcher(probe: Probe) -> Optional[float]:
+        found = text(probe)
+        return found if found is not None and limits(probe.transaction) else None
 
     return matcher
 
@@ -403,6 +508,67 @@ def describe(spec: RuleSpec) -> str:
     if isinstance(spec, AnyOf):
         return " OR ".join(f"({describe(child)})" for child in spec.specs)
     return f"NOT ({describe(spec.spec)})"
+
+
+_WEEKDAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def describe_constraint(constraint: Constraint) -> str:
+    """A short human form of an amount or date limit.
+
+    Parameters
+    ----------
+    constraint : Constraint
+        The limit.
+
+    Returns
+    -------
+    str
+        For example ``expense from 20 to 100``, ``income of at least 500``, ``amount of exactly 788.42``
+        or ``on Mon, Fri, on day 1, 15 of the month, from 2026-07-01``.
+    """
+    if isinstance(constraint, AmountConstraint):
+        word = {Direction.ANY: "amount", Direction.EXPENSE: "expense", Direction.INCOME: "income"}[constraint.direction]
+        low = format(constraint.minimum, "f")
+        if constraint.maximum is None:
+            return word if constraint.minimum == 0 else f"{word} of at least {low}"
+        high = format(constraint.maximum, "f")
+        if constraint.minimum == constraint.maximum:
+            return f"{word} of exactly {low}"
+        if constraint.minimum == 0:
+            return f"{word} up to {high}"
+        return f"{word} from {low} to {high}"
+    parts = []
+    if constraint.weekdays:
+        parts.append("on " + ", ".join(_WEEKDAY_NAMES[day] for day in sorted(constraint.weekdays)))
+    if constraint.days_of_month:
+        parts.append("on day " + ", ".join(str(day) for day in sorted(constraint.days_of_month)) + " of the month")
+    if constraint.start and constraint.end:
+        parts.append(f"from {constraint.start} to {constraint.end}")
+    elif constraint.start:
+        parts.append(f"from {constraint.start}")
+    elif constraint.end:
+        parts.append(f"until {constraint.end}")
+    return ", ".join(parts)
+
+
+def describe_rule(rule: Union[RuleRecord, RuleBody]) -> str:
+    """The spec of a rule and its limits in one short line: what the user sees, and what identifies the rule.
+
+    Parameters
+    ----------
+    rule : RuleRecord or RuleBody
+        The rule.
+
+    Returns
+    -------
+    str
+        ``describe(rule.spec)``, followed by ``WITH`` and the limits when there are any.
+    """
+    text = describe(rule.spec)
+    if not rule.constraints:
+        return text
+    return f"({text}) WITH {', '.join(describe_constraint(c) for c in rule.constraints)}"
 
 
 def errors(spec: RuleSpec) -> list[str]:

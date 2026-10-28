@@ -18,7 +18,7 @@ from collections.abc import Callable
 from budgie.project.tables import TABLES
 
 #: The version this code writes and reads natively.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 #: Stored in the file header to tell a Budgie project from any other SQLite file ("BUDG").
 APPLICATION_ID = 0x42554447
@@ -42,8 +42,13 @@ def _v2_to_v3(connection: sqlite3.Connection) -> None:
         "source TEXT NOT NULL)")
 
 
+def _v3_to_v4(connection: sqlite3.Connection) -> None:
+    """Version 4: a rule can carry amount and date limits (a JSON list; none for the rules that exist)."""
+    connection.execute("ALTER TABLE rules ADD COLUMN constraints TEXT NOT NULL DEFAULT '[]'")
+
+
 #: ``MIGRATIONS[n]`` upgrades a version ``n`` database to ``n + 1``.
-MIGRATIONS: dict[int, Migration] = {1: _v1_to_v2, 2: _v2_to_v3}
+MIGRATIONS: dict[int, Migration] = {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4}
 
 #: The ``meta`` table holds facts about the file itself, not about the ledger.
 META_DDL = "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"

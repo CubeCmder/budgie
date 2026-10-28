@@ -115,11 +115,13 @@ def _category_back(r: Row) -> tuple[Any, Any]:
 
 
 def _rule(key: Any, rule: RuleRecord) -> Row:
-    return (str(rule.id), str(rule.category_id), specs.dumps(rule.spec), rule.confidence, rule.priority, int(rule.enabled))
+    return (str(rule.id), str(rule.category_id), specs.dumps(rule.spec), rule.confidence, rule.priority, int(rule.enabled),
+            specs.dumps_constraints(rule.constraints))
 
 
 def _rule_back(r: Row) -> tuple[Any, Any]:
-    record = RuleRecord(UUID(r[0]), UUID(r[1]), specs.loads(r[2]), float(r[3]), int(r[4]), bool(r[5]))
+    record = RuleRecord(UUID(r[0]), UUID(r[1]), specs.loads(r[2]), float(r[3]), int(r[4]), bool(r[5]),
+                        specs.loads_constraints(r[6]))
     return record.id, record
 
 
@@ -179,9 +181,9 @@ TABLES: tuple[Table, ...] = (
           "CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, level INTEGER NOT NULL, parent_id TEXT, "
           "description TEXT NOT NULL)",
           _category, _category_back),
-    Table("rules", "rules", ("id", "category_id", "spec", "confidence", "priority", "enabled"),
+    Table("rules", "rules", ("id", "category_id", "spec", "confidence", "priority", "enabled", "constraints"),
           "CREATE TABLE rules (id TEXT PRIMARY KEY, category_id TEXT NOT NULL, spec TEXT NOT NULL, confidence REAL NOT NULL, "
-          "priority INTEGER NOT NULL, enabled INTEGER NOT NULL)",
+          "priority INTEGER NOT NULL, enabled INTEGER NOT NULL, constraints TEXT NOT NULL DEFAULT '[]')",
           _rule, _rule_back),
     Table("transactions", "transactions",
           ("id", "account_id", "date", "amount", "description", "merchant", "notes", "transfer_id", "external_id"),

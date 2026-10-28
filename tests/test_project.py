@@ -1,9 +1,10 @@
 """The project file: a ledger state in SQLite, saved incrementally, versioned and migratable."""
+import json
 import sqlite3
 import tempfile
 from contextlib import closing
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from unittest import TestCase
@@ -18,7 +19,9 @@ from budgie.records.account import AccountRecord, AccountType, SignConvention
 from budgie.records.categories import CategoryLevel, CategoryRecord
 from budgie.records.groups import GroupRecord, MembershipRecord, MembershipSource
 from budgie.records.person import PersonRecord
-from budgie.records.rules import AllOf, AnyOf, KeywordSpec, MatchField, Not, RegexSpec, RuleRecord
+from budgie.records.rules import (
+    AllOf, AmountConstraint, AnyOf, DateConstraint, Direction, KeywordSpec, MatchField, Not, RegexSpec, RuleRecord,
+)
 from budgie.records.transaction import TransactionRecord
 from budgie.session import Session
 from budgie.state import LedgerState
@@ -44,12 +47,15 @@ def rich_state() -> LedgerState:
     detached = RuleRecord(uuid4(), uuid4(), RegexSpec("orphan"))                      # its category does not exist
     r_regex = RuleRecord(uuid4(), groceries.id, RegexSpec("DÉPÔT", MatchField.MERCHANT), 90.5, 3, False)
     r_nested = RuleRecord(uuid4(), food.id, AllOf((RegexSpec("a"), Not(KeywordSpec("b", 55.5)), AnyOf((RegexSpec("c"), KeywordSpec("d"))))))
+    r_limited = RuleRecord(uuid4(), groceries.id, KeywordSpec("iga", 60.0), 80.0, 2, True, (
+        AmountConstraint(Decimal("20"), Decimal("100.50"), Direction.EXPENSE),
+        DateConstraint(frozenset({0, 4}), frozenset({1, 15}), date(2026, 1, 1), date(2026, 12, 31))))
     t1 = TransactionRecord(uuid4(), main.id, datetime(2025, 3, 4, tzinfo=UTC), Decimal("-4.50"), "COFFEE ☕", "Joe", "n", "T-1", "BANK-1")
     t2 = TransactionRecord(uuid4(), main.id, datetime(2025, 3, 5, 13, 45, 7, 123456, tzinfo=timezone(timedelta(hours=-5))),
                            Decimal("0.10"), "", "", "", None, None)
     t3 = TransactionRecord(uuid4(), card.id, datetime(2025, 3, 6, tzinfo=UTC), Decimal("1E+2"), "BIG")
     state = (LedgerState().with_persons([pat, sam]).with_accounts([main, card])
-             .with_categories([expense, food, groceries, income]).with_rules([detached, r_regex, r_nested])
+             .with_categories([expense, food, groceries, income]).with_rules([detached, r_regex, r_nested, r_limited])
              .with_transactions([t1, t2, t3]))
     condo = GroupRecord(uuid4(), "Condo – été", "#7F77DD", "closing & furniture", True)
     renos = GroupRecord(uuid4(), "Renos")
@@ -528,6 +534,19 @@ class TestMigrations(ProjectCase):
                 self.assertEqual(table.columns, columns, table.name)
 
 
+#: The rules table as versions 1 to 3 had it, before a rule could carry limits.
+V3_RULES = ("CREATE TABLE rules (id TEXT PRIMARY KEY, category_id TEXT NOT NULL, spec TEXT NOT NULL, confidence REAL NOT NULL, "
+            "priority INTEGER NOT NULL, enabled INTEGER NOT NULL)")
+
+
+def put_rules_back_to_version_three(connection: sqlite3.Connection) -> None:
+    """Take the limits column off the rules table of a file made by the current code (the rows stay)."""
+    connection.execute("ALTER TABLE rules RENAME TO rules_now")
+    connection.execute(V3_RULES)
+    connection.execute("INSERT INTO rules SELECT id, category_id, spec, confidence, priority, enabled FROM rules_now")
+    connection.execute("DROP TABLE rules_now")
+
+
 class TestVersionOneToTwo(ProjectCase):
     """The real first migration: an account can carry its own sign convention."""
 
@@ -540,6 +559,7 @@ class TestVersionOneToTwo(ProjectCase):
         with closing(sqlite3.connect(self.path)) as connection:
             connection.execute("DROP TABLE groups")             # version 1 had no groups yet
             connection.execute("DROP TABLE memberships")
+            put_rules_back_to_version_three(connection)
             connection.execute("DROP TABLE accounts")
             connection.execute(self.V1_ACCOUNTS)
             connection.execute("INSERT INTO accounts VALUES (?, 'Old card', 'credit_card', 'Bank', '', '', 1, NULL)", (str(account_id),))
@@ -584,6 +604,7 @@ class TestVersionTwoToThree(ProjectCase):
         with closing(sqlite3.connect(self.path)) as connection:
             connection.execute("DROP TABLE groups")
             connection.execute("DROP TABLE memberships")
+            put_rules_back_to_version_three(connection)
             connection.execute("PRAGMA user_version = 2")
             connection.commit()
 
@@ -606,6 +627,56 @@ class TestVersionTwoToThree(ProjectCase):
         reopened = self.reopen()
         self.assertEqual(group, reopened.groups[group.id])
         self.assertEqual({(group.id, txn.id)}, {(m.group_id, m.transaction_id) for m in reopened.memberships.values()})
+
+
+class TestVersionThreeToFour(ProjectCase):
+    """The third migration: a rule can carry amount and date limits."""
+
+    def make_version_three(self, state):
+        """A genuine version 3 file: made by the current code, then the limits column taken away."""
+        ProjectFile.create(self.path, state)
+        with closing(sqlite3.connect(self.path)) as connection:
+            put_rules_back_to_version_three(connection)
+            connection.execute("PRAGMA user_version = 3")
+            connection.commit()
+
+    def old_rule(self):
+        return RuleRecord(uuid4(), uuid4(), KeywordSpec("iga", 70.0), 90.0, 4, False)
+
+    def test_a_version_three_file_opens_with_its_rules_unchanged_and_without_limits(self):
+        rule = self.old_rule()
+        self.make_version_three(LedgerState().with_rules([rule]))
+        project, state = ProjectFile.open(self.path)
+        self.assertEqual(rule, state.rules[rule.id])
+        self.assertEqual((), state.rules[rule.id].constraints)
+        self.assertTrue(self.path.with_name(self.path.name + ".v3.bak").exists())
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(SCHEMA_VERSION, connection.execute("PRAGMA user_version").fetchone()[0])
+
+    def test_the_upgraded_file_can_keep_limits(self):
+        rule = self.old_rule()
+        self.make_version_three(LedgerState().with_rules([rule]))
+        project, state = ProjectFile.open(self.path)
+        limited = replace(rule, constraints=(AmountConstraint(Decimal("788.42"), Decimal("788.42")),))
+        project.save(state.with_rules([limited]))
+        self.assertEqual(limited, self.reopen().rules[rule.id])
+
+
+class TestLimitsInTheFile(ProjectCase):
+    def test_a_rule_with_limits_survives_a_reopen_exactly(self):
+        state = rich_state()
+        ProjectFile.create(self.path, state)
+        limited = next(r for r in state.rules.values() if r.constraints)
+        loaded = self.reopen().rules[limited.id]
+        self.assertEqual(limited, loaded)
+        self.assertEqual(Decimal("100.50"), loaded.constraints[0].maximum)
+
+    def test_removing_the_limits_of_a_rule_is_saved(self):
+        state = rich_state()
+        project = ProjectFile.create(self.path, state)
+        limited = next(r for r in state.rules.values() if r.constraints)
+        project.save(state.with_rules([replace(limited, constraints=())]))
+        self.assertEqual((), self.reopen().rules[limited.id].constraints)
 
 
 class TestGroupsInTheFile(ProjectCase):
@@ -660,7 +731,7 @@ class TestInfo(ProjectCase):
         ProjectFile.create(self.path, state)
         info = ProjectFile.info(self.path)
         self.assertEqual(
-            {"persons": 2, "accounts": 2, "categories": 4, "rules": 3, "transactions": 3, "categorizations": 2,
+            {"persons": 2, "accounts": 2, "categories": 4, "rules": 4, "transactions": 3, "categorizations": 2,
              "groups": 2, "memberships": 3}, info.counts)
         self.assertEqual((SCHEMA_VERSION, 0), (info.version, info.revision))
         self.assertTrue(info.created_at and info.saved_at)
@@ -815,6 +886,60 @@ class TestSpecCodec(TestCase):
     def test_a_spec_of_an_unknown_type_cannot_be_stored(self):
         with self.assertRaises(TypeError):
             specs.to_data(object())      # type: ignore[arg-type]
+
+
+class TestConstraintCodec(TestCase):
+    limits = (
+        (), (AmountConstraint(Decimal("788.42"), Decimal("788.42")),),
+        (AmountConstraint(maximum=Decimal("0.10"), direction=Direction.INCOME), DateConstraint(weekdays=frozenset({6}))),
+        (DateConstraint(days_of_month=frozenset({31}), start=date(2026, 1, 1)), DateConstraint(end=date(2026, 2, 28))),
+    )
+
+    def test_every_kind_round_trips(self):
+        for limits in self.limits:
+            with self.subTest(limits):
+                self.assertEqual(limits, specs.loads_constraints(specs.dumps_constraints(limits)))
+
+    def test_money_is_stored_as_text_and_sets_in_sorted_order(self):
+        data = json.loads(specs.dumps_constraints((AmountConstraint(Decimal("788.42"), None, Direction.EXPENSE),
+                                                   DateConstraint(frozenset({4, 0}), frozenset({15, 1})))))
+        self.assertEqual({"kind": "amount", "minimum": "788.42", "maximum": None, "direction": "expense"}, data[0])
+        self.assertEqual([0, 4], data[1]["weekdays"])
+        self.assertEqual([1, 15], data[1]["days_of_month"])
+
+    def test_equal_limits_give_equal_text_whatever_the_set_order(self):
+        a, b = DateConstraint(weekdays=frozenset({1, 2, 3})), DateConstraint(weekdays=frozenset({3, 2, 1}))
+        self.assertEqual(specs.dumps_constraints((a,)), specs.dumps_constraints((b,)))
+
+    def test_stored_values_that_make_no_sense_are_value_errors(self):
+        amount = {"kind": "amount", "minimum": "1", "maximum": None, "direction": "any"}
+        date_limit = {"kind": "date", "weekdays": [], "days_of_month": [], "start": None, "end": None}
+        broken = [
+            "{oops", "{}", '"text"', "[5]", "[{}]",
+            json.dumps([{"kind": "weather"}]),
+            json.dumps([{"kind": "amount"}]),
+            json.dumps([{**amount, "minimum": "abc"}]),
+            json.dumps([{**amount, "maximum": "0.5"}]),
+            json.dumps([{**amount, "direction": "sideways"}]),
+            json.dumps([{**date_limit, "start": "yesterday"}]),
+            json.dumps([{**date_limit, "weekdays": [9]}]),
+            json.dumps([date_limit]),                     # a date limit that limits nothing
+        ]
+        self.assertEqual((AmountConstraint(Decimal(1)),), specs.loads_constraints(json.dumps([amount])))   # the base case is sound
+        for text in broken:
+            with self.subTest(text), self.assertRaises(ValueError):
+                specs.loads_constraints(text)
+
+    def test_a_limit_is_refused_where_a_spec_belongs(self):
+        """Limits are not specs: stored in the spec column, or inside a combination, they are an unknown kind."""
+        amount = {"kind": "amount", "minimum": "1", "maximum": None, "direction": "any"}
+        for data in (amount, {"kind": "all_of", "specs": [amount]}, {"kind": "not", "spec": amount}):
+            with self.subTest(data), self.assertRaises(ValueError):
+                specs.loads(json.dumps(data))
+
+    def test_a_limit_of_an_unknown_type_cannot_be_stored(self):
+        with self.assertRaises(TypeError):
+            specs.dumps_constraints((object(),))      # type: ignore[arg-type]
 
 
 class TestTableRegistry(TestCase):

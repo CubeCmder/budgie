@@ -28,11 +28,11 @@ from typing import Optional
 
 from budgie.categorization import Categorization, CategorizationSource, OverridePolicy
 from budgie.errors import StalePlanError
-from budgie.ids import CategoryId, TransactionId
+from budgie.ids import CategoryId, RuleId, TransactionId
 from budgie.progress import ProgressCallback, report as report_progress
 from budgie.matching import (
-    BATCH_MIN_CUTOFF, KeywordScores, Matcher, Probe, compile_rule, describe, errors, is_exact, is_text_only,
-    keywords_of,
+    BATCH_MIN_CUTOFF, Check, KeywordScores, Matcher, Probe, compile_limits, compile_rule_text, describe_rule, errors,
+    is_exact, is_text_only, keywords_of,
 )
 from budgie.records.categories import CategoryLevel, CategoryRecord
 from budgie.records.rules import RuleRecord
@@ -89,7 +89,7 @@ class Candidate:
             target_id=self.category.id,
             source=self.source,
             confidence=self.confidence,
-            matched_pattern=describe(self.rule.spec),
+            matched_pattern=describe_rule(self.rule),
             matched_rule_id=self.rule.id,
         )
 
@@ -258,7 +258,7 @@ def _eligible(state: LedgerState, minimum: float, scores: Optional[KeywordScores
     result = []
     for rule in state.rules.values():
         category = state.categories.get(rule.category_id)
-        matcher = compile_rule(rule, minimum, scores) if category is not None else None
+        matcher = compile_rule_text(rule, minimum, scores) if category is not None else None
         if matcher is not None and category is not None:
             result.append((matcher, rule, category, is_exact(rule.spec)))
     return result
@@ -269,8 +269,36 @@ def _rank(candidate: Candidate) -> tuple[tuple[float, ...], str]:
     return (tuple(-part for part in candidate.sort_key), str(candidate.rule.id))
 
 
+def _limits_of(eligible: list[_Eligible]) -> dict[RuleId, Check]:
+    """The amount and date tests of the rules that have limits, by rule id; rules without limits are left out."""
+    tests = ((rule.id, compile_limits(rule.constraints)) for _, rule, _, _ in eligible)
+    return {rule_id: test for rule_id, test in tests if test is not None}
+
+
+def _within_limits(found: list[Candidate], transaction: TransactionRecord, limits: dict[RuleId, Check]) -> list[Candidate]:
+    """The candidates whose rule limits the transaction passes. The order is kept, because the rank ignores limits.
+
+    Parameters
+    ----------
+    found : list[Candidate]
+        The rules whose text matched, best first. Not changed: it may be shared by transactions with the same text.
+    transaction : TransactionRecord
+        The transaction to test.
+    limits : dict[RuleId, Check]
+        The tests of the rules that have limits (see ``_limits_of``).
+
+    Returns
+    -------
+    list[Candidate]
+        ``found`` itself when no rule has limits, otherwise a new list without the candidates that failed.
+    """
+    if not limits:
+        return found
+    return [c for c in found if c.rule.id not in limits or limits[c.rule.id](transaction)]
+
+
 def _candidates(transaction: TransactionRecord, eligible: list[_Eligible]) -> list[Candidate]:
-    """Every eligible rule that matches a transaction, best first."""
+    """Every eligible rule whose text matches a transaction, best first. Limits are tested by ``_within_limits``."""
     probe = Probe.of(transaction)  # lower-case text is made once, not once per rule
     found = []
     for matcher, rule, category, exact in eligible:
@@ -302,7 +330,9 @@ def explain(state: LedgerState, transaction_id: TransactionId) -> list[Candidate
     KeyError
         If the transaction does not exist.
     """
-    return _candidates(state.transactions[transaction_id], _eligible(state, 0.0))
+    transaction = state.transactions[transaction_id]
+    eligible = _eligible(state, 0.0)
+    return _within_limits(_candidates(transaction, eligible), transaction, _limits_of(eligible))
 
 
 def categorize(
@@ -363,8 +393,10 @@ def categorize(
 
     eligible = _eligible(state, minimum_confidence, _keyword_scores(state, scope, minimum_confidence))
     decisions: list[Decision] = []
+    limits = _limits_of(eligible)
     # Bank data repeats itself. While every rule looks only at the text, a description and merchant
-    # seen before has the same matches, so they are worked out once.
+    # seen before has the same text matches, so they are worked out once. The limits of a rule
+    # (amount, date) are tested afterwards, on the matches of each transaction.
     by_text: Optional[dict[tuple[str, str], list[Candidate]]] = (
         {} if all(is_text_only(rule.spec) for _, rule, _, _ in eligible) else None
     )
@@ -377,6 +409,7 @@ def categorize(
             if text not in by_text:
                 by_text[text] = _candidates(transaction, eligible)
             found = by_text[text]
+        found = _within_limits(found, transaction, limits)
         existing = state.categorizations.get(transaction.id)
         decisions.append(_decide(transaction.id, found, existing, policy))
         if position % PROGRESS_EVERY == 0 or position == len(scope):
@@ -392,7 +425,7 @@ def categorize(
         category = state.categories.get(rule.category_id)
         if rule.enabled and category is not None:
             for message in errors(rule.spec):
-                problems.append(f"{_category_path(state, category)}: {describe(rule.spec)} - {message}")
+                problems.append(f"{_category_path(state, category)}: {describe_rule(rule)} - {message}")
 
     report = _report(decisions, state, tuple(sorted(problems)), tuple(notes))
     return CategorizationRun(state, tuple(decisions), report, label or f"Categorize {len(decisions)} transactions")

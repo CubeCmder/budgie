@@ -7,6 +7,7 @@ from uuid import uuid4
 from budgie.interchange import Batch, Export, Import, Problem, StalePlanError, Verdict, plan_batch
 from budgie.interchange.formats.json_format import JsonCategoryFormat
 from budgie.interchange.subjects.categories import CategoryItem, CategorySubject
+from budgie.project import specs
 from budgie.records.categories import CategoryLevel
 from budgie.records.rules import AllOf, KeywordSpec, MatchField, RegexSpec, RuleBody
 from budgie.session import Session
@@ -16,8 +17,13 @@ REAL_FILE = Path(__file__).resolve().parents[1] / "dev_files" / "categories.json
 
 def item(path, description="", keys=(), regex=()):
     """A category node whose patterns and keywords become plain rules, as the JSON file does."""
-    rules = (*(RuleBody(RegexSpec(p)) for p in regex), *(RuleBody(KeywordSpec(k)) for k in keys))
+    rules = (*(RuleBody(KeywordSpec(k)) for k in keys), *(RuleBody(RegexSpec(p)) for p in regex))      # the order of an export
     return CategoryItem(path, description, rules)
+
+
+def rules_json(regex=(), keys=()):
+    """The ``rules`` list of a category file holding these plain patterns and keywords."""
+    return [{"spec": specs.to_data(spec)} for spec in (*map(KeywordSpec, keys), *map(RegexSpec, regex))]
 
 
 SMALL = [
@@ -63,7 +69,7 @@ class TestBuild(TestCase):
     def test_content_is_carried(self):
         entry = CategorySubject().build_all(LedgerState(), SMALL)[2]
         self.assertEqual(("Groceries", "Supermarkets"), (entry.record.name, entry.record.description))
-        self.assertEqual([RegexSpec("GROCER"), KeywordSpec("grocery")], [rule.spec for rule in entry.rules])
+        self.assertEqual([KeywordSpec("grocery"), RegexSpec("GROCER")], [rule.spec for rule in entry.rules])
         self.assertEqual({entry.record.id}, {rule.category_id for rule in entry.rules})
 
     def test_a_child_before_its_parent_is_refused(self):
@@ -181,11 +187,11 @@ class TestJsonRead(TestCase):
 
     def test_nested_tree_becomes_items_parents_first(self):
         batch = self.read({"Expense": {"subs": {"Food": {"description": "Eating", "subs": {
-            "Groceries": {"description": "Shops", "regex": ["GROCER"], "keys": ["grocery"]}}}}}, "Income": {}})
+            "Groceries": {"description": "Shops", "rules": rules_json(["GROCER"], ["grocery"])}}}}}, "Income": {}})
         self.assertEqual([("Expense",), ("Expense", "Food"), ("Expense", "Food", "Groceries"), ("Income",)],
                          [i.path for i in batch.items])
         self.assertEqual("Shops", batch.items[2].description)
-        self.assertEqual((RuleBody(RegexSpec("GROCER")), RuleBody(KeywordSpec("grocery"))), batch.items[2].rules)
+        self.assertEqual((RuleBody(KeywordSpec("grocery")), RuleBody(RegexSpec("GROCER"))), batch.items[2].rules)
         self.assertEqual(((), ()), (batch.problems, batch.notes))
 
     def test_origins_are_node_paths(self):
@@ -200,12 +206,11 @@ class TestJsonRead(TestCase):
     def test_a_bad_node_is_a_problem_and_its_children_are_skipped(self):
         cases = {
             "not an object": ({"A": 5}, "A", None),
-            "keys not a list": ({"A": {"keys": "x"}}, "A", "keys"),
-            "keys not text": ({"A": {"keys": [1]}}, "A", "keys"),
-            "regex not a list": ({"A": {"regex": {"x": 1}}}, "A", "regex"),
+            "rules not a list": ({"A": {"rules": "x"}}, "A", "rules"),
+            "rule not an object": ({"A": {"rules": [1]}}, "A", "rules"),
             "description not text": ({"A": {"description": 3}}, "A", "description"),
             "subs not an object": ({"A": {"subs": []}}, "A", "subs"),
-            "broken regex": ({"A": {"regex": ["ok", "("]}}, "A", "regex"),
+            "broken regex": ({"A": {"rules": rules_json(["ok", "("])}}, "A", "rules"),
             "blank name": ({" ": {}}, " ", None),
         }
         for label, (data, where, field) in cases.items():
@@ -215,7 +220,7 @@ class TestJsonRead(TestCase):
                 self.assertEqual([(where, field)], [(p.where, p.field) for p in batch.problems])
 
     def test_children_of_a_bad_node_are_not_read(self):
-        batch = self.read({"A": {"keys": "x", "subs": {"B": {}}}, "C": {}})
+        batch = self.read({"A": {"rules": "x", "subs": {"B": {}}}, "C": {}})
         self.assertEqual([("C",)], [i.path for i in batch.items])
         self.assertEqual(1, len(batch.problems))
 
@@ -271,7 +276,7 @@ class TestJsonWrite(TestCase):
     def test_items_become_a_nested_tree(self):
         self.assertEqual({
             "Expense": {"subs": {"Food": {"description": "Eating", "subs": {
-                "Groceries": {"description": "Supermarkets", "regex": ["GROCER"], "keys": ["grocery"]}}}}},
+                "Groceries": {"description": "Supermarkets", "rules": rules_json(["GROCER"], ["grocery"])}}}}},
             "Income": {},
         }, self.written(SMALL))
 
@@ -281,7 +286,7 @@ class TestJsonWrite(TestCase):
     def test_fields_are_written_in_a_fixed_order(self):
         self.written([item(("A",), "d", ("k",), ("r",)), item(("A", "B"))])
         data = json.loads(self.path.read_text(encoding="utf-8"), object_pairs_hook=lambda pairs: pairs)
-        self.assertEqual(["description", "regex", "keys", "subs"], [key for key, _ in data[0][1]])
+        self.assertEqual(["description", "rules", "subs"], [key for key, _ in data[0][1]])
 
     def test_a_missing_parent_is_written_as_an_empty_node(self):
         self.assertEqual({"A": {"subs": {"B": {"description": "x"}}}}, self.written([item(("A", "B"), "x")]))
@@ -291,9 +296,9 @@ class TestJsonWrite(TestCase):
         self.assertIn("Catégorie", self.path.read_text(encoding="utf-8"))
 
     def test_an_existing_file_is_replaced(self):
-        self.path.write_text("old" * 100, encoding="utf-8")
+        self.path.write_text("stale" * 100, encoding="utf-8")
         self.written(SMALL)
-        self.assertNotIn("old", self.path.read_text(encoding="utf-8"))
+        self.assertNotIn("stale", self.path.read_text(encoding="utf-8"))
 
 
 class TestImportExportCycle(TestCase):
@@ -376,13 +381,12 @@ class TestRealCategoryFile(TestCase):
 
     @classmethod
     def canonical(cls, level):
-        """The tree with empty fields dropped and pattern lists sorted: their order carries no meaning."""
+        """The tree with empty fields dropped and rule lists sorted: their order carries no meaning."""
         result = {}
         for name, node in level.items():
             entry = {field: value for field, value in node.items() if value and field != "subs"}
-            for field in ("regex", "keys"):
-                if field in entry:
-                    entry[field] = sorted(entry[field])
+            if "rules" in entry:
+                entry["rules"] = sorted(entry["rules"], key=json.dumps)
             if node.get("subs"):
                 entry["subs"] = cls.canonical(node["subs"])
             result[name] = entry
@@ -397,9 +401,9 @@ class TestRealCategoryFile(TestCase):
 
     def test_the_helper_drops_empty_fields_at_every_level(self):
         """Guards ``without_empty_fields``, which the export comparison relies on."""
-        tree = {"A": {"description": "", "regex": [], "keys": ["k"], "subs": {"B": {"regex": [], "subs": {}}}}}
+        tree = {"A": {"description": "", "rules": rules_json(keys=["k"]), "subs": {"B": {"rules": [], "subs": {}}}}}
         self.assertNotEqual(tree, self.without_empty_fields(tree))
-        self.assertEqual({"A": {"keys": ["k"], "subs": {"B": {}}}}, self.without_empty_fields(tree))
+        self.assertEqual({"A": {"rules": rules_json(keys=["k"]), "subs": {"B": {}}}}, self.without_empty_fields(tree))
 
 
 class TestCategoryRules(TestCase):
@@ -444,7 +448,7 @@ class TestCategoryRules(TestCase):
         def count(level):
             nonlocal file_rules
             for node in level.values():
-                file_rules += len(node.get("regex", [])) + len(node.get("keys", []))
+                file_rules += len(node.get("rules", []))
                 count(node.get("subs", {}))
         count(json.loads(REAL_FILE.read_text(encoding="utf-8")))
         state = LedgerState()
@@ -464,9 +468,9 @@ class TestCategoryRules(TestCase):
         state = import_items(LedgerState(), [item(("A",), "", ("zeta", "alpha"), ("B", "A"))])
         Export(CategorySubject(), JsonCategoryFormat()).run(state, self.sink)
         node = json.loads(self.sink.read_text(encoding="utf-8"))["A"]
-        self.assertEqual((["A", "B"], ["alpha", "zeta"]), (node["regex"], node["keys"]))
+        self.assertEqual(rules_json(["A", "B"], ["alpha", "zeta"]), node["rules"])
 
-    def test_rules_the_file_cannot_hold_are_left_out_and_reported(self):
+    def test_rules_with_every_setting_are_written_and_read_back(self):
         state = import_items(LedgerState(), [item(("A",), "", (), ("PLAIN",))])
         target = self.category_id(state, ("A",))
         richer = [
@@ -479,9 +483,12 @@ class TestCategoryRules(TestCase):
         ]
         state = state.with_rules([body.to_record(uuid4(), target) for body in richer])
         result = Export(CategorySubject(), JsonCategoryFormat()).run(state, self.sink)
-        self.assertEqual(6, len(result.notes))
-        self.assertTrue(all(note.startswith("A: the rule") for note in result.notes))
-        self.assertEqual({"regex": ["PLAIN"]}, json.loads(self.sink.read_text(encoding="utf-8"))["A"])
+        self.assertEqual((), result.notes)
+        written = json.loads(self.sink.read_text(encoding="utf-8"))["A"]
+        self.assertEqual(7, len(written["rules"]))
+        read_back = JsonCategoryFormat().read(self.sink).items[0].rules
+        self.assertCountEqual([RegexSpec("PLAIN"), *(body.spec for body in richer)], [body.spec for body in read_back])
+        self.assertCountEqual([RuleBody(RegexSpec("PLAIN")), *richer], read_back)
 
     def test_exporting_with_everything_expressible_has_no_notes(self):
         state = import_items(LedgerState(), SMALL)
