@@ -39,6 +39,13 @@ class Precision(str, Enum):
 _PRECISION = {CategoryLevel.One: Precision.TYPE, CategoryLevel.Two: Precision.CATEGORY, CategoryLevel.Three: Precision.SUBCATEGORY}
 
 
+class Origin(str, Enum):
+    """Who filed a transaction: the rules, a person (or an import), or nobody."""
+    AUTO = "auto"
+    MANUAL = "manual"
+    NONE = "uncat"
+
+
 class Status(str, Enum):
     """The review classes of a transaction. A transaction can have more than one (see ``Entry.statuses``)."""
     AUTO = "auto"
@@ -183,6 +190,20 @@ class Entry:
         return frozenset({Status.AUTO})
 
     @property
+    def origin(self) -> Origin:
+        """Who filed the transaction. Manual covers hand-made and imported categorizations."""
+        if self.categorization is None:
+            return Origin.NONE
+        return Origin.MANUAL if self.categorization.source.is_manual else Origin.AUTO
+
+    @property
+    def flow(self) -> CategoryType:
+        """The cash-flow bucket: the type of its category, or by its sign when it is not filed (zero is income)."""
+        if self.cat_type is not None:
+            return self.cat_type
+        return CategoryType.Income if self.txn.amount >= 0 else CategoryType.Expense
+
+    @property
     def needs_review(self) -> bool:
         """Whether the transaction is classed as needing review."""
         return Status.REVIEW in self.statuses
@@ -246,4 +267,4 @@ def build_entries(state: LedgerState) -> list[Entry]:
     return rows
 
 
-__all__ = ["CategoryGroup", "CategoryKey", "CategoryView", "Entry", "Precision", "REVIEW_BELOW", "Status", "build_entries"]
+__all__ = ["CategoryGroup", "CategoryKey", "CategoryView", "Entry", "Origin", "Precision", "REVIEW_BELOW", "Status", "build_entries"]

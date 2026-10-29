@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Optional
 
+from budgie.analysis.aggregate import Period
+from budgie.analysis.measures import FlowTotals, flow_totals
 from budgie.gui.logic import dashboard_data as data
 from budgie.analysis.entries import Entry
 from budgie.ledger.grouping import hidden_transactions
@@ -59,7 +61,7 @@ class GroupSummary:
 
     group: GroupRecord
     rows: tuple[Entry, ...]
-    totals: data.FlowTotals
+    totals: FlowTotals
     first: Optional[date]
     last: Optional[date]
     months: list[tuple[str, tuple[float, float, float]]]
@@ -95,9 +97,9 @@ def summarize(group: GroupRecord, rows: list[Entry], members: frozenset[Transact
     mine = sorted((r for r in rows if r.txn.id in members), key=lambda r: (r.txn.date, str(r.txn.id)), reverse=True)
     dates = [r.txn.date.date() for r in mine]
     return GroupSummary(
-        group, tuple(mine), data.flow_totals(mine),
+        group, tuple(mine), flow_totals(mine),
         min(dates) if dates else None, max(dates) if dates else None,
-        data.periodize(mine, "monthly"),
+        data.periodize(mine, Period.MONTH.value),
     )
 
 

@@ -17,6 +17,7 @@ from typing import Optional, Protocol
 
 from budgie.analysis.entries import CategoryKey, Entry, Status
 from budgie.ledger.ids import AccountId, PersonId
+from budgie.ledger.records.categories import CategoryType
 
 
 class Criterion(Protocol):
@@ -101,6 +102,26 @@ class InCategories:
 
 
 @dataclass(frozen=True)
+class UnderCategory:
+    """The transaction is filed in a bucket or below it (``Entry.category_key``): a subcategory counts as its category."""
+
+    key: CategoryKey
+
+    def matches(self, entry: Entry) -> bool:
+        return entry.category_key == self.key
+
+
+@dataclass(frozen=True)
+class InFlow:
+    """The transaction's cash-flow bucket (``Entry.flow``) is this type."""
+
+    flow: CategoryType
+
+    def matches(self, entry: Entry) -> bool:
+        return entry.flow == self.flow
+
+
+@dataclass(frozen=True)
 class Scope:
     """Criteria that an entry must all meet. The empty scope lets every entry through.
 
@@ -126,6 +147,6 @@ class Scope:
 
 
 __all__ = [
-    "AmountBetween", "Criterion", "DateRange", "HasStatus", "InAccounts", "InCategories", "OwnedBy",
-    "Scope", "TextContains",
+    "AmountBetween", "Criterion", "DateRange", "HasStatus", "InAccounts", "InCategories", "InFlow", "OwnedBy",
+    "Scope", "TextContains", "UnderCategory",
 ]

@@ -15,8 +15,9 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from decimal import Decimal
 from heapq import nlargest
-from typing import Optional
+from typing import Optional, Union
 
 from PyQt5.QtWidgets import (
     QWidget,
@@ -39,6 +40,7 @@ from PyQt5.QtCore import (
 )
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 
+from budgie.analysis import measures
 from budgie.gui.logic import dashboard_data as data
 from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.menus import ShadowLessQMenu
@@ -60,7 +62,7 @@ from budgie.ledger.state import LedgerState
 
 # ── Formatting ─────────────────────────────────────────────────────────────────
 
-def _fmt_money(value: float, signed: bool = False) -> str:
+def _fmt_money(value: Union[float, Decimal], signed: bool = False) -> str:
     """Format a dollar amount; ``signed`` prefixes +/− on non-zero values."""
     prefix = ""
     if signed and round(value, 2) != 0:
@@ -1391,14 +1393,14 @@ class DashboardPage(QWidget):
         if self._state is None:
             self._subtitle.setText("No project open")
             return
-        total, pct = data.categorized_share(self._visible)
+        total, pct = measures.categorized_share(self._visible)
         text = f"{total} transactions · {pct:.0f}% categorized"
         if self._left_out:
             text += f" · {self._left_out} in hidden groups left out"
         self._subtitle.setText(text)
 
     def _update_stats(self) -> None:
-        totals = data.flow_totals(self._visible)
+        totals = measures.flow_totals(self._visible)
         sums, counts = totals.sums, totals.counts
         accounts = {r.account.name for r in self._visible}
 
@@ -1422,10 +1424,11 @@ class DashboardPage(QWidget):
 
     def _update_top_categories(self) -> None:
         """Rank expense magnitudes rolled up to category granularity."""
-        self._top_list.set_data(data.top_expense_categories(self._visible, self._top_n))
+        top = data.top_expense_categories(self._visible, self._top_n, self._view) if self._view is not None else []
+        self._top_list.set_data(top)
 
     def _update_health(self) -> None:
-        result = data.health(self._visible)
+        result = measures.health(self._visible)
         self._health.set_data(result.counts, len(self._visible), result.unmatched)
 
     # =========================================================================
