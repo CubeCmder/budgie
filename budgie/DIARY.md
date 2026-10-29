@@ -95,14 +95,14 @@ Each feature and each issue is an entry. An entry has these fields:
 ## 3. Horizon
 
 ### Now
-- F-011, F-040, F-060.
+- F-040.
 
 ### Next
 - F-059, F-058, F-020, F-033, F-046, F-055.
 
 ### Later
-- F-001, F-002, F-003, F-004, F-005, F-006, F-008, F-012, F-021, F-022, F-031, F-032.
-- F-041, F-042, F-043, F-044, F-045, F-047, F-048, F-050, F-051, F-052, F-053, F-054, F-056.
+- F-001, F-002, F-003, F-004, F-005, F-006, F-008, F-012, F-021, F-022, F-031.
+- F-041, F-042, F-043, F-044, F-045, F-047, F-050, F-051, F-052, F-053, F-054, F-056.
 - F-061, F-062, F-063, F-064, F-065, F-066, F-067, F-068.
 
 ---
@@ -163,10 +163,10 @@ The workbook needs Excel 365 for `XLOOKUP`. No test computed the formulas. The p
 A path such as `Food > Groceries` is the identity of a category.
 The rules of a category travel with it. See F-030 for the rules.
 
-**F-011 Update known categories from a file** — Future — 2026-10-23
-An import does not change a known category now. The report says when the file is different.
-The user will choose which known categories the file overwrites.
-This will extend `Verdict`.
+**F-011 Update known categories from a file** — Done — 2026-10-25
+`plan_sync` in `budgie/interchange/category_sync.py` brings the known categories up to date with a file.
+It adds the missing rules and takes a changed description. It removes the rules that the file lacks only when the user asks.
+The result is one change with a preview and one undo. The import dialog of the Categories page offers it.
 
 **F-012 Check the category type names** — Future — 2026-10-23
 The first level of the tree must be Income, Savings, Expense, or Transfer.
@@ -181,17 +181,19 @@ It returns a change for the session, with a report, a preview, and one undo.
 It keeps the old ranking, `OverridePolicy`, and the sign fallback. See I-016 for the differences.
 
 **F-031 More rule kinds** — Future — 2026-10-23
-The old code has Amount, Date, and Account rules. The new model does not have them.
-An Account rule that names a deleted account will never match.
+The old code has Amount, Date, and Account rules. The new model has amount and date limits (F-069).
+An Account rule will follow with F-062. An Account rule that names a deleted account will never match.
 
-**F-032 Richer rule file** — Future — 2026-10-23
-The JSON category file holds plain patterns and keywords only.
-Other rules need a richer format. See I-011.
+**F-032 Richer rule file** — Done — 2026-10-28
+The JSON category file holds every rule in a `rules` list.
+An entry has a `spec`. It can also have `confidence`, `priority`, `enabled`, and `constraints`.
+A file read returns the rules that a file write saved. No rule is lost. See I-011.
 
 **F-033 Rule editing through the nodes** — Future — 2026-10-23
 A category node will list its rules.
 The user will add, change, move, and delete a rule.
 Each action will be a change with a preview.
+The Categories page already edits rules through changes in `category_ops.py`.
 
 **F-034 Faster categorization** — Done — 2026-10-23
 The engine scores keywords in one batch with `numpy` and `cdist`.
@@ -202,7 +204,7 @@ Numba was tested. It gave the same scores but was slower than `cdist` and needs 
 **F-069 Amount and date limits for rules** — Done — 2026-10-27
 A rule can have limits on the amount and the date of a transaction.
 The limits are a field of the rule, beside its text spec, so a rule of limits alone cannot exist.
-The JSON category file cannot hold these rules (see I-011).
+The JSON category file holds these rules too (see F-032).
 A limit on the account or the person will follow.
 
 ### 4.4 Quality and structure
@@ -223,7 +225,7 @@ It takes about 36 ms for 50 000 transactions.
 The diff will use the deltas of the change instead.
 
 **F-023 Link table** — Done — 2026-10-23
-`budgie/links.py` lists each reference between stores once.
+`budgie/ledger/links.py` lists each reference between stores once.
 The state reads it to check writes and to follow deletes.
 A new connection is one entry. Tests lock the old behavior and the new one.
 
@@ -231,7 +233,7 @@ A new connection is one entry. Tests lock the old behavior and the new one.
 
 **F-040 Desktop app port** — Active — 2026-10-24
 The app is in `budgie/gui/`. It keeps the look of the old app.
-The Dashboard, Transactions, Accounts and Persons, Categories, and Import pages are done.
+The Dashboard, Transactions, Accounts and Persons, Categories, Groups, and Import pages are done.
 The Export page is still a placeholder. See F-046.
 A page holds no data. It draws from `projects.state` and changes it with `projects.apply`.
 
@@ -268,10 +270,10 @@ It will use `ExcelReport` and `Export`. See F-009.
 The app will propose pairs of transfers between accounts.
 The user will confirm each pair before the app creates it. This depends on F-004.
 
-**F-048 History panel and undo message** — Future — 2026-10-24
-After a change, a short message will name it and offer an undo.
-A panel will list the labeled changes of the session.
-The data exists now: the session keeps a label for each change.
+**F-048 History panel and undo message** — Done — 2026-10-25
+The session keeps a label for each change. After a change, a short note names it and offers an undo.
+The History popup (Ctrl+H) lists the commits and jumps to any of them in one step.
+The sidebar has undo and redo buttons with drop-down lists.
 
 **F-049 Task manager for background work** — Done — 2026-10-24
 `TaskManager` in `budgie/gui/tasks.py` runs long work in worker threads.
@@ -306,7 +308,7 @@ A drop of several files will start one import for each file.
 An automatic categorization will keep a fingerprint of the rule set it came from.
 The fingerprint is a hash of each rule and of the level of each category. Manual and imported categorizations have none.
 The app will compare it with the current rule set. A difference means the result may be out of date.
-The dashboard and the Categories page will show the count and open the preview of a new run. This needs schema version 3.
+The dashboard and the Categories page will show the count and open the preview of a new run. This needs a new schema version.
 
 **F-056 Separate store for automatic categorizations** — Future — 2026-10-24
 Automatic results will move to their own store with their fingerprint. Manual and imported results stay in `categorizations`.
@@ -358,7 +360,7 @@ The list can be out of date after a rule change. See F-055.
 
 ### 4.6 Groups
 
-**F-060 Groups** — Active — 2026-10-25
+**F-060 Groups** — Done — 2026-10-25
 A group is a named set of transactions, for example the costs of a condo.
 A transaction can be in many groups. A group changes nothing in its transactions.
 The user picks the transactions by hand. A group can stay out of the totals of the dashboard.
@@ -369,10 +371,10 @@ A rule will put transactions in a group. It uses the same specs and the same mat
 A transaction can match many groups, so the engine does not rank the rules.
 A rule never removes a membership that the user made by hand. This depends on F-060.
 
-**F-062 Rule specs for date, account, and amount** — Future — 2026-10-25
-A rule spec will match the date, the account, or the amount of a transaction.
-The specs work with `AllOf`, `AnyOf`, and `Not`. Category rules can use them too.
-F-063 needs them.
+**F-062 Account limit for rules** — Future — 2026-10-25
+A rule will have a limit on the account or the person of a transaction.
+The amount and date limits exist (F-069). They are a field of the rule, not specs.
+F-063 needs the account limit.
 
 **F-063 Statements as groups** — Future — 2026-10-25
 A statement is a group that a period and an account define.
@@ -405,12 +407,12 @@ The state does not check that `external_id` is unique in an account.
 The desktop app always imports through a plan, so it is not affected.
 
 **I-004 Id types are not separate for the type checker** — Open — 2026-10-23
-`budgie/ids.py` uses `Annotated`. The type checker sees all ids as `UUID`.
+`budgie/ledger/ids.py` uses `Annotated`. The type checker sees all ids as `UUID`.
 It does not find an `AccountId` used in place of a `PersonId`.
 The change was necessary because `NewType` failed on Python 3.14.
 
 **I-005 Old text in the `ids.py` docstring** — Open — 2026-10-23
-The docstring of `budgie/ids.py` still describes `NewType`.
+The docstring of `budgie/ledger/ids.py` still describes `NewType`.
 It says to create an id with `AccountId(uuid4())`. This call fails now.
 
 **I-006 Dead code in `memo.py`** — Open — 2026-10-23
@@ -435,9 +437,9 @@ A `Plan` now keeps its base state. A `Resolution` raises `StalePlanError` for an
 The script has not changed since 2026-10-09.
 Update the script, or delete it.
 
-**I-011 The JSON file cannot hold all rules** — Accepted — 2026-10-23
-The file holds plain patterns and keywords only.
-An export leaves out any other rule and lists a note for each one. See F-032.
+**I-011 The JSON file cannot hold all rules** — Closed — 2026-10-28
+The file once held plain patterns and keywords only.
+It now holds every rule in a `rules` list. An export leaves out no rule. See F-032.
 
 **I-012 Detached rules stay** — Accepted — 2026-10-23
 A rule stays when its category is deleted. The engine ignores it.
@@ -470,6 +472,6 @@ The app now runs it as a task (F-049). Large imports and the report still run on
 The label "Accounts Persons" lost its `&` mnemonic character. Some scroll areas have a gray background.
 The port kept both faults to keep the look identical to the old app.
 
-**I-019 Old names in the scripts** — Open — 2026-10-24
-Some files in `scripts/` and `.claude/settings.local.json` still use the name `budgeter`.
-Update them, or delete the files that nothing uses.
+**I-019 Old names in the scripts** — Closed — 2026-10-29
+The `scripts/` directory and `.claude/settings.local.json` are not in the repository now.
+Only a comment in `budgie/gui/style.py` names the old program `budgeter`. It points to the old theme file.
