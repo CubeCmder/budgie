@@ -1,5 +1,5 @@
 """
-budgie/gui/categories_page.py
+budgie/gui/pages/categories_page.py
 
 Categories master-detail view (§4 of the design spec).
 
@@ -43,9 +43,9 @@ from PyQt5.QtWidgets import (
 )
 
 from budgie.gui.app import BudgieApp
-from budgie.gui.category_ops import add_category, rule_matches, rule_tag, sibling_name_taken
-from budgie.gui.menus import ShadowLessQMenu
-from budgie.gui.rows import CategoryGroup, CategoryView, Row, build_rows
+from budgie.gui.logic.category_ops import add_category, rule_matches, rule_tag, sibling_name_taken
+from budgie.gui.widgets.menus import ShadowLessQMenu
+from budgie.gui.logic.rows import CategoryGroup, CategoryView, Row, build_rows
 from budgie.gui.style import painted_icon
 from budgie.ledger.ids import CategoryId
 from budgie.interchange.category_sync import CategorySync, plan_sync
@@ -54,7 +54,7 @@ from budgie.matching.matcher import describe, describe_rule, errors
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
 from budgie.ledger.records.rules import KeywordSpec, RegexSpec, RuleRecord
 from budgie.ledger.state import LedgerState
-from budgie.gui.dialog_buttons import make_default
+from budgie.gui.widgets.dialog_buttons import make_default
 
 _MONO = "Consolas"
 
@@ -1101,7 +1101,7 @@ class CategoriesPage(QWidget):
     def _add_composite_rule(self, category: CategoryRecord) -> None:
         """Open the form dialog for a composite rule and attach the result."""
         # Imported here to keep page start-up light.
-        from budgie.gui.rule_editor import RuleEditorDialog
+        from budgie.gui.dialogs.rule_editor import RuleEditorDialog
         dialog = RuleEditorDialog(parent=self.window())
         if dialog.exec_() != QDialog.Accepted:
             return
@@ -1378,7 +1378,7 @@ class CategoriesPage(QWidget):
         """Preview, then apply, a categorization run with the current rules (manual ones are kept)."""
         if self._state is None:
             return
-        from budgie.gui.categorize_preview import auto_categorize
+        from budgie.gui.dialogs.categorize_preview import auto_categorize
         def applied(changed: int) -> None:
             base = self._subtitle.text().split("  —")[0]
             self._subtitle.setText(f"{base}  — re-categorized {changed}")

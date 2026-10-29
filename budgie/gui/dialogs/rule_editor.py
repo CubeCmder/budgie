@@ -1,5 +1,5 @@
 """
-budgie/gui/rule_editor.py
+budgie/gui/dialogs/rule_editor.py
 
 Form dialog for creating a composite match rule: all-of / any-of with optional per-condition
 negation, which also produces plain ``Not`` exclusions.
@@ -32,10 +32,10 @@ from PyQt5.QtWidgets import (
 )
 
 from budgie.gui.app import BudgieApp
-from budgie.gui.category_ops import Condition, parse_days_of_month, spec_from_conditions
+from budgie.gui.logic.category_ops import Condition, parse_days_of_month, spec_from_conditions
 from budgie.gui.style import painted_icon
 from budgie.ledger.records.rules import AmountConstraint, Constraint, DateConstraint, Direction, RuleBody
-from budgie.gui.dialog_buttons import make_default
+from budgie.gui.widgets.dialog_buttons import make_default
 
 
 class LimitsForm(QWidget):

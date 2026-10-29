@@ -5,11 +5,11 @@ from unittest import TestCase
 from uuid import uuid4
 
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
-from budgie.gui.dashboard_data import (
+from budgie.gui.logic.dashboard_data import (
     MAX_PERIODS, SliceData, categorized_share, drilled_slices, flow_bucket, flow_totals, fold_small, health,
     next_period, period_key, period_label, periodize, root_slices, top_expense_categories,
 )
-from budgie.gui.rows import CategoryView, build_rows
+from budgie.gui.logic.rows import CategoryView, build_rows
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
 from budgie.ledger.records.transaction import TransactionRecord

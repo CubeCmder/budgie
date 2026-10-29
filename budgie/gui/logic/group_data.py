@@ -1,5 +1,5 @@
 """
-budgie/gui/group_data.py
+budgie/gui/logic/group_data.py
 
 Every number on the Groups page and on the dashboard note about hidden groups, without any Qt.
 It reuses the dashboard's own arithmetic (``flow_totals``, ``periodize``), so a group's Income and
@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Optional
 
-from budgie.gui import dashboard_data as data
-from budgie.gui.rows import Row
+from budgie.gui.logic import dashboard_data as data
+from budgie.gui.logic.rows import Row
 from budgie.ledger.grouping import hidden_transactions
 from budgie.ledger.ids import GroupId, TransactionId
 from budgie.ledger.records.groups import GroupRecord

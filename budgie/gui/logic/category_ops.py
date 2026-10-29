@@ -1,5 +1,5 @@
 """
-budgie/gui/category_ops.py
+budgie/gui/logic/category_ops.py
 
 What the Categories page does to the ledger and asks of it, without any Qt: new categories, name
 checks, rule matches with their hit counts, and building a rule from the composite dialog.

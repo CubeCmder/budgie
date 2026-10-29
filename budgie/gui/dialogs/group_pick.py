@@ -1,5 +1,5 @@
 """
-budgie/gui/group_pick.py
+budgie/gui/dialogs/group_pick.py
 
 The window that picks transactions to add to a group from inside the Groups page: a searchable list of the
 transactions that are not in the group yet, newest first, with a check box on each.
@@ -24,8 +24,8 @@ from PyQt5.QtWidgets import (
 )
 
 from budgie.gui.app import BudgieApp
-from budgie.gui.dialog_buttons import make_default
-from budgie.gui.rows import Row
+from budgie.gui.widgets.dialog_buttons import make_default
+from budgie.gui.logic.rows import Row
 from budgie.ledger.ids import TransactionId
 
 #: The most rows the list draws at once; a search narrows it. Keeps a project of tens of thousands responsive.

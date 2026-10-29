@@ -1,5 +1,5 @@
 """
-budgie/gui/rows.py
+budgie/gui/logic/rows.py
 
 What the pages show, derived from a ledger state, without any Qt.
 

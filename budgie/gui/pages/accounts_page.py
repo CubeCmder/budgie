@@ -1,5 +1,5 @@
 """
-budgie/gui/accounts_page.py
+budgie/gui/pages/accounts_page.py
 
 Accounts & Persons combined view (§5 of the design spec).
 
@@ -35,13 +35,13 @@ from PyQt5.QtCore import Qt, QSize, pyqtSlot
 from PyQt5.QtGui import QPixmap, QPainter, QColor, QFont, QPen, QCursor
 
 from budgie.gui.app import BudgieApp
-from budgie.gui.menus import ShadowLessQMenu
+from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.gui.style import painted_icon
 from budgie.ledger.ids import AccountId, PersonId
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.state import LedgerState
-from budgie.gui.dialog_buttons import make_default
+from budgie.gui.widgets.dialog_buttons import make_default
 
 # Rotation used when creating persons, so avatars land on palette colors
 # instead of Person's random default.
@@ -834,7 +834,7 @@ class AccountsPage(QWidget):
                 "Create an account first — imported transactions need a home.",
             )
             return
-        from budgie.gui.import_wizard import ImportWizard
+        from budgie.gui.dialogs.import_wizard import ImportWizard
         ImportWizard(parent=self.window()).exec_()   # commits its own changes to the project
 
     def _edit(self, change: Callable[[LedgerState], LedgerState], label: str) -> None:

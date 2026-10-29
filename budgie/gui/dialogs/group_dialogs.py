@@ -1,5 +1,5 @@
 """
-budgie/gui/group_dialogs.py
+budgie/gui/dialogs/group_dialogs.py
 
 The small forms for groups: make one or edit one, and the colours new groups take in turn.
 """
@@ -21,7 +21,7 @@ from PyQt5.QtWidgets import (
 )
 
 from budgie.gui.app import BudgieApp
-from budgie.gui.dialog_buttons import make_default
+from budgie.gui.widgets.dialog_buttons import make_default
 from budgie.ledger.records.groups import GroupRecord
 
 

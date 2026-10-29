@@ -6,7 +6,7 @@ from unittest import TestCase
 from uuid import uuid4
 
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
-from budgie.gui.rows import REVIEW_BELOW, CategoryView, build_rows
+from budgie.gui.logic.rows import REVIEW_BELOW, CategoryView, build_rows
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
 from budgie.ledger.records.transaction import TransactionRecord

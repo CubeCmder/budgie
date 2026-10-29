@@ -1,5 +1,5 @@
 """
-budgie/gui/transparent.py
+budgie/gui/widgets/transparent.py
 
 Make a widget see-through without breaking its tooltip.
 

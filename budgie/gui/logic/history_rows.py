@@ -1,5 +1,5 @@
 """
-budgie/gui/history_rows.py
+budgie/gui/logic/history_rows.py
 
 What the history panel, the undo/redo drop-downs and the undo note say, with no Qt in it so it can be tested:
 rows built from a ``History``, relative times, and the wording of the note.

@@ -26,12 +26,12 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from budgie.gui.history_rows import step_note
-from budgie.gui.pages import _TOOLS, _VIEWS
+from budgie.gui.logic.history_rows import step_note
+from budgie.gui.views import _TOOLS, _VIEWS
 from budgie.gui.project_manager import ProjectManager
 from budgie.gui.tasks import TaskManager
-from budgie.gui.transparent import make_transparent
-from budgie.gui.unsaved import settle_unsaved
+from budgie.gui.widgets.transparent import make_transparent
+from budgie.gui.dialogs.unsaved import settle_unsaved
 from budgie.session.history import label_of
 from budgie.gui.style import ColorPalette, Icons, Sizing, Typography, build_stylesheet
 
@@ -180,15 +180,15 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         # Imported here: these modules resolve BudgieApp from this module,
         # so importing them at the top level would be circular.
-        from budgie.gui.history_widgets import UndoNote
-        from budgie.gui.sidebar import Sidebar
-        from budgie.gui.accounts_page import AccountsPage
-        from budgie.gui.import_wizard import ImportPage
+        from budgie.gui.widgets.history_widgets import UndoNote
+        from budgie.gui.widgets.sidebar import Sidebar
+        from budgie.gui.pages.accounts_page import AccountsPage
+        from budgie.gui.dialogs.import_wizard import ImportPage
         # Pages that are already ported; the others show a placeholder.
-        from budgie.gui.categories_page import CategoriesPage
-        from budgie.gui.dashboard_page import DashboardPage
-        from budgie.gui.groups_page import GroupsPage
-        from budgie.gui.transactions_page import TransactionsPage
+        from budgie.gui.pages.categories_page import CategoriesPage
+        from budgie.gui.pages.dashboard_page import DashboardPage
+        from budgie.gui.pages.groups_page import GroupsPage
+        from budgie.gui.pages.transactions_page import TransactionsPage
         self._page_factories: dict[str, type] = {
             "Dashboard": DashboardPage,
             "Transactions": TransactionsPage,

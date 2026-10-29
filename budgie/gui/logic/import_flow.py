@@ -1,5 +1,5 @@
 """
-budgie/gui/import_flow.py
+budgie/gui/logic/import_flow.py
 
 The logic behind the import wizard, without any Qt: read a statement under a column layout, plan it
 against the ledger, and describe the result row by row for the preview table.

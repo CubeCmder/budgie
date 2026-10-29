@@ -1,5 +1,5 @@
 """
-budgie/gui/category_filter_dialog.py
+budgie/gui/dialogs/category_filter_dialog.py
 
 The category filter window: every category as a tree (type, category, subcategory) with check boxes, counts,
 a search box and quick selections. It holds no data of its own: it is given the tree and the selected leaf
@@ -28,9 +28,9 @@ from PyQt5.QtWidgets import (
 )
 
 from budgie.gui.app import BudgieApp
-from budgie.gui.category_filter import CategoryNode, selected_count
-from budgie.gui.dialog_buttons import make_default
-from budgie.gui.menus import ShadowLessQMenu
+from budgie.gui.logic.category_filter import CategoryNode, selected_count
+from budgie.gui.widgets.dialog_buttons import make_default
+from budgie.gui.widgets.menus import ShadowLessQMenu
 
 
 class CategoryFilterDialog(QDialog):

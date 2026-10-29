@@ -4,7 +4,7 @@ from decimal import Decimal
 from unittest import TestCase
 from uuid import uuid4
 
-from budgie.gui.category_ops import (
+from budgie.gui.logic.category_ops import (
     Condition, add_category, rule_matches, rule_tag, sibling_name_taken, spec_from_conditions,
 )
 from budgie.ledger.records.account import AccountRecord, AccountType

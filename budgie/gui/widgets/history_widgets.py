@@ -1,5 +1,5 @@
 """
-budgie/gui/history_widgets.py
+budgie/gui/widgets/history_widgets.py
 
 The undo history on screen:
 
@@ -32,8 +32,8 @@ from PyQt5.QtWidgets import (
 )
 
 from budgie.gui.app import BudgieApp
-from budgie.gui.history_rows import HistoryRow, RowKind, history_rows, menu_rows
-from budgie.gui.menus import ShadowLessQMenu
+from budgie.gui.logic.history_rows import HistoryRow, RowKind, history_rows, menu_rows
+from budgie.gui.widgets.menus import ShadowLessQMenu
 
 
 def history_icon(kind: str, color: str, px: int = 16) -> QIcon:

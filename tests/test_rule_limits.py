@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from budgie.matching import categorizer as categorizer_module
 from budgie.matching.categorizer import categorize, explain
-from budgie.gui.category_ops import parse_days_of_month
+from budgie.gui.logic.category_ops import parse_days_of_month
 from budgie.interchange import Export, Import
 from budgie.interchange.category_sync import plan_sync
 from budgie.interchange.formats.json_format import JsonCategoryFormat

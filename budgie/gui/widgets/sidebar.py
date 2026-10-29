@@ -1,5 +1,5 @@
 """
-budgie/gui/sidebar.py
+budgie/gui/widgets/sidebar.py
 
 Dark navigation sidebar: project switcher on top, grouped nav items,
 collapse toggle pinned at the bottom.
@@ -40,8 +40,8 @@ from PyQt5.QtGui import (
 from budgie.gui.app import BudgieApp
 from budgie.gui.project_manager import FILE_FILTER, PROJECT_SUFFIX, ProjectManager
 from budgie.gui.style import painted_icon as _painted_icon
-from budgie.gui.transparent import make_transparent
-from budgie.gui.unsaved import settle_unsaved
+from budgie.gui.widgets.transparent import make_transparent
+from budgie.gui.dialogs.unsaved import settle_unsaved
 
 
 
@@ -710,13 +710,13 @@ class Sidebar(QWidget):
         outer.addWidget(nav_widget, stretch=1)
 
         # Undo, redo and the history list.
-        from budgie.gui.history_widgets import HistoryBar   # imported here for the same reason as TaskPill below
+        from budgie.gui.widgets.history_widgets import HistoryBar   # imported here for the same reason as TaskPill below
         outer.addWidget(_HRule())
         self.history_bar = HistoryBar()
         outer.addWidget(self.history_bar)
 
         # Running tasks: one line, hidden until the first task; the popup holds the full list.
-        from budgie.gui.task_widgets import TaskPill   # imported here: task_widgets imports app, like this module
+        from budgie.gui.widgets.task_widgets import TaskPill   # imported here: task_widgets imports app, like this module
         self._tasks_rule = _HRule()
         outer.addWidget(self._tasks_rule)
         self._tasks_pill = TaskPill(app.tasks)

@@ -5,10 +5,10 @@ from unittest import TestCase
 from uuid import uuid4
 
 from budgie.ledger.records.categorization import Categorization
-from budgie.gui.category_filter import (
+from budgie.gui.logic.category_filter import (
     all_leaf_keys, build_tree, expand_keys, selected_count, selection_summary,
 )
-from budgie.gui.rows import CategoryView, build_rows
+from budgie.gui.logic.rows import CategoryView, build_rows
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.transaction import TransactionRecord

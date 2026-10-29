@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from unittest import TestCase
 from uuid import uuid4
 
-from budgie.gui.history_rows import (
+from budgie.gui.logic.history_rows import (
     MENU_LIMIT, START_DETAIL, START_TITLE, RowKind, history_rows, menu_rows, relative_time, step_note,
 )
 from budgie.ledger.records.person import PersonRecord

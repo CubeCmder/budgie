@@ -1,5 +1,5 @@
 """
-budgie/gui/transactions_page.py
+budgie/gui/pages/transactions_page.py
 
 Transactions working view: animated filter panel, card list with
 multi-select and a context menu, sort/density toggles, auto-categorize.
@@ -47,25 +47,25 @@ from PyQt5.QtGui import QPixmap, QPainter, QColor, QFont, QFontMetrics, QCursor
 
 from budgie.ledger.records.categorization import Categorization
 from budgie.gui.app import BudgieApp
-from budgie.gui.category_picker import CategoryPicker
-from budgie.gui.group_dialogs import GroupDialog, name_taken, next_group_color
-from budgie.gui.menus import ShadowLessQMenu
+from budgie.gui.dialogs.category_picker import CategoryPicker
+from budgie.gui.dialogs.group_dialogs import GroupDialog, name_taken, next_group_color
+from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.ledger.grouping import add_to_group, create_group_with, remove_from_group
 from budgie.ledger.records.groups import GroupRecord
-from budgie.gui.rows import CategoryGroup, CategoryView, Row, build_rows
+from budgie.gui.logic.rows import CategoryGroup, CategoryView, Row, build_rows
 from budgie.gui.style import painted_icon
 from budgie.ledger.ids import CategoryId, TransactionId
 from budgie.ledger.records.account import AccountRecord
-from budgie.gui.category_filter import CategoryNode, all_leaf_keys, build_tree, expand_keys, selection_summary
-from budgie.gui.category_filter_dialog import CategoryFilterDialog
+from budgie.gui.logic.category_filter import CategoryNode, all_leaf_keys, build_tree, expand_keys, selection_summary
+from budgie.gui.dialogs.category_filter_dialog import CategoryFilterDialog
 from budgie.ledger.records.categories import CategoryType
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
 from budgie.utils.timeutil import as_utc
-from budgie.gui.dialog_buttons import make_default
+from budgie.gui.widgets.dialog_buttons import make_default
 
 
-# A row (transaction + account + categorization) and its classification live in budgie.gui.rows.
+# A row (transaction + account + categorization) and its classification live in budgie.gui.logic.rows.
 _Row = Row
 
 _TYPE_LETTER = {
@@ -1512,7 +1512,7 @@ class TransactionsPage(QWidget):
             )
             return
         # Imported here to keep page start-up light.
-        from budgie.gui.import_wizard import ImportWizard
+        from budgie.gui.dialogs.import_wizard import ImportWizard
         wizard = ImportWizard(parent=self.window())
         if wizard.exec_() == QDialog.Accepted:
             base = self._subtitle.text().split("  —")[0]
@@ -1525,7 +1525,7 @@ class TransactionsPage(QWidget):
         if self._state is None:
             return
         # Imported here to keep page start-up light.
-        from budgie.gui.categorize_preview import auto_categorize
+        from budgie.gui.dialogs.categorize_preview import auto_categorize
         def applied(changed: int) -> None:
             base = self._subtitle.text().split("  —")[0]
             self._subtitle.setText(f"{base}  — auto-categorized {changed} transaction(s)")

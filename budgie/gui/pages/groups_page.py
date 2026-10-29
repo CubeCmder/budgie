@@ -1,5 +1,5 @@
 """
-budgie/gui/groups_page.py
+budgie/gui/pages/groups_page.py
 
 The Groups page: the groups on the left, and on the right what the chosen group holds, by category type,
 by month, and as a list of transactions. Like every page it keeps no data of its own: it redraws from the
@@ -31,11 +31,11 @@ from PyQt5.QtWidgets import (
 )
 
 from budgie.gui.app import BudgieApp
-from budgie.gui.dashboard_page import DashboardCard, GroupedBarChart, StatCard, _fmt_money
-from budgie.gui.group_data import GroupLine, GroupSummary, group_lines, summarize
-from budgie.gui.group_dialogs import GroupDialog, name_taken, next_group_color
-from budgie.gui.group_pick import AddTransactionsDialog
-from budgie.gui.rows import build_rows
+from budgie.gui.pages.dashboard_page import DashboardCard, GroupedBarChart, StatCard, _fmt_money
+from budgie.gui.logic.group_data import GroupLine, GroupSummary, group_lines, summarize
+from budgie.gui.dialogs.group_dialogs import GroupDialog, name_taken, next_group_color
+from budgie.gui.dialogs.group_pick import AddTransactionsDialog
+from budgie.gui.logic.rows import build_rows
 from budgie.gui.style import painted_icon
 from budgie.ledger.grouping import add_to_group, members_of, remove_from_group
 from budgie.ledger.ids import GroupId

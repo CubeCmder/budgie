@@ -1,5 +1,5 @@
 """
-budgie/gui/dashboard_data.py
+budgie/gui/logic/dashboard_data.py
 
 The numbers behind the dashboard, without any Qt: cash-flow buckets and totals, periods for the bar
 chart, the ranked expense categories, the categorization-health counts and the slices of the
@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
-from budgie.gui.rows import CategoryView, Row
+from budgie.gui.logic.rows import CategoryView, Row
 from budgie.ledger.ids import CategoryId
 from budgie.ledger.records.categories import CategoryLevel, CategoryType
 

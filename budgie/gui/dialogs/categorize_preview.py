@@ -1,5 +1,5 @@
 """
-budgie/gui/categorize_preview.py
+budgie/gui/dialogs/categorize_preview.py
 
 Dry-run preview dialog for the auto-categorizer.
 
@@ -32,10 +32,10 @@ from budgie.gui.tasks import Task, TaskContext, TaskSpec
 from budgie.matching.categorizer import CategorizationReport, Outcome, categorize
 from budgie.ledger.records.categorization import Categorization
 from budgie.gui.app import BudgieApp
-from budgie.gui.rows import CategoryView
+from budgie.gui.logic.rows import CategoryView
 from budgie.session.session import Preview
 from budgie.ledger.state import LedgerState
-from budgie.gui.dialog_buttons import make_default
+from budgie.gui.widgets.dialog_buttons import make_default
 
 
 @dataclass(frozen=True)

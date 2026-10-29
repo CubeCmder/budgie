@@ -1,5 +1,5 @@
 """
-budgie/gui/dashboard_page.py
+budgie/gui/pages/dashboard_page.py
 
 Read-only dashboard (§3 of the design spec): answers "how did this period
 go?" at a glance. The numbers come from ``dashboard_data``; this module draws them.
@@ -39,14 +39,14 @@ from PyQt5.QtCore import (
 )
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 
-from budgie.gui import dashboard_data as data
+from budgie.gui.logic import dashboard_data as data
 from budgie.gui.app import BudgieApp
-from budgie.gui.menus import ShadowLessQMenu
-from budgie.gui.group_data import without_hidden
-from budgie.gui.rows import CategoryView, Row, build_rows
+from budgie.gui.widgets.menus import ShadowLessQMenu
+from budgie.gui.logic.group_data import without_hidden
+from budgie.gui.logic.rows import CategoryView, Row, build_rows
 from budgie.gui.style import painted_icon
-from budgie.gui.transparent import make_transparent
-from budgie.gui.transactions_page import (
+from budgie.gui.widgets.transparent import make_transparent
+from budgie.gui.pages.transactions_page import (
     FilterPanel,
     _ElideLabel,
     _type_bubble,
@@ -1436,7 +1436,7 @@ class DashboardPage(QWidget):
         if self._state is None:
             return
         # Imported here to keep page start-up light.
-        from budgie.gui.categorize_preview import auto_categorize
+        from budgie.gui.dialogs.categorize_preview import auto_categorize
         def applied(changed: int) -> None:
             base = self._subtitle.text().split("  —")[0]
             self._subtitle.setText(f"{base}  — auto-categorized {changed} transaction(s)")

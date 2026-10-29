@@ -1,5 +1,5 @@
 """
-budgie/gui/task_widgets.py
+budgie/gui/widgets/task_widgets.py
 
 The task list on screen: a one-line pill at the foot of the sidebar (collapsed) and the popup it opens
 (the full list, with progress bars, errors and cancel buttons).
@@ -21,7 +21,7 @@ from PyQt5.QtWidgets import (
 
 from budgie.gui.app import BudgieApp
 from budgie.gui.tasks import Task, TaskManager, TaskStatus
-from budgie.gui.transparent import make_transparent
+from budgie.gui.widgets.transparent import make_transparent
 
 
 def _bar(track: str, fill: str) -> QProgressBar:

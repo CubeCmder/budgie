@@ -1,5 +1,5 @@
 """
-budgie/gui/dialog_buttons.py
+budgie/gui/widgets/dialog_buttons.py
 
 Which button answers the Enter key in a dialog.
 """

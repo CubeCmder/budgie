@@ -1,5 +1,5 @@
 """
-budgie/gui/category_picker.py
+budgie/gui/dialogs/category_picker.py
 
 Search-plus-tree category picker popup.
 
@@ -28,7 +28,7 @@ from PyQt5.QtCore import Qt, QSize, QPoint, pyqtSignal
 from PyQt5.QtGui import QIcon
 
 from budgie.gui.app import BudgieApp
-from budgie.gui.rows import CategoryGroup
+from budgie.gui.logic.rows import CategoryGroup
 from budgie.gui.style import painted_icon
 from budgie.ledger.ids import CategoryId
 

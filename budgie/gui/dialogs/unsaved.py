@@ -1,5 +1,5 @@
 """
-budgie/gui/unsaved.py
+budgie/gui/dialogs/unsaved.py
 
 The one question the app asks about unsaved work: before anything that would leave the open project
 (open another, create one, close it, quit), save, discard or stay.

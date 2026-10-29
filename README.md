@@ -95,7 +95,7 @@ Reopen it later with `project, state = ProjectFile.open("household.budgie")`.
 | **Immutable ledger** | `LedgerState` is a snapshot of six stores. A change makes a new snapshot and shares everything that did not change. |
 | **Session** | Holds the current snapshot with undo and redo. `preview` computes a change and its diff; `commit` applies it. |
 | **Import / Export** | One vocabulary for every file format and kind of data: a **Format** (how bytes look), a **Subject** (what moves), a **Batch**, a **Plan** and a **Verdict** (your decision). |
-| **Links** | Every reference between stores is declared once (`links.py`): what a delete cascades to, what is cleared, what is kept. |
+| **Links** | Every reference between stores is declared once (`ledger/links.py`): what a delete cascades to, what is cleared, what is kept. |
 | **Time** | Dates are timezone-aware and stored in UTC. A statement date is midnight UTC of that day, so `.date()` is always the day the bank printed. |
 
 ---
@@ -104,19 +104,22 @@ Reopen it later with `project, state = ProjectFile.open("household.budgie")`.
 
 ```
 budgie/                     the package
-├── state.py  index.py  diff.py  links.py   the ledger snapshot, its index, diffs, references
-├── session.py                              undo / redo, preview / commit
-├── records/                                frozen records: person, account, transaction, category, rules
-├── graph/                                  node API: rich, state-bound views over the records
+├── ledger/                                 the immutable model: state, index, diff, links, ids, grouping
+│   ├── records/                            frozen records: person, account, transaction, category, rules
+│   └── graph/                              node API: rich, state-bound views over the records
+├── matching/                               rule matching (matcher.py) and the categorization engine
+├── session/                                undo / redo, preview / commit, history
 ├── readers/                                CSV parsing: delimiters, dates, money, column mapping
-├── interchange/                            import and export: formats, subjects, plans
-├── matching.py  categorizer.py             rule matching and the categorization engine
-├── gui/                                    the desktop app (PyQt5): pages, style, project manager
-├── progress.py                             progress callback and cancellation, without any UI
-├── reports/                                Excel report
 ├── project/                                the SQLite project file: tables, migrations, autosave
+├── interchange/                            import and export: formats, subjects, plans
+├── reports/                                Excel report
+├── gui/                                    the desktop app (PyQt5)
+│   ├── logic/  pages/  dialogs/  widgets/  Qt-free logic, then the screens, windows and small widgets
+│   └── app.py  style.py  project_manager.py  tasks.py
+├── utils/                                  errors, progress callback, time helpers, memo
 ├── assets/budgie.png                       the mascot
 └── DIARY.md                                ideas and issues log
+tools/                      resource builder and the showcase script
 tests/                      the test suite
 samples/                    made-up statements for two people, plus categories (for demos and tests)
 dev_files/                  sample statements and categories.json (not tracked)

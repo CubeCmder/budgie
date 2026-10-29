@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest import TestCase
 from uuid import uuid4
 
-from budgie.gui.import_flow import HELD, KNOWN, NEW, PROBLEM, build_preview, read_headers
+from budgie.gui.logic.import_flow import HELD, KNOWN, NEW, PROBLEM, build_preview, read_headers
 from budgie.readers.parsed import ColumnMapping
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
 from budgie.ledger.state import LedgerState

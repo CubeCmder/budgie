@@ -1,5 +1,5 @@
 """
-budgie/gui/category_filter.py
+budgie/gui/logic/category_filter.py
 
 The category filter as a tree, without any Qt: the nodes of the tree window, how the keys other pages send
 ("show this category's transactions") become the keys of the tree, and the one-line summary of a selection.
@@ -16,7 +16,7 @@ from collections.abc import Hashable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Optional
 
-from budgie.gui.rows import CategoryGroup
+from budgie.gui.logic.rows import CategoryGroup
 from budgie.ledger.records.categories import CategoryType
 
 OTHER_TYPE = "Other"

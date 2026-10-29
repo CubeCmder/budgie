@@ -23,7 +23,7 @@ except ImportError:   # pragma: no cover
     HAVE_QT = False
 
 from budgie.ledger.records.categorization import Categorization
-from budgie.gui.rows import build_rows
+from budgie.gui.logic.rows import build_rows
 from budgie.ledger.grouping import create_group_with, members_of
 from budgie.project import ProjectFile
 from budgie.ledger.records.account import AccountRecord, AccountType
@@ -90,7 +90,7 @@ class GuiCase(unittest.TestCase):
 
     def seed(self):
         """A project with a person, an account, categories with a rule, and the statement imported."""
-        from budgie.gui.import_flow import build_preview
+        from budgie.gui.logic.import_flow import build_preview
         from budgie.readers.parsed import ColumnMapping
         self.open_project()
         self.person = PersonRecord(uuid4(), "Alex", "#1D9E75")
@@ -241,7 +241,7 @@ class TestCategoriesPage(GuiCase):
         page = self.page("Categories")
         page._select(("sub", self.coffee.id))
         flush()
-        from budgie.gui.category_ops import rule_matches
+        from budgie.gui.logic.category_ops import rule_matches
         result = rule_matches(self.projects.state, page._rules_of(self.coffee.id))
         self.assertEqual((1,), result.hits)
 
@@ -282,7 +282,7 @@ class TestUpdateCategoriesFromFile(GuiCase):
         return path
 
     def dialog_for(self, path: Path):
-        from budgie.gui.categories_page import ImportCategoriesDialog
+        from budgie.gui.pages.categories_page import ImportCategoriesDialog
         dialog = ImportCategoriesDialog(self.projects.state)
         self.addCleanup(dialog.close)
         dialog._path.setText(str(path))
@@ -319,7 +319,7 @@ class TestUpdateCategoriesFromFile(GuiCase):
         self.assertEqual(1, dialog.sync().rules_removed)
 
     def test_the_page_applies_the_update_and_undo_reverts_it(self):
-        from budgie.gui import categories_page
+        from budgie.gui.pages import categories_page
         self.seed()
         page = self.page("Categories")
         path = self.tree_file(keys=("tim hortons", "starbucks"), extra={"Bakery": {"rules": rules_json(keys=["boulangerie"])}})
@@ -356,7 +356,7 @@ class TestAccountsPage(GuiCase):
         self.assertEqual(2, len(page._persons()))
 
     def test_name_checks_ignore_case(self):
-        from budgie.gui.accounts_page import AccountsPage
+        from budgie.gui.pages.accounts_page import AccountsPage
         self.seed()
         page = self.page("Accounts & Persons")
         self.assertTrue(AccountsPage._name_taken("alex", page._persons()))
@@ -378,7 +378,7 @@ class TestEnterConfirmsDialogs(GuiCase):
     def test_enter_in_the_person_dialog_accepts_it(self):
         from PyQt5.QtCore import Qt
         from PyQt5.QtTest import QTest
-        from budgie.gui.accounts_page import PersonDialog
+        from budgie.gui.pages.accounts_page import PersonDialog
         dialog = PersonDialog()
         dialog.show()
         QTest.keyClicks(dialog._name, "Alex")
@@ -388,7 +388,7 @@ class TestEnterConfirmsDialogs(GuiCase):
 
     def test_the_account_dialog_defaults_to_save_not_cancel(self):
         from PyQt5.QtWidgets import QPushButton
-        from budgie.gui.accounts_page import AccountDialog
+        from budgie.gui.pages.accounts_page import AccountDialog
         self.seed()
         dialog = AccountDialog(list(self.app.projects.state.persons.values()))
         buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
@@ -422,7 +422,7 @@ class TestDashboard(GuiCase):
 
 class TestImportWizard(GuiCase):
     def test_the_wizard_imports_the_statement_and_remembers_the_mapping(self):
-        from budgie.gui.import_wizard import ImportWizard
+        from budgie.gui.dialogs.import_wizard import ImportWizard
         self.open_project()
         account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
         self.projects.apply(lambda s: s.with_accounts([account]), "Account")
@@ -437,7 +437,7 @@ class TestImportWizard(GuiCase):
         self.assertEqual(0, len(self.projects.state.transactions))
 
     def test_a_reimport_is_held_back_until_the_user_releases_it(self):
-        from budgie.gui.import_wizard import ImportWizard
+        from budgie.gui.dialogs.import_wizard import ImportWizard
         self.seed()
         wizard = ImportWizard(path=str(self.csv))
         self.assertIn("4 held back", wizard._status.text())
@@ -452,7 +452,7 @@ class TestImportWizard(GuiCase):
         self.assertEqual(8, len(self.projects.state.transactions))
 
     def test_a_wrong_mapping_disables_continue_and_explains(self):
-        from budgie.gui.import_wizard import ImportWizard
+        from budgie.gui.dialogs.import_wizard import ImportWizard
         self.seed()
         wizard = ImportWizard(path=str(self.csv))
         wizard._map_combos["amount"].setCurrentText("Date")   # not an amount: every row has an issue
@@ -462,7 +462,7 @@ class TestImportWizard(GuiCase):
 class TestAutoCategorize(GuiCase):
     def test_the_preview_lists_what_would_change_and_commit_applies_it(self):
         from budgie.matching.categorizer import categorize
-        from budgie.gui.categorize_preview import proposed_changes
+        from budgie.gui.dialogs.categorize_preview import proposed_changes
         self.seed()
         preview = self.projects.preview(categorize(self.projects.state, label="Auto-categorize"))
         changes = proposed_changes(preview)
@@ -495,7 +495,7 @@ class TestBackgroundCategorize(GuiCase):
     def run_categorize(self, answer, applied):
         from unittest.mock import patch
         from PyQt5.QtWidgets import QDialog
-        from budgie.gui.categorize_preview import CategorizePreviewDialog, auto_categorize
+        from budgie.gui.dialogs.categorize_preview import CategorizePreviewDialog, auto_categorize
         with patch.object(CategorizePreviewDialog, "exec_", return_value=answer):
             task = auto_categorize(self.window, applied.append)
             self.assertIsNotNone(task)
@@ -524,7 +524,7 @@ class TestBackgroundCategorize(GuiCase):
         from unittest.mock import patch
         from PyQt5.QtWidgets import QDialog
         from budgie.matching.categorizer import categorize as real
-        from budgie.gui import categorize_preview
+        from budgie.gui.dialogs import categorize_preview
         from budgie.gui.tasks import TaskStatus
         self.seed()
 
@@ -544,8 +544,8 @@ class TestBackgroundCategorize(GuiCase):
         import threading
         from unittest.mock import patch
         from budgie.matching.categorizer import categorize as real
-        from budgie.gui import categorize_preview
-        from budgie.gui.categorize_preview import auto_categorize
+        from budgie.gui.dialogs import categorize_preview
+        from budgie.gui.dialogs.categorize_preview import auto_categorize
         self.seed()
         release = threading.Event()
 
@@ -565,8 +565,8 @@ class TestBackgroundCategorize(GuiCase):
         import threading
         from unittest.mock import patch
         from budgie.matching.categorizer import categorize as real
-        from budgie.gui import categorize_preview
-        from budgie.gui.categorize_preview import auto_categorize
+        from budgie.gui.dialogs import categorize_preview
+        from budgie.gui.dialogs.categorize_preview import auto_categorize
         from budgie.gui.tasks import TaskStatus
         self.seed()
         started = threading.Event()
@@ -716,7 +716,7 @@ class TestLeavingWithUnsavedChanges(GuiCase):
     def settle(self, button):
         from unittest.mock import patch
         from PyQt5.QtWidgets import QMessageBox
-        from budgie.gui.unsaved import settle_unsaved
+        from budgie.gui.dialogs.unsaved import settle_unsaved
         with patch.object(QMessageBox, "exec_", return_value=button):
             return settle_unsaved(self.projects, self.window)
 
@@ -748,7 +748,7 @@ class TestLeavingWithUnsavedChanges(GuiCase):
     def test_nothing_is_asked_when_nothing_is_unsaved(self):
         from unittest.mock import patch
         from PyQt5.QtWidgets import QMessageBox
-        from budgie.gui.unsaved import settle_unsaved
+        from budgie.gui.dialogs.unsaved import settle_unsaved
         self.projects.save()
         with patch.object(QMessageBox, "exec_", side_effect=AssertionError("asked for nothing")):
             self.assertTrue(settle_unsaved(self.projects, self.window))
@@ -890,8 +890,8 @@ class TestUndoHistoryUi(GuiCase):
         self.assertEqual(["Add Bob", "Add Cy"], [a.text().split("\t")[0] for a in redo_menu.actions() if a.isEnabled()])
 
     def test_the_popup_lists_every_commit_with_the_current_one_marked(self):
-        from budgie.gui.history_widgets import _RowButton
-        from budgie.gui.history_rows import RowKind
+        from budgie.gui.widgets.history_widgets import _RowButton
+        from budgie.gui.logic.history_rows import RowKind
         self.open_project()
         self.add_people("Ann", "Bob", "Cy")
         self.projects.undo()
@@ -901,7 +901,7 @@ class TestUndoHistoryUi(GuiCase):
         self.assertEqual([RowKind.UNDONE, RowKind.CURRENT, RowKind.APPLIED, RowKind.START], [r.kind for r in rows])
 
     def test_clicking_a_row_jumps_there_in_one_redraw_and_back_returns(self):
-        from budgie.gui.history_widgets import _RowButton
+        from budgie.gui.widgets.history_widgets import _RowButton
         self.open_project()
         self.add_people("Ann", "Bob", "Cy")
         redraws = []
@@ -916,7 +916,7 @@ class TestUndoHistoryUi(GuiCase):
         self.assertEqual(3, len(self.projects.state.persons))
 
     def test_the_saved_point_is_marked(self):
-        from budgie.gui.history_widgets import _RowButton
+        from budgie.gui.widgets.history_widgets import _RowButton
         self.open_project()
         self.add_people("Ann", "Bob")
         self.projects.set_autosave_enabled(False)
@@ -995,20 +995,20 @@ class TestCategoryFilterWindow(GuiCase):
 
     def passing(self):
         """Descriptions of the transactions that pass the panel's category filter."""
-        from budgie.gui.rows import build_rows
-        from budgie.gui.transactions_page import matches_filter_state
+        from budgie.gui.logic.rows import build_rows
+        from budgie.gui.pages.transactions_page import matches_filter_state
         state = self.panel.state()
         return sorted(r.txn.description for r in build_rows(self.projects.state) if matches_filter_state(r, state))
 
     def open_dialog(self):
-        from budgie.gui.category_filter_dialog import CategoryFilterDialog
+        from budgie.gui.dialogs.category_filter_dialog import CategoryFilterDialog
         dialog = CategoryFilterDialog(self.panel._cat_roots, self.panel._selected_leaves())
         self.addCleanup(dialog.close)
         return dialog
 
     def apply_through_the_panel(self, change):
         """Open the window from the panel, let ``change(dialog)`` act, and press Apply."""
-        from budgie.gui import transactions_page
+        from budgie.gui.pages import transactions_page
         original = transactions_page.CategoryFilterDialog.exec_
 
         def run(dialog):
@@ -1157,7 +1157,7 @@ class TestGroupsUi(GuiCase):
 
     def answer_group_dialog(self, name, hide=False, note=""):
         """Make the next GroupDialog 'typed' with these values and accepted; returns the restore function."""
-        from budgie.gui import group_dialogs
+        from budgie.gui.dialogs import group_dialogs
         original = group_dialogs.GroupDialog.exec_
 
         def run(dialog):
@@ -1304,7 +1304,7 @@ class TestGroupsUi(GuiCase):
 
     def test_the_picker_lists_what_is_not_in_the_group_and_returns_the_checked(self):
         from PyQt5.QtCore import Qt
-        from budgie.gui.group_pick import AddTransactionsDialog
+        from budgie.gui.dialogs.group_pick import AddTransactionsDialog
         group = self.make_group("Condo", self.tim)
         candidates = [r for r in build_rows(self.projects.state) if r.id not in members_of(self.projects.state, group.id)]
         dialog = AddTransactionsDialog("Condo", candidates)
@@ -1319,7 +1319,7 @@ class TestGroupsUi(GuiCase):
         self.assertEqual("Add 1", dialog._add.text())
 
     def test_the_page_adds_what_the_picker_returns(self):
-        from budgie.gui import groups_page
+        from budgie.gui.pages import groups_page
         group = self.make_group("Condo", self.tim)
         original = groups_page.AddTransactionsDialog
         picked = [self.iga.id, self.mystery.id]
@@ -1343,7 +1343,7 @@ class TestRuleLimitsDialog(GuiCase):
     """The composite rule dialog: optional amount and date limits that need a text condition."""
 
     def dialog(self):
-        from budgie.gui.rule_editor import RuleEditorDialog
+        from budgie.gui.dialogs.rule_editor import RuleEditorDialog
         dialog = RuleEditorDialog()
         self.addCleanup(dialog.deleteLater)
         return dialog

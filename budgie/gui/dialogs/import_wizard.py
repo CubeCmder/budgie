@@ -1,5 +1,5 @@
 """
-budgie/gui/import_wizard.py
+budgie/gui/dialogs/import_wizard.py
 
 CSV import flow: file picker, then a preview step with column-mapping controls (date / description /
 amount / optional merchant & bank id), then a confirm step that shows what the import would do and
@@ -37,7 +37,7 @@ from PyQt5.QtWidgets import (
 )
 
 from budgie.gui.app import BudgieApp
-from budgie.gui.import_flow import HELD, KNOWN, NEW, PROBLEM, DraftPreview, build_preview, read_headers
+from budgie.gui.logic.import_flow import HELD, KNOWN, NEW, PROBLEM, DraftPreview, build_preview, read_headers
 from budgie.gui.style import painted_icon
 from budgie.interchange.core import SuspectedRun, Verdict
 from budgie.readers.parsed import ColumnMapping

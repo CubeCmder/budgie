@@ -6,8 +6,8 @@ from unittest import TestCase
 from uuid import uuid4
 
 from budgie.ledger.records.categorization import Categorization
-from budgie.gui.group_data import group_lines, summarize, without_hidden
-from budgie.gui.rows import build_rows
+from budgie.gui.logic.group_data import group_lines, summarize, without_hidden
+from budgie.gui.logic.rows import build_rows
 from budgie.ledger.grouping import add_to_group, members_of
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
