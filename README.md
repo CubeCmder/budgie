@@ -128,7 +128,7 @@ dev_files/                  sample statements and categories.json (not tracked)
 
 ```bash
 uv run pytest                              # tests
-uv run --with mypy mypy --strict budgie    # types (memo.py and showcase.py are known leftovers, see the diary)
+uv run --with mypy mypy --strict budgie    # types (memo.py is a known leftover, see the diary)
 ```
 
 `budgie/DIARY.md` is the project's diary: planned features, the current horizon and known issues.

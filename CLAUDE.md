@@ -16,7 +16,7 @@ uv run pytest
 uv run pytest tests/test_categorizer.py
 uv run pytest tests/test_categorizer.py::TestRanking::test_priority_breaks_a_tie_of_equal_kind
 
-# Type-check (the package is checked with --strict; memo.py and showcase.py are known leftovers, see the diary)
+# Type-check (the package is checked with --strict; memo.py is a known leftover, see the diary)
 uv run --with mypy mypy --strict budgie
 ```
 

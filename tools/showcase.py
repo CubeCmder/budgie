@@ -2,7 +2,7 @@
 
 Run from the project root:
 
-    uv run python -m budgie.showcase
+    uv run python tools/showcase.py
 
 Everything goes through the public surface: ``Session``, ``session.ledger`` (nodes and
 collections) and the changes that nodes build. Nothing here touches a state's internals.
