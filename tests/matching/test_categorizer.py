@@ -270,7 +270,7 @@ class TestBatchedKeywords(TestCase):
         from budgie.interchange import Import
         from budgie.interchange.formats.json_format import JsonCategoryFormat
         from budgie.interchange.subjects.categories import CategorySubject
-        real = Path(__file__).resolve().parents[1] / "dev_files" / "categories.json"
+        real = Path(__file__).resolve().parents[2] / "dev_files" / "categories.json"
         state = LedgerState()
         if real.exists():
             state = Import(CategorySubject(), JsonCategoryFormat()).prepare(state, real).verdict()(state)

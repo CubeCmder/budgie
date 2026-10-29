@@ -13,7 +13,7 @@ from budgie.ledger.records.rules import AllOf, KeywordSpec, MatchField, RegexSpe
 from budgie.session.session import Session
 from budgie.ledger.state import LedgerState
 
-REAL_FILE = Path(__file__).resolve().parents[1] / "dev_files" / "categories.json"
+REAL_FILE = Path(__file__).resolve().parents[2] / "dev_files" / "categories.json"
 
 def item(path, description="", keys=(), regex=()):
     """A category node whose patterns and keywords become plain rules, as the JSON file does."""

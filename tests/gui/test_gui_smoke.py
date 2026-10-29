@@ -30,7 +30,7 @@ from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.groups import GroupRecord
 from budgie.ledger.records.person import PersonRecord
-from tests.test_interchange_categories import rules_json
+from tests.interchange.test_interchange_categories import rules_json
 from budgie.ledger.records.rules import KeywordSpec, RuleRecord
 
 STATEMENT = (

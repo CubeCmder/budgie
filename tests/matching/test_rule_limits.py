@@ -28,8 +28,8 @@ from budgie.ledger.records.rules import (
 )
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
-from tests.test_category_sync import GROCERIES, SyncCase
-from tests.test_interchange_categories import SMALL, import_items, item
+from tests.interchange.test_category_sync import GROCERIES, SyncCase
+from tests.interchange.test_interchange_categories import SMALL, import_items, item
 
 #: 2025-03-01 is a Saturday: weekday 5.
 SATURDAY = date(2025, 3, 1)

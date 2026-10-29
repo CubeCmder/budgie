@@ -12,7 +12,7 @@ from budgie.ledger.records.rules import KeywordSpec, RegexSpec
 from budgie.session.session import Session
 from budgie.ledger.state import LedgerState
 
-from tests.test_interchange_categories import SMALL, import_items, item, rules_json
+from tests.interchange.test_interchange_categories import SMALL, import_items, item, rules_json
 
 
 class SyncCase(TestCase):

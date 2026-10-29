@@ -414,7 +414,7 @@ The docstring of `budgie/ids.py` still describes `NewType`.
 It says to create an id with `AccountId(uuid4())`. This call fails now.
 
 **I-006 Dead code in `memo.py`** — Open — 2026-10-23
-Nothing uses `budgie/memo.py`.
+Nothing uses `budgie/utils/memo.py`.
 Delete it, or use it, to remove the doubt.
 
 **I-007 A short note above a wide table** — Open — 2026-10-23
@@ -431,7 +431,7 @@ The duplicate checks were then wrong.
 A `Plan` now keeps its base state. A `Resolution` raises `StalePlanError` for any other state.
 
 **I-010 The showcase script fails** — Open — 2026-10-23
-`budgie/showcase.py` calls `add_root`. The node API has no such method.
+`tools/showcase.py` calls `add_root`. The node API has no such method.
 The script has not changed since 2026-10-09.
 Update the script, or delete it.
 

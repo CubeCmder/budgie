@@ -13,8 +13,8 @@ Dependencies and the virtual environment are managed with [uv](https://docs.astr
 uv run pytest
 
 # Run a single test file / a single test
-uv run pytest tests/test_categorizer.py
-uv run pytest tests/test_categorizer.py::TestRanking::test_priority_breaks_a_tie_of_equal_kind
+uv run pytest tests/matching/test_categorizer.py
+uv run pytest tests/matching/test_categorizer.py::TestRanking::test_priority_breaks_a_tie_of_equal_kind
 
 # Type-check (the package is checked with --strict; memo.py is a known leftover, see the diary)
 uv run --with mypy mypy --strict budgie
@@ -70,7 +70,7 @@ LedgerState ──(a Change: LedgerState -> LedgerState)──▶ new LedgerStat
 
 ## Test Suite
 
-`tests/` (about 1,120 tests plus subtests, about 30 s in all; `test_gui_smoke.py` drives the real pages on Qt's offscreen platform and is marked `integration`). There is no shared `conftest.py`: each file builds small ledgers itself. Conventions that matter:
+`tests/` mirrors the packages (`tests/ledger`, `tests/matching`, `tests/gui`, ...; `test_layout.py` and `test_samples.py` sit at the top). About 1,140 tests plus subtests, about 30 s in all; `tests/gui/test_gui_smoke.py` drives the real pages on Qt's offscreen platform and is marked `integration`). There is no shared `conftest.py`: each file builds small ledgers itself. Conventions that matter:
 - Map iteration order is arbitrary (hash order). Never depend on it in a test; pick records by a property, not with `next(iter(...))`.
 - New behavior is checked by *breaking it on purpose*: change the code in a known way and confirm a test fails. Tests that pass either way are not tests.
 - Tests that need `dev_files/categories.json` skip when it is absent (`dev_files/` is not tracked).

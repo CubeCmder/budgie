@@ -120,7 +120,7 @@ budgie/                     the package
 ├── assets/budgie.png                       the mascot
 └── DIARY.md                                ideas and issues log
 tools/                      resource builder and the showcase script
-tests/                      the test suite
+tests/                      the test suite, in folders that mirror the packages
 samples/                    made-up statements for two people, plus categories (for demos and tests)
 dev_files/                  sample statements and categories.json (not tracked)
 ```
