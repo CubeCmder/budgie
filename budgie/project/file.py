@@ -24,10 +24,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from budgie.diff import StateDiff, diff
+from budgie.ledger.diff import StateDiff, diff
 from budgie.project import migrations
 from budgie.project.tables import TABLES, Table
-from budgie.state import LedgerState
+from budgie.ledger.state import LedgerState
 
 __all__ = ["ProjectError", "ProjectFile", "ProjectInfo", "SaveResult"]
 

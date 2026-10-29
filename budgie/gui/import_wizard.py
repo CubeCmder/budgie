@@ -42,7 +42,7 @@ from budgie.gui.style import painted_icon
 from budgie.interchange.core import SuspectedRun, Verdict
 from budgie.readers.parsed import ColumnMapping
 from budgie.readers.suggest import suggest_column_mapping
-from budgie.records.account import AccountRecord, SignConvention
+from budgie.ledger.records.account import AccountRecord, SignConvention
 
 _NONE_LABEL = "— none —"
 _AUTO_LABEL = "Auto-detect"

@@ -16,7 +16,7 @@ try:
 except ImportError:   # pragma: no cover
     HAVE_QT = False
 
-from budgie.progress import Cancelled
+from budgie.utils.progress import Cancelled
 
 if HAVE_QT:
     from budgie.gui.tasks import PROGRESS_INTERVAL, TaskBusy, TaskManager, TaskSpec, TaskStatus, summarize

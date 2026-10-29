@@ -47,13 +47,13 @@ from budgie.gui.category_ops import add_category, rule_matches, rule_tag, siblin
 from budgie.gui.menus import ShadowLessQMenu
 from budgie.gui.rows import CategoryGroup, CategoryView, Row, build_rows
 from budgie.gui.style import painted_icon
-from budgie.ids import CategoryId
+from budgie.ledger.ids import CategoryId
 from budgie.interchange.category_sync import CategorySync, plan_sync
 from budgie.interchange.formats.json_format import JsonCategoryFormat
-from budgie.matching import describe, describe_rule, errors
-from budgie.records.categories import CategoryLevel, CategoryRecord, CategoryType
-from budgie.records.rules import KeywordSpec, RegexSpec, RuleRecord
-from budgie.state import LedgerState
+from budgie.matching.matcher import describe, describe_rule, errors
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
+from budgie.ledger.records.rules import KeywordSpec, RegexSpec, RuleRecord
+from budgie.ledger.state import LedgerState
 from budgie.gui.dialog_buttons import make_default
 
 _MONO = "Consolas"

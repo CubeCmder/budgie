@@ -30,7 +30,7 @@ from PyQt5.QtGui import QIcon
 from budgie.gui.app import BudgieApp
 from budgie.gui.rows import CategoryGroup
 from budgie.gui.style import painted_icon
-from budgie.ids import CategoryId
+from budgie.ledger.ids import CategoryId
 
 
 class _PickerRow(QPushButton):

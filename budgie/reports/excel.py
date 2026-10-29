@@ -44,12 +44,12 @@ from openpyxl.workbook.defined_name import DefinedName  # type: ignore[import-un
 from openpyxl.worksheet.datavalidation import DataValidation  # type: ignore[import-untyped]
 from openpyxl.worksheet.table import Table, TableStyleInfo  # type: ignore[import-untyped]
 
-from budgie.categorization import Categorization
-from budgie.ids import AccountId, CategoryId
+from budgie.ledger.records.categorization import Categorization
+from budgie.ledger.ids import AccountId, CategoryId
 from budgie.interchange.core import ExportResult
-from budgie.records.account import AccountRecord
-from budgie.records.categories import CategoryLevel, CategoryRecord
-from budgie.state import LedgerState
+from budgie.ledger.records.account import AccountRecord
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.state import LedgerState
 
 DateRange = tuple[Union[date, datetime], Union[date, datetime]]
 

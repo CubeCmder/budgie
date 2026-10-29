@@ -6,19 +6,19 @@ from unittest import TestCase
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from budgie import categorizer as categorizer_module
-from budgie.categorization import Categorization, CategorizationSource, OverridePolicy
-from budgie.categorizer import (
+from budgie.matching import categorizer as categorizer_module
+from budgie.ledger.records.categorization import Categorization, CategorizationSource, OverridePolicy
+from budgie.matching.categorizer import (
     DEFAULT_MINIMUM_CONFIDENCE, SIGN_FALLBACK_PATTERN, Outcome, categorize, explain,
 )
-from budgie.errors import StalePlanError
-from budgie.matching import KeywordScores, score
-from budgie.records.account import AccountRecord, AccountType
-from budgie.records.categories import CategoryLevel, CategoryRecord
-from budgie.records.rules import AllOf, KeywordSpec, MatchField, Not, RegexSpec, RuleRecord
-from budgie.records.transaction import TransactionRecord
-from budgie.session import Session
-from budgie.state import LedgerState
+from budgie.utils.errors import StalePlanError
+from budgie.matching.matcher import KeywordScores, score
+from budgie.ledger.records.account import AccountRecord, AccountType
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.rules import AllOf, KeywordSpec, MatchField, Not, RegexSpec, RuleRecord
+from budgie.ledger.records.transaction import TransactionRecord
+from budgie.session.session import Session
+from budgie.ledger.state import LedgerState
 
 AUTO = CategorizationSource.AUTO_REGEX
 KEYWORD = CategorizationSource.AUTO_KEYWORD
@@ -236,19 +236,19 @@ class TestRepeatedText(TestCase):
 
     def test_the_result_is_the_same_with_the_shortcut_switched_off(self):
         with_shortcut = self.signature(self.shop.categorize())
-        with patch("budgie.categorizer.is_text_only", return_value=False):
+        with patch("budgie.matching.categorizer.is_text_only", return_value=False):
             without = self.signature(self.shop.categorize())
         self.assertEqual(with_shortcut, without)
 
     def test_the_shortcut_really_skips_repeated_work(self):
         calls = []
         real = categorizer_module._candidates
-        with patch("budgie.categorizer._candidates", side_effect=lambda *a, **k: calls.append(1) or real(*a, **k)):
+        with patch("budgie.matching.categorizer._candidates", side_effect=lambda *a, **k: calls.append(1) or real(*a, **k)):
             self.shop.categorize()
         self.assertEqual(3, len(calls))                                     # three distinct descriptions
         calls.clear()
-        with patch("budgie.categorizer.is_text_only", return_value=False), \
-                patch("budgie.categorizer._candidates", side_effect=lambda *a, **k: calls.append(1) or real(*a, **k)):
+        with patch("budgie.matching.categorizer.is_text_only", return_value=False), \
+                patch("budgie.matching.categorizer._candidates", side_effect=lambda *a, **k: calls.append(1) or real(*a, **k)):
             self.shop.categorize()
         self.assertEqual(30, len(calls))                                    # one per transaction
 
@@ -295,7 +295,7 @@ class TestBatchedKeywords(TestCase):
         for minimum in (50.0, 70.0, 85.0, 100.0):
             with self.subTest(minimum=minimum):
                 batched = categorize(state, minimum_confidence=minimum)
-                with patch("budgie.categorizer.BATCH_MIN_CUTOFF", 1000.0):
+                with patch("budgie.matching.categorizer.BATCH_MIN_CUTOFF", 1000.0):
                     plain = categorize(state, minimum_confidence=minimum)
                 self.assertEqual(self.signature(plain), self.signature(batched))
                 self.assertGreater(batched.report.count(Outcome.APPLY), 0)
@@ -304,13 +304,13 @@ class TestBatchedKeywords(TestCase):
         state = self.build()
         if not state.rules:
             self.skipTest("needs dev_files/categories.json")
-        with patch("budgie.categorizer.KeywordScores.build", wraps=KeywordScores.build) as build:
+        with patch("budgie.matching.categorizer.KeywordScores.build", wraps=KeywordScores.build) as build:
             categorize(state)
         self.assertEqual(1, build.call_count)
 
     def test_a_low_minimum_does_not_build_a_batch(self):
         state = self.build()
-        with patch("budgie.categorizer.KeywordScores.build", wraps=KeywordScores.build) as build:
+        with patch("budgie.matching.categorizer.KeywordScores.build", wraps=KeywordScores.build) as build:
             categorize(state, minimum_confidence=40)
         self.assertEqual(0, build.call_count)
 
@@ -318,7 +318,7 @@ class TestBatchedKeywords(TestCase):
         shop = Shop()
         shop.add_transactions(("COSTCO", "-1"))
         shop.add_rules(shop.rule(shop.groceries, RegexSpec("costco")))
-        with patch("budgie.categorizer.KeywordScores.build", wraps=KeywordScores.build) as build:
+        with patch("budgie.matching.categorizer.KeywordScores.build", wraps=KeywordScores.build) as build:
             shop.categorize()
             self.assertEqual(0, build.call_count)
             shop.add_rules(shop.rule(shop.food, KeywordSpec("diner")))
@@ -648,7 +648,7 @@ class TestProgressAndCancel(TestCase):
         self.assertEqual([(0, 0)], calls)
 
     def test_a_callback_can_cancel_the_run(self):
-        from budgie.progress import Cancelled
+        from budgie.utils.progress import Cancelled
 
         def stop(done: int, total: int) -> None:
             if done >= 2:

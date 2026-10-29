@@ -13,10 +13,10 @@ from typing import Optional
 
 from budgie.gui import dashboard_data as data
 from budgie.gui.rows import Row
-from budgie.grouping import hidden_transactions
-from budgie.ids import GroupId, TransactionId
-from budgie.records.groups import GroupRecord
-from budgie.state import LedgerState
+from budgie.ledger.grouping import hidden_transactions
+from budgie.ledger.ids import GroupId, TransactionId
+from budgie.ledger.records.groups import GroupRecord
+from budgie.ledger.state import LedgerState
 
 
 @dataclass(frozen=True)
@@ -85,7 +85,7 @@ def summarize(group: GroupRecord, rows: list[Row], members: frozenset[Transactio
     rows : list[Row]
         Every transaction row of the project (``build_rows``); the members are picked out of it.
     members : frozenset[TransactionId]
-        The ids of the transactions in the group (``budgie.grouping.members_of``).
+        The ids of the transactions in the group (``budgie.ledger.grouping.members_of``).
 
     Returns
     -------

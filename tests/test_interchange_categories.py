@@ -8,10 +8,10 @@ from budgie.interchange import Batch, Export, Import, Problem, StalePlanError, V
 from budgie.interchange.formats.json_format import JsonCategoryFormat
 from budgie.interchange.subjects.categories import CategoryItem, CategorySubject
 from budgie.project import specs
-from budgie.records.categories import CategoryLevel
-from budgie.records.rules import AllOf, KeywordSpec, MatchField, RegexSpec, RuleBody
-from budgie.session import Session
-from budgie.state import LedgerState
+from budgie.ledger.records.categories import CategoryLevel
+from budgie.ledger.records.rules import AllOf, KeywordSpec, MatchField, RegexSpec, RuleBody
+from budgie.session.session import Session
+from budgie.ledger.state import LedgerState
 
 REAL_FILE = Path(__file__).resolve().parents[1] / "dev_files" / "categories.json"
 

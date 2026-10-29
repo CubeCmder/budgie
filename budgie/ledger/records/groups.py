@@ -10,7 +10,7 @@ from enum import Enum
 from typing import Optional
 from uuid import uuid5
 
-from budgie.ids import GroupId, MembershipId, TransactionId
+from budgie.ledger.ids import GroupId, MembershipId, TransactionId
 
 
 @dataclass(frozen=True)

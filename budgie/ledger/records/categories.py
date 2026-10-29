@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from enum import Enum, IntEnum
 from typing import Optional
 
-from budgie.ids import CategoryId
+from budgie.ledger.ids import CategoryId
 
 class CategoryLevel(IntEnum):
     One = 1

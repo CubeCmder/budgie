@@ -1,5 +1,5 @@
 """
-budgie/history.py
+budgie/session/history.py
 
 A read-only view of a session's undo history: what each commit was, what it changed and when.
 The ``Session`` builds one with ``Session.history()``; the interface lists it and jumps through it.
@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional
 
-from budgie.diff import StateDiff
-from budgie.state import LedgerState
+from budgie.ledger.diff import StateDiff
+from budgie.ledger.state import LedgerState
 
 # (singular, plural) of what each collection of the ledger holds, for the one-line summaries.
 _NOUNS: dict[str, tuple[str, str]] = {

@@ -22,9 +22,9 @@ from typing import Any, Optional
 
 from budgie.interchange.core import Batch, Location, Problem
 from budgie.interchange.subjects.categories import CategoryItem, CategoryPath
-from budgie.matching import describe, errors
+from budgie.matching.matcher import describe, errors
 from budgie.project import specs
-from budgie.records.rules import RuleBody
+from budgie.ledger.records.rules import RuleBody
 
 _FIELDS = ("description", "rules", "subs")  # also the order they are written in
 _MAX_DEPTH = 3

@@ -1,20 +1,20 @@
-"""Groups in the ledger: the records, the links, the index, the diff, undo, and the helpers in ``budgie.grouping``."""
+"""Groups in the ledger: the records, the links, the index, the diff, undo, and the helpers in ``budgie.ledger.grouping``."""
 from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from unittest import TestCase
 from uuid import uuid4
 
-from budgie.diff import diff
-from budgie.grouping import (
+from budgie.ledger.diff import diff
+from budgie.ledger.grouping import (
     add_to_group, create_group_with, groups_of, hidden_transactions, members_of, remove_from_group,
 )
-from budgie.history import describe_diff
-from budgie.records.account import AccountRecord, AccountType
-from budgie.records.groups import GroupRecord, MembershipRecord, MembershipSource, membership_id
-from budgie.records.transaction import TransactionRecord
-from budgie.session import Session
-from budgie.state import LedgerState
+from budgie.session.history import describe_diff
+from budgie.ledger.records.account import AccountRecord, AccountType
+from budgie.ledger.records.groups import GroupRecord, MembershipRecord, MembershipSource, membership_id
+from budgie.ledger.records.transaction import TransactionRecord
+from budgie.session.session import Session
+from budgie.ledger.state import LedgerState
 
 
 def txn(account, i):

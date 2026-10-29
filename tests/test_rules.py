@@ -6,20 +6,20 @@ from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
-from budgie.categorization import Categorization, CategorizationSource
-from budgie.diff import diff
-from budgie.links import LINKS, Link, OnDelete
-from budgie import matching
-from budgie.matching import (
+from budgie.ledger.records.categorization import Categorization, CategorizationSource
+from budgie.ledger.diff import diff
+from budgie.ledger.links import LINKS, Link, OnDelete
+from budgie.matching import matcher as matching
+from budgie.matching.matcher import (
     KeywordScores, Probe, compile_rule, compile_spec, describe, errors, evaluate, is_exact, is_text_only,
     keywords_of, score,
 )
 from rapidfuzz import fuzz
-from budgie.records.account import AccountRecord, AccountType
-from budgie.records.categories import CategoryLevel, CategoryRecord
-from budgie.records.rules import AllOf, AnyOf, KeywordSpec, MatchField, Not, RegexSpec, RuleRecord
-from budgie.records.transaction import TransactionRecord
-from budgie.state import LedgerState
+from budgie.ledger.records.account import AccountRecord, AccountType
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.rules import AllOf, AnyOf, KeywordSpec, MatchField, Not, RegexSpec, RuleRecord
+from budgie.ledger.records.transaction import TransactionRecord
+from budgie.ledger.state import LedgerState
 
 
 def txn(description: str = "", merchant: str = "") -> TransactionRecord:
@@ -516,7 +516,7 @@ class TestNewConnectionsNeedOnlyANewLink(TestCase):
         extra = Link("accounts", OnDelete.CLEAR, "", relation="txns_by_account",
                      clear=lambda t: replace(t, notes="account removed"))
         w = RuleWorld()
-        with patch("budgie.state.LINKS", LINKS + (extra,)):
+        with patch("budgie.ledger.state.LINKS", LINKS + (extra,)):
             after = w.state.without_accounts([w.account.id])
         self.assertEqual(0, len(after.transactions))   # the cascade wins over the clear
         after.verify_index()
@@ -526,7 +526,7 @@ class TestNewConnectionsNeedOnlyANewLink(TestCase):
                     clear=lambda r: replace(r, enabled=False))
         w = RuleWorld()
         replaced = tuple(l for l in LINKS if l.relation != "rules_by_category") + (link,)
-        with patch("budgie.state.LINKS", replaced):
+        with patch("budgie.ledger.state.LINKS", replaced):
             after = w.state.without_categories([w.food.id])
         self.assertEqual([False, False], [r.enabled for r in after.rules.values()])
         after.verify_index()

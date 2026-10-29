@@ -14,8 +14,8 @@ from decimal import Decimal
 from typing import Optional
 
 from budgie.gui.rows import CategoryView, Row
-from budgie.ids import CategoryId
-from budgie.records.categories import CategoryLevel, CategoryType
+from budgie.ledger.ids import CategoryId
+from budgie.ledger.records.categories import CategoryLevel, CategoryType
 
 #: Period modes of the cash-flow chart: key and label.
 PERIOD_MODES = [("daily", "Daily"), ("weekly", "Weekly"), ("monthly", "Monthly")]

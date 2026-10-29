@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any, Optional
 
-from budgie.index import SPECS
+from budgie.ledger.index import SPECS
 
 
 class OnDelete(Enum):

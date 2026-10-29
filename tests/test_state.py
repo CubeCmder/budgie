@@ -4,13 +4,13 @@ from decimal import Decimal
 from unittest import TestCase
 from uuid import uuid4
 
-from budgie.categorization import Categorization, CategorizationSource
-from budgie.diff import diff
-from budgie.records.account import AccountRecord, AccountType
-from budgie.records.categories import CategoryLevel, CategoryRecord
-from budgie.records.person import PersonRecord
-from budgie.records.transaction import TransactionRecord
-from budgie.state import LedgerState
+from budgie.ledger.records.categorization import Categorization, CategorizationSource
+from budgie.ledger.diff import diff
+from budgie.ledger.records.account import AccountRecord, AccountType
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.person import PersonRecord
+from budgie.ledger.records.transaction import TransactionRecord
+from budgie.ledger.state import LedgerState
 
 
 def person(name: str = "Pat") -> PersonRecord:

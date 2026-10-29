@@ -11,13 +11,13 @@ from dataclasses import dataclass
 from typing import Optional
 from uuid import uuid4
 
-from budgie.categorizer import DEFAULT_MINIMUM_CONFIDENCE
-from budgie.ids import CategoryId, TransactionId
-from budgie.matching import Probe, compile_rule, errors
-from budgie.records.categories import CategoryLevel, CategoryRecord, CategoryType
-from budgie.records.rules import AllOf, AnyOf, KeywordSpec, Not, RegexSpec, RuleRecord, RuleSpec
-from budgie.session import Change
-from budgie.state import LedgerState
+from budgie.matching.categorizer import DEFAULT_MINIMUM_CONFIDENCE
+from budgie.ledger.ids import CategoryId, TransactionId
+from budgie.matching.matcher import Probe, compile_rule, errors
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
+from budgie.ledger.records.rules import AllOf, AnyOf, KeywordSpec, Not, RegexSpec, RuleRecord, RuleSpec
+from budgie.session.session import Change
+from budgie.ledger.state import LedgerState
 
 #: Label and tag style of each kind of rule. Regex and keyword keep their coloured tags; the
 #: combinations share one neutral tag (the label carries the kind).

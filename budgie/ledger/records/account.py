@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Optional
 from enum import Enum, IntEnum
 
-from budgie.ids import AccountId, PersonId  # runtime import: pydantic/dataclass introspection
+from budgie.ledger.ids import AccountId, PersonId  # runtime import: pydantic/dataclass introspection
 
 class SignConvention(IntEnum):
     PositiveIsExpense = -1   # credit cards, loans: raw positive = expense

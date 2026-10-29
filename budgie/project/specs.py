@@ -15,7 +15,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Callable
 
-from budgie.records.rules import (
+from budgie.ledger.records.rules import (
     AllOf, AmountConstraint, AnyOf, Constraint, DateConstraint, Direction, KeywordSpec, MatchField, Not, RegexSpec,
     RuleSpec,
 )

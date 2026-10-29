@@ -10,24 +10,24 @@ from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
-from budgie import categorizer as categorizer_module
-from budgie.categorizer import categorize, explain
+from budgie.matching import categorizer as categorizer_module
+from budgie.matching.categorizer import categorize, explain
 from budgie.gui.category_ops import parse_days_of_month
 from budgie.interchange import Export, Import
 from budgie.interchange.category_sync import plan_sync
 from budgie.interchange.formats.json_format import JsonCategoryFormat
 from budgie.interchange.subjects.categories import CategoryItem, CategorySubject
-from budgie.matching import (
+from budgie.matching.matcher import (
     Probe, compile_constraint, compile_limits, compile_rule, compile_rule_text, describe_constraint, describe_rule, evaluate,
 )
-from budgie.records.account import AccountRecord, AccountType
-from budgie.records.categories import CategoryLevel, CategoryRecord
-from budgie.records.rules import (
+from budgie.ledger.records.account import AccountRecord, AccountType
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.rules import (
     AllOf, AmountConstraint, DateConstraint, Direction, KeywordSpec, MatchField, Not, RegexSpec, RuleBody, RuleRecord,
     RuleSpec,
 )
-from budgie.records.transaction import TransactionRecord
-from budgie.state import LedgerState
+from budgie.ledger.records.transaction import TransactionRecord
+from budgie.ledger.state import LedgerState
 from tests.test_category_sync import GROCERIES, SyncCase
 from tests.test_interchange_categories import SMALL, import_items, item
 
@@ -363,7 +363,7 @@ class TestInTheEngine(TestCase):
             ledger.buy("IGA" if i % 2 else "SHELL", str(-i - 1))
         calls = []
         real = categorizer_module._candidates
-        with patch("budgie.categorizer._candidates", side_effect=lambda *a, **k: calls.append(1) or real(*a, **k)):
+        with patch("budgie.matching.categorizer._candidates", side_effect=lambda *a, **k: calls.append(1) or real(*a, **k)):
             categorize(ledger.state)
         self.assertEqual(2, len(calls))                      # two distinct texts, limited rule or not
 
@@ -378,7 +378,7 @@ class TestInTheEngine(TestCase):
             check = compile_limits(constraints)
             return None if check is None else (lambda transaction: tested.append(1) or check(transaction))
 
-        with patch("budgie.categorizer.compile_limits", side_effect=spy):
+        with patch("budgie.matching.categorizer.compile_limits", side_effect=spy):
             categorize(ledger.state)
         self.assertEqual(4, len(tested))                     # the four IGA rows, not the six SHELL rows
 

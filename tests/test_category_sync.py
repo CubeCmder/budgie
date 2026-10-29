@@ -8,9 +8,9 @@ from unittest import TestCase
 from budgie.interchange import StalePlanError
 from budgie.interchange.category_sync import plan_sync
 from budgie.interchange.subjects.categories import CategorySubject
-from budgie.records.rules import KeywordSpec, RegexSpec
-from budgie.session import Session
-from budgie.state import LedgerState
+from budgie.ledger.records.rules import KeywordSpec, RegexSpec
+from budgie.session.session import Session
+from budgie.ledger.state import LedgerState
 
 from tests.test_interchange_categories import SMALL, import_items, item, rules_json
 

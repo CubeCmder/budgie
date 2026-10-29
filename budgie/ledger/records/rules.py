@@ -3,7 +3,7 @@
 A rule says "a transaction like this belongs in that category". It has two parts. The *spec* is the
 criterion, a small frozen tree of values (a regex, a keyword, or a combination of them). The
 *record* is the spec together with its target category and the knobs the user turns (confidence,
-priority, enabled). How a spec is evaluated lives in ``budgie.matching``; nothing here runs code.
+priority, enabled). How a spec is evaluated lives in ``budgie.matching.matcher``; nothing here runs code.
 
 A rule may also carry *limits* on the amount and the date of a transaction. They are a field of the
 rule, beside the spec, never part of it: every rule has a spec that reads text, so no rule can be
@@ -17,7 +17,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import Optional, Union
 
-from budgie.ids import CategoryId, RuleId
+from budgie.ledger.ids import CategoryId, RuleId
 
 
 class MatchField(str, Enum):
@@ -34,7 +34,7 @@ class RegexSpec:
     Attributes
     ----------
     pattern : str
-        The expression. An invalid one is allowed to exist (it never matches); ``budgie.matching.errors``
+        The expression. An invalid one is allowed to exist (it never matches); ``budgie.matching.matcher.errors``
         reports it.
     field : MatchField
         Where to search. Default: description and merchant.

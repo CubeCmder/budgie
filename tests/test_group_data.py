@@ -5,15 +5,15 @@ from decimal import Decimal
 from unittest import TestCase
 from uuid import uuid4
 
-from budgie.categorization import Categorization
+from budgie.ledger.records.categorization import Categorization
 from budgie.gui.group_data import group_lines, summarize, without_hidden
 from budgie.gui.rows import build_rows
-from budgie.grouping import add_to_group, members_of
-from budgie.records.account import AccountRecord, AccountType
-from budgie.records.categories import CategoryLevel, CategoryRecord
-from budgie.records.groups import GroupRecord
-from budgie.records.transaction import TransactionRecord
-from budgie.state import LedgerState
+from budgie.ledger.grouping import add_to_group, members_of
+from budgie.ledger.records.account import AccountRecord, AccountType
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.groups import GroupRecord
+from budgie.ledger.records.transaction import TransactionRecord
+from budgie.ledger.state import LedgerState
 
 EXPENSE = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
 INCOME = CategoryRecord(uuid4(), "Income", CategoryLevel.One)
@@ -54,7 +54,7 @@ class TestSummary(DataCase):
 
     def test_totals_are_by_category_type_like_the_dashboard(self):
         totals = self.summary().totals
-        from budgie.records.categories import CategoryType as T
+        from budgie.ledger.records.categories import CategoryType as T
         self.assertEqual({T.Income: 100.0, T.Expense: -2000.0, T.Savings: -5000.0, T.Transfer: -300.0}, totals.sums)
         self.assertEqual({T.Income: 1, T.Expense: 2, T.Savings: 1, T.Transfer: 1}, totals.counts)
 

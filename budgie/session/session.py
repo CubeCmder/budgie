@@ -6,12 +6,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Optional
 
-from budgie.diff import StateDiff, diff
-from budgie.history import History, HistoryEntry, describe_diff, label_of
-from budgie.state import LedgerState
+from budgie.ledger.diff import StateDiff, diff
+from budgie.session.history import History, HistoryEntry, describe_diff, label_of
+from budgie.ledger.state import LedgerState
 
 if TYPE_CHECKING:
-    from budgie.graph.ledger import Ledger
+    from budgie.ledger.graph.ledger import Ledger
 
 # A change is any pure function from one state to the next, e.g.
 #   lambda s: s.without_accounts([acct.id])
@@ -90,7 +90,7 @@ class Session:
 
     @property
     def ledger(self) -> Ledger:
-        """Root of the node API for the current state (see ``budgie.graph``)."""
+        """Root of the node API for the current state (see ``budgie.ledger.graph``)."""
         return self._state.ledger
 
     @property

@@ -1,4 +1,4 @@
-"""Evaluating rule specs against transactions: pure functions over the data in ``budgie.records.rules``.
+"""Evaluating rule specs against transactions: pure functions over the data in ``budgie.ledger.records.rules``.
 
 A spec is compiled once into a small function (``compile_spec``), which is then run on many
 transactions. That keeps a categorization run fast: the type of each spec is looked up once, and
@@ -22,11 +22,11 @@ from typing import Optional, Union
 import numpy as np
 from rapidfuzz import fuzz, process
 
-from budgie.records.rules import (
+from budgie.ledger.records.rules import (
     AllOf, AmountConstraint, AnyOf, Constraint, Direction, KeywordSpec, MatchField, Not, RegexSpec, RuleBody,
     RuleRecord, RuleSpec,
 )
-from budgie.records.transaction import TransactionRecord
+from budgie.ledger.records.transaction import TransactionRecord
 
 
 @dataclass(frozen=True, slots=True)

@@ -22,8 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Generic, NamedTuple, Optional, Protocol, TypeVar, Union
 
-from budgie.errors import StalePlanError
-from budgie.state import LedgerState
+from budgie.utils.errors import StalePlanError
+from budgie.ledger.state import LedgerState
 
 # Where something is in a source: a line number for line-based files, a path such as "Expense > Food" for trees.
 Location = Union[int, str]

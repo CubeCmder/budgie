@@ -37,10 +37,10 @@ from PyQt5.QtGui import QPixmap, QPainter, QColor, QFont, QPen, QCursor
 from budgie.gui.app import BudgieApp
 from budgie.gui.menus import ShadowLessQMenu
 from budgie.gui.style import painted_icon
-from budgie.ids import AccountId, PersonId
-from budgie.records.account import AccountRecord, AccountType, SignConvention
-from budgie.records.person import PersonRecord
-from budgie.state import LedgerState
+from budgie.ledger.ids import AccountId, PersonId
+from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
+from budgie.ledger.records.person import PersonRecord
+from budgie.ledger.state import LedgerState
 from budgie.gui.dialog_buttons import make_default
 
 # Rotation used when creating persons, so avatars land on palette colors

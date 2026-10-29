@@ -4,8 +4,8 @@ from __future__ import annotations
 from typing import Callable, Optional
 
 from budgie.project.file import ProjectFile, SaveResult
-from budgie.session import Session
-from budgie.state import LedgerState
+from budgie.session.session import Session
+from budgie.ledger.state import LedgerState
 
 
 class AutoSave:

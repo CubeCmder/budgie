@@ -22,7 +22,7 @@ from PyQt5.QtWidgets import (
 
 from budgie.gui.app import BudgieApp
 from budgie.gui.dialog_buttons import make_default
-from budgie.records.groups import GroupRecord
+from budgie.ledger.records.groups import GroupRecord
 
 
 def group_colors() -> list[str]:

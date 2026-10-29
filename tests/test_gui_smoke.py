@@ -22,16 +22,16 @@ try:
 except ImportError:   # pragma: no cover
     HAVE_QT = False
 
-from budgie.categorization import Categorization
+from budgie.ledger.records.categorization import Categorization
 from budgie.gui.rows import build_rows
-from budgie.grouping import create_group_with, members_of
+from budgie.ledger.grouping import create_group_with, members_of
 from budgie.project import ProjectFile
-from budgie.records.account import AccountRecord, AccountType
-from budgie.records.categories import CategoryLevel, CategoryRecord
-from budgie.records.groups import GroupRecord
-from budgie.records.person import PersonRecord
+from budgie.ledger.records.account import AccountRecord, AccountType
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.groups import GroupRecord
+from budgie.ledger.records.person import PersonRecord
 from tests.test_interchange_categories import rules_json
-from budgie.records.rules import KeywordSpec, RuleRecord
+from budgie.ledger.records.rules import KeywordSpec, RuleRecord
 
 STATEMENT = (
     "Date,Description,Amount,Merchant\n"
@@ -461,7 +461,7 @@ class TestImportWizard(GuiCase):
 
 class TestAutoCategorize(GuiCase):
     def test_the_preview_lists_what_would_change_and_commit_applies_it(self):
-        from budgie.categorizer import categorize
+        from budgie.matching.categorizer import categorize
         from budgie.gui.categorize_preview import proposed_changes
         self.seed()
         preview = self.projects.preview(categorize(self.projects.state, label="Auto-categorize"))
@@ -523,7 +523,7 @@ class TestBackgroundCategorize(GuiCase):
     def test_a_ledger_that_changed_meanwhile_fails_the_task_instead_of_applying_a_stale_run(self):
         from unittest.mock import patch
         from PyQt5.QtWidgets import QDialog
-        from budgie.categorizer import categorize as real
+        from budgie.matching.categorizer import categorize as real
         from budgie.gui import categorize_preview
         from budgie.gui.tasks import TaskStatus
         self.seed()
@@ -543,7 +543,7 @@ class TestBackgroundCategorize(GuiCase):
     def test_a_second_click_while_it_runs_starts_nothing(self):
         import threading
         from unittest.mock import patch
-        from budgie.categorizer import categorize as real
+        from budgie.matching.categorizer import categorize as real
         from budgie.gui import categorize_preview
         from budgie.gui.categorize_preview import auto_categorize
         self.seed()
@@ -564,7 +564,7 @@ class TestBackgroundCategorize(GuiCase):
     def test_closing_the_project_cancels_the_run(self):
         import threading
         from unittest.mock import patch
-        from budgie.categorizer import categorize as real
+        from budgie.matching.categorizer import categorize as real
         from budgie.gui import categorize_preview
         from budgie.gui.categorize_preview import auto_categorize
         from budgie.gui.tasks import TaskStatus
@@ -1370,7 +1370,7 @@ class TestRuleLimitsDialog(GuiCase):
         self.assertFalse(limits._start.isEnabled())            # the row is off again: so is every field in it
 
     def test_an_amount_range_reads_as_exact_money(self):
-        from budgie.records.rules import AmountConstraint, Direction
+        from budgie.ledger.records.rules import AmountConstraint, Direction
         limits = self.dialog()._limits
         limits._amount_on.setChecked(True)
         limits._direction.setCurrentIndex(1)
@@ -1408,7 +1408,7 @@ class TestRuleLimitsDialog(GuiCase):
             limits.constraints()
 
     def test_the_dialog_builds_a_rule_with_limits(self):
-        from budgie.records.rules import RegexSpec
+        from budgie.ledger.records.rules import RegexSpec
         dialog = self.dialog()
         self.type_condition(dialog, "iga")
         dialog._limits._amount_on.setChecked(True)
@@ -1434,7 +1434,7 @@ class TestRuleLimitsDialog(GuiCase):
         self.assertIn("condition", shown[0])
 
     def test_a_rule_without_limits_is_unchanged(self):
-        from budgie.records.rules import RegexSpec
+        from budgie.ledger.records.rules import RegexSpec
         dialog = self.dialog()
         self.type_condition(dialog, "iga")
         dialog.accept()

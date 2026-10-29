@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from budgie.ids import PersonId
-from budgie.graph.node import Node, LabeledChange
-from budgie.records.person import PersonRecord
+from budgie.ledger.ids import PersonId
+from budgie.ledger.graph.node import Node, LabeledChange
+from budgie.ledger.records.person import PersonRecord
 
 if TYPE_CHECKING:
-    from budgie.graph.account_node import AccountNode
+    from budgie.ledger.graph.account_node import AccountNode
 
 
 class PersonNode(Node[PersonId, PersonRecord]):

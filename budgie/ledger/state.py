@@ -7,19 +7,19 @@ from typing import TYPE_CHECKING, Any, Generic, NamedTuple, Optional, Protocol, 
 
 from immutables import Map
 
-from budgie.categorization import Categorization
-from budgie.ids import AccountId, CategoryId, GroupId, MembershipId, PersonId, RuleId, TransactionId
-from budgie.index import Delta, StateIndex, Stores
-from budgie.links import LINKS, OnDelete
-from budgie.records.account import AccountRecord
-from budgie.records.categories import CategoryLevel, CategoryRecord
-from budgie.records.groups import GroupRecord, MembershipRecord
-from budgie.records.person import PersonRecord
-from budgie.records.rules import RuleRecord
-from budgie.records.transaction import TransactionRecord
+from budgie.ledger.records.categorization import Categorization
+from budgie.ledger.ids import AccountId, CategoryId, GroupId, MembershipId, PersonId, RuleId, TransactionId
+from budgie.ledger.index import Delta, StateIndex, Stores
+from budgie.ledger.links import LINKS, OnDelete
+from budgie.ledger.records.account import AccountRecord
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.groups import GroupRecord, MembershipRecord
+from budgie.ledger.records.person import PersonRecord
+from budgie.ledger.records.rules import RuleRecord
+from budgie.ledger.records.transaction import TransactionRecord
 
 if TYPE_CHECKING:
-    from budgie.graph.ledger import Ledger
+    from budgie.ledger.graph.ledger import Ledger
 
 K = TypeVar("K")  # a Map key (an id type)
 V = TypeVar("V")  # a Map value (a record type)
@@ -163,9 +163,9 @@ class LedgerState:
         Returns
         -------
         Ledger
-            Entry point to the node API; see ``budgie.graph``.
+            Entry point to the node API; see ``budgie.ledger.graph``.
         """
-        from budgie.graph.ledger import Ledger  # local import: nodes depend on this module
+        from budgie.ledger.graph.ledger import Ledger  # local import: nodes depend on this module
         return Ledger(self)
 
     def has_person(self, person: PersonRecord) -> bool:
@@ -223,7 +223,7 @@ class LedgerState:
     # They are bulk-first (one Map.mutate() batch per call), idempotent (re-applying the
     # same change returns ``self``), and enforce referential integrity so an orphaned
     # reference can never be represented. Removals cascade downwards; use
-    # ``budgie.diff.diff`` to preview exactly what a cascade will take.
+    # ``budgie.ledger.diff.diff`` to preview exactly what a cascade will take.
 
     def _replace(self, **edits: Edit[Any, Any]) -> "LedgerState":
         """Return a copy with some Maps swapped, or ``self`` if none actually changed.
@@ -646,7 +646,7 @@ class LedgerState:
         -----
         Every descendant is deleted too (an orphaned child is unrepresentable),
         and every categorization pointing at a deleted node is cleared,
-        manual ones included. Rules that target a deleted node are kept (see ``budgie.links``).
+        manual ones included. Rules that target a deleted node are kept (see ``budgie.ledger.links``).
         Preview the diff before committing.
         """
         return self._delete("categories", category_ids)

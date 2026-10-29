@@ -6,8 +6,8 @@ from uuid import uuid4
 from budgie.gui.history_rows import (
     MENU_LIMIT, START_DETAIL, START_TITLE, RowKind, history_rows, menu_rows, relative_time, step_note,
 )
-from budgie.records.person import PersonRecord
-from budgie.session import Session
+from budgie.ledger.records.person import PersonRecord
+from budgie.session.session import Session
 
 NOW = datetime(2026, 10, 25, 12, 0, tzinfo=timezone.utc)
 

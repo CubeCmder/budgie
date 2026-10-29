@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from budgie.ids import PersonId
+from budgie.ledger.ids import PersonId
 
 
 @dataclass(frozen=True)

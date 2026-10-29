@@ -10,11 +10,11 @@ from dataclasses import dataclass
 from typing import Optional
 from uuid import uuid4
 
-from budgie.ids import CategoryId, RuleId
-from budgie.matching import describe
-from budgie.records.categories import CategoryLevel, CategoryRecord
-from budgie.records.rules import RuleBody, RuleRecord
-from budgie.state import LedgerState
+from budgie.ledger.ids import CategoryId, RuleId
+from budgie.matching.matcher import describe
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.rules import RuleBody, RuleRecord
+from budgie.ledger.state import LedgerState
 
 # A category is named by the names of its ancestors and its own name, for example ("Expense", "Food", "Groceries").
 CategoryPath = tuple[str, ...]

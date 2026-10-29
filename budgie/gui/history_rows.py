@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional
 
-from budgie.history import History, HistoryEntry
+from budgie.session.history import History, HistoryEntry
 
 START_TITLE = "Start"
 START_DETAIL = "Before the first change"

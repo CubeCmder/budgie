@@ -9,15 +9,15 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar
 from immutables import Map
 
 if TYPE_CHECKING:
-    from budgie.categorization import Categorization
-    from budgie.ids import AccountId, CategoryId, GroupId, MembershipId, PersonId, RuleId, TransactionId
-    from budgie.records.account import AccountRecord
-    from budgie.records.categories import CategoryRecord
-    from budgie.records.groups import GroupRecord, MembershipRecord
-    from budgie.records.person import PersonRecord
-    from budgie.records.rules import RuleRecord
-    from budgie.records.transaction import TransactionRecord
-    from budgie.state import LedgerState
+    from budgie.ledger.records.categorization import Categorization
+    from budgie.ledger.ids import AccountId, CategoryId, GroupId, MembershipId, PersonId, RuleId, TransactionId
+    from budgie.ledger.records.account import AccountRecord
+    from budgie.ledger.records.categories import CategoryRecord
+    from budgie.ledger.records.groups import GroupRecord, MembershipRecord
+    from budgie.ledger.records.person import PersonRecord
+    from budgie.ledger.records.rules import RuleRecord
+    from budgie.ledger.records.transaction import TransactionRecord
+    from budgie.ledger.state import LedgerState
 
 K = TypeVar("K")  # entry key (an id type)
 V = TypeVar("V")  # entry value (a record type)

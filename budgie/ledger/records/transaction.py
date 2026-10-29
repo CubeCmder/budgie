@@ -3,14 +3,14 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from budgie.ids import AccountId, TransactionId
-from budgie.timeutil import UTC
+from budgie.ledger.ids import AccountId, TransactionId
+from budgie.utils.timeutil import UTC
 
 @dataclass(frozen=True)
 class TransactionRecord:
     """Objective, immutable record of a transaction. Owned by a single account.
 
-    ``date`` is aware and always UTC (see ``budgie.timeutil``)."""
+    ``date`` is aware and always UTC (see ``budgie.utils.timeutil``)."""
     id:             TransactionId
     account_id:     AccountId
     date:           datetime
@@ -23,9 +23,9 @@ class TransactionRecord:
     external_id:    Optional[str]        = None   # the bank's own id; unique per account when present
 
     def __post_init__(self) -> None:
-        # Naive datetimes are refused rather than guessed at; see ``budgie.timeutil.as_utc`` to make one.
+        # Naive datetimes are refused rather than guessed at; see ``budgie.utils.timeutil.as_utc`` to make one.
         if self.date.tzinfo is None or self.date.utcoffset() is None:
-            raise ValueError(f"a transaction date must be timezone-aware, got {self.date!r}; use budgie.timeutil.as_utc")
+            raise ValueError(f"a transaction date must be timezone-aware, got {self.date!r}; use budgie.utils.timeutil.as_utc")
         if self.date.utcoffset() != UTC.utcoffset(None):
             # One canonical zone, so equal moments compare equal and `.date()` means the same everywhere.
             object.__setattr__(self, "date", self.date.astimezone(UTC))

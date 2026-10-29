@@ -7,8 +7,8 @@ from uuid import uuid4
 
 from budgie.gui.import_flow import HELD, KNOWN, NEW, PROBLEM, build_preview, read_headers
 from budgie.readers.parsed import ColumnMapping
-from budgie.records.account import AccountRecord, AccountType, SignConvention
-from budgie.state import LedgerState
+from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
+from budgie.ledger.state import LedgerState
 
 LAYOUT = ColumnMapping(date="Date", amount="Amount", description="Description", merchant="Merchant")
 

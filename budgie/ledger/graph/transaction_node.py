@@ -4,15 +4,15 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional, Union, Any, TYPE_CHECKING
 
-from budgie.categorization import Categorization, CategorizationSource
+from budgie.ledger.records.categorization import Categorization, CategorizationSource
 
-from budgie.ids import TransactionId, CategoryId
-from budgie.graph.node import Node, LabeledChange, _as_id
-from budgie.graph.account_node import AccountNode
-from budgie.records.transaction import TransactionRecord
+from budgie.ledger.ids import TransactionId, CategoryId
+from budgie.ledger.graph.node import Node, LabeledChange, _as_id
+from budgie.ledger.graph.account_node import AccountNode
+from budgie.ledger.records.transaction import TransactionRecord
 
 if TYPE_CHECKING:
-    from budgie.graph.category_node import CategoryNode
+    from budgie.ledger.graph.category_node import CategoryNode
 
 class TransactionNode(Node[TransactionId, TransactionRecord]):
     """One transaction; created on demand and never cached (see ``NodeCollection``)."""
@@ -58,7 +58,7 @@ class TransactionNode(Node[TransactionId, TransactionRecord]):
 
         Parameters
         ----------
-        target : budgie.graph.category_node.CategoryNode or CategoryId
+        target : budgie.ledger.graph.category_node.CategoryNode or CategoryId
             The category to assign.
         source : CategorizationSource, default MANUAL
             Provenance of the assignment.

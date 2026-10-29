@@ -4,12 +4,12 @@ from datetime import datetime
 from unittest import TestCase
 from uuid import uuid4
 
-from budgie.diff import diff
-from budgie.history import DEFAULT_LABEL, describe_diff
-from budgie.records.categories import CategoryLevel, CategoryRecord
-from budgie.records.person import PersonRecord
-from budgie.session import Session
-from budgie.state import LedgerState
+from budgie.ledger.diff import diff
+from budgie.session.history import DEFAULT_LABEL, describe_diff
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.person import PersonRecord
+from budgie.session.session import Session
+from budgie.ledger.state import LedgerState
 
 
 def person(name: str) -> PersonRecord:

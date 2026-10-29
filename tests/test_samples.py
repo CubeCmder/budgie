@@ -17,16 +17,16 @@ class TestSamples(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from budgie.categorizer import categorize
+        from budgie.matching.categorizer import categorize
         from budgie.interchange import Import
         from budgie.interchange.formats.csv_format import CsvFormat
         from budgie.interchange.formats.json_format import JsonCategoryFormat
         from budgie.interchange.subjects.categories import CategorySubject
         from budgie.interchange.subjects.transactions import TransactionSubject
         from budgie.readers.parsed import ColumnMapping
-        from budgie.records.account import AccountRecord, AccountType, SignConvention
-        from budgie.records.person import PersonRecord
-        from budgie.state import LedgerState
+        from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
+        from budgie.ledger.records.person import PersonRecord
+        from budgie.ledger.state import LedgerState
 
         cls.manifest = manifest()
         state = LedgerState()

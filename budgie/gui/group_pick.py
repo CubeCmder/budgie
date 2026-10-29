@@ -26,7 +26,7 @@ from PyQt5.QtWidgets import (
 from budgie.gui.app import BudgieApp
 from budgie.gui.dialog_buttons import make_default
 from budgie.gui.rows import Row
-from budgie.ids import TransactionId
+from budgie.ledger.ids import TransactionId
 
 #: The most rows the list draws at once; a search narrows it. Keeps a project of tens of thousands responsive.
 SHOWN_LIMIT = 500

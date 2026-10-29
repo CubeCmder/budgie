@@ -34,7 +34,7 @@ from PyQt5.QtWidgets import (
 from budgie.gui.app import BudgieApp
 from budgie.gui.category_ops import Condition, parse_days_of_month, spec_from_conditions
 from budgie.gui.style import painted_icon
-from budgie.records.rules import AmountConstraint, Constraint, DateConstraint, Direction, RuleBody
+from budgie.ledger.records.rules import AmountConstraint, Constraint, DateConstraint, Direction, RuleBody
 from budgie.gui.dialog_buttons import make_default
 
 

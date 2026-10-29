@@ -11,21 +11,21 @@ from unittest import TestCase
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from budgie.categorization import Categorization, CategorizationSource
+from budgie.ledger.records.categorization import Categorization, CategorizationSource
 from budgie.project import AutoSave, ProjectError, ProjectFile, SaveResult, SCHEMA_VERSION
 from budgie.project import migrations, specs
 from budgie.project.tables import TABLES
-from budgie.records.account import AccountRecord, AccountType, SignConvention
-from budgie.records.categories import CategoryLevel, CategoryRecord
-from budgie.records.groups import GroupRecord, MembershipRecord, MembershipSource
-from budgie.records.person import PersonRecord
-from budgie.records.rules import (
+from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.groups import GroupRecord, MembershipRecord, MembershipSource
+from budgie.ledger.records.person import PersonRecord
+from budgie.ledger.records.rules import (
     AllOf, AmountConstraint, AnyOf, DateConstraint, Direction, KeywordSpec, MatchField, Not, RegexSpec, RuleRecord,
 )
-from budgie.records.transaction import TransactionRecord
-from budgie.session import Session
-from budgie.state import LedgerState
-from budgie.timeutil import UTC
+from budgie.ledger.records.transaction import TransactionRecord
+from budgie.session.session import Session
+from budgie.ledger.state import LedgerState
+from budgie.utils.timeutil import UTC
 
 STORES = ("persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups", "memberships")
 

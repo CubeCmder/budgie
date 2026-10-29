@@ -35,13 +35,13 @@ from typing import Any, Generic, Optional, TypeAlias, TypedDict, TypeVar
 
 from immutables import Map
 
-from budgie.categorization import Categorization
-from budgie.ids import AccountId, CategoryId, GroupId, MembershipId, PersonId, RuleId, TransactionId
-from budgie.records.account import AccountRecord
-from budgie.records.categories import CategoryRecord
-from budgie.records.groups import MembershipRecord
-from budgie.records.rules import RuleRecord
-from budgie.records.transaction import TransactionRecord
+from budgie.ledger.records.categorization import Categorization
+from budgie.ledger.ids import AccountId, CategoryId, GroupId, MembershipId, PersonId, RuleId, TransactionId
+from budgie.ledger.records.account import AccountRecord
+from budgie.ledger.records.categories import CategoryRecord
+from budgie.ledger.records.groups import MembershipRecord
+from budgie.ledger.records.rules import RuleRecord
+from budgie.ledger.records.transaction import TransactionRecord
 
 __all__ = [
     "StateIndex",

@@ -29,12 +29,12 @@ from PyQt5.QtWidgets import (
 )
 
 from budgie.gui.tasks import Task, TaskContext, TaskSpec
-from budgie.categorizer import CategorizationReport, Outcome, categorize
-from budgie.categorization import Categorization
+from budgie.matching.categorizer import CategorizationReport, Outcome, categorize
+from budgie.ledger.records.categorization import Categorization
 from budgie.gui.app import BudgieApp
 from budgie.gui.rows import CategoryView
-from budgie.session import Preview
-from budgie.state import LedgerState
+from budgie.session.session import Preview
+from budgie.ledger.state import LedgerState
 from budgie.gui.dialog_buttons import make_default
 
 

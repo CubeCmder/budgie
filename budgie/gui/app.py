@@ -32,7 +32,7 @@ from budgie.gui.project_manager import ProjectManager
 from budgie.gui.tasks import TaskManager
 from budgie.gui.transparent import make_transparent
 from budgie.gui.unsaved import settle_unsaved
-from budgie.history import label_of
+from budgie.session.history import label_of
 from budgie.gui.style import ColorPalette, Icons, Sizing, Typography, build_stylesheet
 
 _ASSETS = Path(__file__).resolve().parents[1] / "assets"

@@ -23,7 +23,7 @@ from typing import Any, Callable, Generic, Optional, TypeVar
 
 from PyQt5.QtCore import QObject, QRunnable, QThreadPool, pyqtSignal
 
-from budgie.progress import Cancelled
+from budgie.utils.progress import Cancelled
 
 T = TypeVar("T")
 
@@ -146,7 +146,7 @@ class _Signals(QObject):
 class TaskContext:
     """What a worker sees of its task: a progress report and a cancel check.
 
-    Used from the worker thread only. ``progress`` has the shape of ``budgie.progress.ProgressCallback``
+    Used from the worker thread only. ``progress`` has the shape of ``budgie.utils.progress.ProgressCallback``
     (with an optional message), so it can be passed straight to functions such as ``categorize``.
     """
 

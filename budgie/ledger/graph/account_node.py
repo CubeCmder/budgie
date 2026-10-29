@@ -6,14 +6,14 @@ from typing import Optional, Iterator, Iterable, TYPE_CHECKING
 from uuid import uuid4
 
 
-from budgie.ids import AccountId, TransactionId
-from budgie.graph.node import Node, LabeledChange, CreateChange
-from budgie.graph.person_node import PersonNode
-from budgie.records.account import AccountRecord, AccountType
-from budgie.records.transaction import TransactionRecord
+from budgie.ledger.ids import AccountId, TransactionId
+from budgie.ledger.graph.node import Node, LabeledChange, CreateChange
+from budgie.ledger.graph.person_node import PersonNode
+from budgie.ledger.records.account import AccountRecord, AccountType
+from budgie.ledger.records.transaction import TransactionRecord
 
 if TYPE_CHECKING:
-    from budgie.graph.transaction_node import TransactionNode
+    from budgie.ledger.graph.transaction_node import TransactionNode
 
 DateRange = tuple[datetime, datetime]
 
@@ -97,7 +97,7 @@ class AccountNode(Node[AccountId, AccountRecord]):
     ) -> CreateChange[TransactionId]:
         """Build a change adding one transaction to this account (``.new_id`` holds its id).
 
-        ``date`` must be timezone-aware (see ``budgie.timeutil.as_utc``); it is stored in UTC.
+        ``date`` must be timezone-aware (see ``budgie.utils.timeutil.as_utc``); it is stored in UTC.
         """
         account_id, new_id = self._id, uuid4()
         txn = TransactionRecord(new_id, account_id, date, amount, description, merchant, notes, transfer_id)

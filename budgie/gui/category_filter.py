@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from budgie.gui.rows import CategoryGroup
-from budgie.records.categories import CategoryType
+from budgie.ledger.records.categories import CategoryType
 
 OTHER_TYPE = "Other"
 

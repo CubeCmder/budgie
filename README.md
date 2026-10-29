@@ -49,7 +49,7 @@ The whole loop, from nothing to a categorized, saved ledger (this exact code is 
 from pathlib import Path
 from uuid import uuid4
 
-from budgie.categorizer import categorize
+from budgie.matching.categorizer import categorize
 from budgie.interchange import Import
 from budgie.interchange.formats.csv_format import CsvFormat
 from budgie.interchange.formats.json_format import JsonCategoryFormat
@@ -57,9 +57,9 @@ from budgie.interchange.subjects.categories import CategorySubject
 from budgie.interchange.subjects.transactions import TransactionSubject
 from budgie.project import AutoSave, ProjectFile
 from budgie.readers.parsed import ColumnMapping
-from budgie.records.account import AccountRecord, AccountType
-from budgie.session import Session
-from budgie.state import LedgerState
+from budgie.ledger.records.account import AccountRecord, AccountType
+from budgie.session.session import Session
+from budgie.ledger.state import LedgerState
 
 project = ProjectFile.create("household.budgie")      # a new project file
 session = Session(LedgerState())                       # the working state, with undo and redo

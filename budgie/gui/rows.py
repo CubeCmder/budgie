@@ -12,13 +12,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional, Union
 
-from budgie.categorization import Categorization
-from budgie.ids import CategoryId, TransactionId
-from budgie.records.account import AccountRecord
-from budgie.records.categories import CategoryLevel, CategoryRecord, CategoryType
-from budgie.records.groups import GroupRecord
-from budgie.records.transaction import TransactionRecord
-from budgie.state import LedgerState
+from budgie.ledger.records.categorization import Categorization
+from budgie.ledger.ids import CategoryId, TransactionId
+from budgie.ledger.records.account import AccountRecord
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
+from budgie.ledger.records.groups import GroupRecord
+from budgie.ledger.records.transaction import TransactionRecord
+from budgie.ledger.state import LedgerState
 
 #: An automatic match below this confidence (percent) is shown as "needs review".
 REVIEW_BELOW = 60.0

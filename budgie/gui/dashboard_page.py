@@ -52,9 +52,9 @@ from budgie.gui.transactions_page import (
     _type_bubble,
     matches_filter_state,
 )
-from budgie.ids import CategoryId
-from budgie.records.categories import CategoryType
-from budgie.state import LedgerState
+from budgie.ledger.ids import CategoryId
+from budgie.ledger.records.categories import CategoryType
+from budgie.ledger.state import LedgerState
 
 
 # ── Formatting ─────────────────────────────────────────────────────────────────

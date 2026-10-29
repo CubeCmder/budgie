@@ -13,14 +13,14 @@ from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
-from budgie.categorization import Categorization, CategorizationSource
+from budgie.ledger.records.categorization import Categorization, CategorizationSource
 from budgie.project import specs
-from budgie.records.account import AccountRecord, AccountType, SignConvention
-from budgie.records.categories import CategoryLevel, CategoryRecord
-from budgie.records.groups import GroupRecord, MembershipRecord, MembershipSource, membership_id
-from budgie.records.person import PersonRecord
-from budgie.records.rules import RuleRecord
-from budgie.records.transaction import TransactionRecord
+from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.groups import GroupRecord, MembershipRecord, MembershipSource, membership_id
+from budgie.ledger.records.person import PersonRecord
+from budgie.ledger.records.rules import RuleRecord
+from budgie.ledger.records.transaction import TransactionRecord
 
 Row = tuple[Any, ...]
 

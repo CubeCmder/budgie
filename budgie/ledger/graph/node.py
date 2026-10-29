@@ -22,8 +22,8 @@ from dataclasses import replace, dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar, Callable, Union
 
 if TYPE_CHECKING:
-    from budgie.graph.ledger import Ledger
-    from budgie.state import LedgerState
+    from budgie.ledger.graph.ledger import Ledger
+    from budgie.ledger.state import LedgerState
 
 PATH_SEP = " > "
 

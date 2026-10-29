@@ -37,11 +37,11 @@ from budgie.gui.group_dialogs import GroupDialog, name_taken, next_group_color
 from budgie.gui.group_pick import AddTransactionsDialog
 from budgie.gui.rows import build_rows
 from budgie.gui.style import painted_icon
-from budgie.grouping import add_to_group, members_of, remove_from_group
-from budgie.ids import GroupId
-from budgie.records.categories import CategoryType
-from budgie.records.groups import GroupRecord
-from budgie.state import LedgerState
+from budgie.ledger.grouping import add_to_group, members_of, remove_from_group
+from budgie.ledger.ids import GroupId
+from budgie.ledger.records.categories import CategoryType
+from budgie.ledger.records.groups import GroupRecord
+from budgie.ledger.state import LedgerState
 
 
 def _cents(amount: float) -> str:

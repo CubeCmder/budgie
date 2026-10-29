@@ -21,9 +21,9 @@ from typing import Optional
 from PyQt5.QtCore import QObject, QSettings, pyqtSignal
 
 from budgie.project import AutoSave, ProjectError, ProjectFile
-from budgie.history import History
-from budgie.session import Change, Preview, Session
-from budgie.state import LedgerState
+from budgie.session.history import History
+from budgie.session.session import Change, Preview, Session
+from budgie.ledger.state import LedgerState
 
 PROJECT_SUFFIX = ".budgie"
 FILE_FILTER = f"Budgie projects (*{PROJECT_SUFFIX});;All files (*)"

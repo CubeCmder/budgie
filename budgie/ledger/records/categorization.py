@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from enum import Enum, Flag, auto
 from typing import Optional
 
-from budgie.ids import CategoryId, RuleId
+from budgie.ledger.ids import CategoryId, RuleId
 
 
 class CategorizationSource(Enum):
