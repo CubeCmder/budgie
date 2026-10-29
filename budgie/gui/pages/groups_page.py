@@ -32,7 +32,8 @@ from PyQt5.QtWidgets import (
 
 from budgie.gui.app import BudgieApp
 from budgie.gui.pages.dashboard_page import DashboardCard, GroupedBarChart, StatCard, _fmt_money
-from budgie.gui.logic.group_data import GroupLine, GroupSummary, group_lines, summarize
+from budgie.analysis.groups import GroupLine, GroupSummary, group_lines, summarize
+from budgie.gui.logic.dashboard_data import periodize
 from budgie.gui.dialogs.group_dialogs import GroupDialog, name_taken, next_group_color
 from budgie.gui.dialogs.group_pick import AddTransactionsDialog
 from budgie.analysis.entries import build_entries
@@ -201,7 +202,7 @@ class GroupsPage(QWidget):
         self._state = BudgieApp.instance().projects.state
         state = self._state
         self._rows = build_entries(state) if state is not None else []
-        lines = group_lines(state, self._rows) if state is not None else []
+        lines = group_lines(state.groups.values(), self._rows) if state is not None else []
         if self._selected not in {line.group.id for line in lines}:
             self._selected = lines[0].group.id if lines else None
         self._lines = lines
@@ -233,7 +234,7 @@ class GroupsPage(QWidget):
             self._hint("Groups collect the transactions you want to see together, such as the costs of a condo.\n\n"
                        "Right-click transactions on the Transactions page and choose Add to group, or make a group here.")
             return
-        summary = summarize(group, self._rows, members_of(state, group.id))
+        summary = summarize(group, self._rows)
         self._summary = summary
         app = BudgieApp.instance()
 
@@ -292,7 +293,7 @@ class GroupsPage(QWidget):
                 chart_card = DashboardCard("By month")
                 chart = GroupedBarChart()
                 chart.setMinimumHeight(170)
-                chart.set_data(summary.months)
+                chart.set_data(periodize(list(summary.entries), "monthly"))
                 chart_card.body.addWidget(chart)
                 self._detail.addWidget(chart_card)
 
@@ -329,7 +330,7 @@ class GroupsPage(QWidget):
         bar.addWidget(add)
         section.addLayout(bar)
 
-        table = QTableWidget(len(summary.rows), 5)
+        table = QTableWidget(len(summary.entries), 5)
         self._table = table
         table.setHorizontalHeaderLabels(["Date", "Description", "Account", "Category", "Amount"])
         table.verticalHeader().hide()
@@ -341,7 +342,7 @@ class GroupsPage(QWidget):
         header.setSectionResizeMode(1, QHeaderView.Stretch)
         for column in (0, 2, 3, 4):
             header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
-        for index, row in enumerate(summary.rows):
+        for index, row in enumerate(summary.entries):
             amount = float(row.txn.amount)
             cells = [row.txn.date.strftime("%Y-%m-%d"), row.txn.description, row.account.name, pill_text(row), _cents(amount)]
             for column, text in enumerate(cells):
@@ -352,7 +353,7 @@ class GroupsPage(QWidget):
                 if column == 3 and not row.is_categorized:
                     item.setForeground(QBrush(QColor(p.text_hint)))
                 table.setItem(index, column, item)
-        table.setMinimumHeight(min(60 + 30 * max(len(summary.rows), 1), 420))
+        table.setMinimumHeight(min(60 + 30 * max(len(summary.entries), 1), 420))
         table.itemSelectionChanged.connect(lambda: self._remove_button.setEnabled(bool(table.selectionModel().selectedRows())))
         section.addWidget(table)
         return section
@@ -415,7 +416,7 @@ class GroupsPage(QWidget):
         if group is None or summary is None:
             return
         rows = sorted({index.row() for index in self._table.selectionModel().selectedRows()})
-        ids = [summary.rows[i].id for i in rows]
+        ids = [summary.entries[i].id for i in rows]
         if ids:
             self._edit(remove_from_group(group.id, ids), f"Remove {len(ids)} transaction(s) from {group.name}")
 

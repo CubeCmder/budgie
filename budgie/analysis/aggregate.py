@@ -17,7 +17,7 @@ from enum import Enum
 from typing import Optional, TypeVar
 
 from budgie.analysis.entries import CategoryKey, Entry
-from budgie.ledger.ids import AccountId, PersonId
+from budgie.ledger.ids import AccountId, GroupId, PersonId
 
 K = TypeVar("K", bound=Hashable)
 
@@ -41,6 +41,33 @@ class Total:
     count: int = 0
 
 
+def group_by_each(entries: Iterable[Entry], keys: Callable[[Entry], Iterable[K]]) -> dict[K, Total]:
+    """Add up entries under every key they have; an entry with several keys counts under each of them.
+
+    Parameters
+    ----------
+    entries : Iterable[Entry]
+        The entries to add up.
+    keys : Callable[[Entry], Iterable[K]]
+        Gives the keys of an entry, none or more (the groups an entry is in, for example).
+
+    Returns
+    -------
+    dict[K, Total]
+        One total for each key that at least one entry has, in the order the keys first appear.
+    """
+    amount: dict[K, Decimal] = {}
+    size: dict[K, Decimal] = {}
+    count: dict[K, int] = {}
+    for entry in entries:
+        value = entry.txn.amount
+        for k in dict.fromkeys(keys(entry)):
+            amount[k] = amount.get(k, Decimal(0)) + value
+            size[k] = size.get(k, Decimal(0)) + abs(value)
+            count[k] = count.get(k, 0) + 1
+    return {k: Total(amount[k], size[k], count[k]) for k in count}
+
+
 def group_by(entries: Iterable[Entry], key: Callable[[Entry], K]) -> dict[K, Total]:
     """Add up entries that share a key.
 
@@ -56,16 +83,7 @@ def group_by(entries: Iterable[Entry], key: Callable[[Entry], K]) -> dict[K, Tot
     dict[K, Total]
         One total for each key that at least one entry has, in the order the keys first appear.
     """
-    amount: dict[K, Decimal] = {}
-    size: dict[K, Decimal] = {}
-    count: dict[K, int] = {}
-    for entry in entries:
-        k = key(entry)
-        value = entry.txn.amount
-        amount[k] = amount.get(k, Decimal(0)) + value
-        size[k] = size.get(k, Decimal(0)) + abs(value)
-        count[k] = count.get(k, 0) + 1
-    return {k: Total(amount[k], size[k], count[k]) for k in count}
+    return group_by_each(entries, lambda entry: (key(entry),))
 
 
 class Period(str, Enum):
@@ -117,12 +135,17 @@ def by_merchant(entry: Entry) -> str:
     return entry.txn.merchant
 
 
+def by_groups(entry: Entry) -> tuple[GroupId, ...]:
+    """The keys of an entry that is in groups: the id of each group (use with ``group_by_each``)."""
+    return tuple(group.id for group in entry.groups)
+
+
 def by_weekday(entry: Entry) -> int:
     """The key of the weekday of the UTC day, 0 for Monday to 6 for Sunday."""
     return entry.txn.date.weekday()
 
 
 __all__ = [
-    "K", "Period", "Total", "by_account", "by_category", "by_merchant", "by_period", "by_person", "by_weekday",
-    "group_by",
+    "K", "Period", "Total", "by_account", "by_category", "by_groups", "by_merchant", "by_period", "by_person",
+    "by_weekday", "group_by", "group_by_each",
 ]

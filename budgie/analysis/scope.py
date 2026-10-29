@@ -16,7 +16,7 @@ from decimal import Decimal
 from typing import Optional, Protocol
 
 from budgie.analysis.entries import CategoryKey, Entry, Status
-from budgie.ledger.ids import AccountId, PersonId
+from budgie.ledger.ids import AccountId, GroupId, PersonId
 from budgie.ledger.records.categories import CategoryType
 
 
@@ -102,6 +102,24 @@ class InCategories:
 
 
 @dataclass(frozen=True)
+class InGroup:
+    """The transaction is in this group."""
+
+    group_id: GroupId
+
+    def matches(self, entry: Entry) -> bool:
+        return any(group.id == self.group_id for group in entry.groups)
+
+
+@dataclass(frozen=True)
+class NotHidden:
+    """The transaction is in no group that is hidden from totals."""
+
+    def matches(self, entry: Entry) -> bool:
+        return not any(group.hide_from_totals for group in entry.groups)
+
+
+@dataclass(frozen=True)
 class UnderCategory:
     """The transaction is filed in a bucket or below it (``Entry.category_key``): a subcategory counts as its category."""
 
@@ -147,6 +165,6 @@ class Scope:
 
 
 __all__ = [
-    "AmountBetween", "Criterion", "DateRange", "HasStatus", "InAccounts", "InCategories", "InFlow", "OwnedBy",
-    "Scope", "TextContains", "UnderCategory",
+    "AmountBetween", "Criterion", "DateRange", "HasStatus", "InAccounts", "InCategories", "InFlow", "InGroup", "NotHidden",
+    "OwnedBy", "Scope", "TextContains", "UnderCategory",
 ]

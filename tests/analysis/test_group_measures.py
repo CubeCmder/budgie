@@ -1,16 +1,18 @@
-"""The numbers of the Groups page and the dashboard's hidden-group rule."""
+"""What a group adds up to, and the scope of groups and of the hidden-group rule."""
 from dataclasses import replace
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from unittest import TestCase
 from uuid import uuid4
 
-from budgie.ledger.records.categorization import Categorization
-from budgie.gui.logic.group_data import group_lines, summarize, without_hidden
+from budgie.analysis.aggregate import by_groups, group_by_each
 from budgie.analysis.entries import build_entries
-from budgie.ledger.grouping import add_to_group, members_of
+from budgie.analysis.groups import group_lines, summarize
+from budgie.analysis.scope import InGroup, NotHidden, Scope
+from budgie.ledger.grouping import add_to_group
 from budgie.ledger.records.account import AccountRecord, AccountType
-from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType as T
+from budgie.ledger.records.categorization import Categorization
 from budgie.ledger.records.groups import GroupRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
@@ -42,24 +44,24 @@ class DataCase(TestCase):
                       .with_categorizations({self.down.id: Categorization(SAVINGS.id), self.notary.id: Categorization(MORTGAGE.id),
                                              self.move.id: Categorization(TRANSFER.id)}))
         self.state = add_to_group(self.condo.id, [t.id for t in self.all[:5]])(self.state)
-        self.rows = build_entries(self.state)
+        self.entries = build_entries(self.state)
 
     def summary(self):
-        return summarize(self.condo, self.rows, members_of(self.state, self.condo.id))
+        return summarize(self.condo, self.entries)
 
 
 class TestSummary(DataCase):
     def test_the_members_are_listed_newest_first_and_the_others_are_left_out(self):
-        self.assertEqual(["MOVE FUNDS", "REFUND", "SOFA", "NOTARY", "DOWN PAYMENT"], [r.txn.description for r in self.summary().rows])
+        self.assertEqual(["MOVE FUNDS", "REFUND", "SOFA", "NOTARY", "DOWN PAYMENT"],
+                         [e.txn.description for e in self.summary().entries])
 
     def test_totals_are_by_category_type_like_the_dashboard(self):
         totals = self.summary().totals
-        from budgie.ledger.records.categories import CategoryType as T
-        self.assertEqual({T.Income: 100.0, T.Expense: -2000.0, T.Savings: -5000.0, T.Transfer: -300.0}, totals.sums)
+        self.assertEqual({T.Income: 100, T.Expense: -2000, T.Savings: -5000, T.Transfer: -300}, totals.sums)
         self.assertEqual({T.Income: 1, T.Expense: 2, T.Savings: 1, T.Transfer: 1}, totals.counts)
 
     def test_the_total_is_every_amount_whatever_its_type(self):
-        self.assertEqual(-7200.0, self.summary().total)
+        self.assertEqual(Decimal(-7200), self.summary().total)
         self.assertEqual(5, self.summary().count)
 
     def test_the_date_span(self):
@@ -68,34 +70,54 @@ class TestSummary(DataCase):
 
     def test_the_months_are_continuous_and_leave_transfers_out(self):
         months = self.summary().months
-        self.assertEqual(["Jun 2026", "Jul 2026"], [m[0] for m in months])
-        self.assertEqual((0.0, 800.0, 5000.0), months[0][1])
-        self.assertEqual((100.0, 1200.0, 0.0), months[1][1])
+        self.assertEqual([date(2026, 6, 1), date(2026, 7, 1)], [m.start for m in months])
+        self.assertEqual((0, 800, 5000), (months[0].income, months[0].expenses, months[0].savings))
+        self.assertEqual((100, 1200, 0), (months[1].income, months[1].expenses, months[1].savings))
 
     def test_an_empty_group(self):
         empty = GroupRecord(uuid4(), "Nothing")
         state = self.state.with_groups([empty])
-        s = summarize(empty, build_entries(state), members_of(state, empty.id))
-        self.assertEqual((0, 0.0, None, None, []), (s.count, s.total, s.first, s.last, s.months))
+        s = summarize(empty, build_entries(state))
+        self.assertEqual((0, Decimal(0), None, None, []), (s.count, s.total, s.first, s.last, s.months))
 
 
 class TestLines(DataCase):
     def test_each_group_with_its_size_and_total_by_name(self):
         other = GroupRecord(uuid4(), "alpha")
         state = self.state.with_groups([other])
-        lines = group_lines(state, build_entries(state))
+        lines = group_lines(state.groups.values(), build_entries(state))
         self.assertEqual(["alpha", "Condo"], [line.group.name for line in lines])
-        self.assertEqual((0, 0.0), (lines[0].count, lines[0].total))
-        self.assertEqual((5, -7200.0), (lines[1].count, lines[1].total))
+        self.assertEqual((0, Decimal(0)), (lines[0].count, lines[0].total))
+        self.assertEqual((5, Decimal(-7200)), (lines[1].count, lines[1].total))
+
+    def test_a_transaction_in_two_groups_counts_in_both(self):
+        other = GroupRecord(uuid4(), "Moving")
+        state = self.state.with_groups([other])
+        state = add_to_group(other.id, [self.move.id, self.coffee.id])(state)
+        entries = build_entries(state)
+        lines = {line.group.name: line for line in group_lines(state.groups.values(), entries)}
+        self.assertEqual((5, 2), (lines["Condo"].count, lines["Moving"].count))
+        self.assertEqual(Decimal(-304), lines["Moving"].total)
+        totals = group_by_each(entries, by_groups)
+        self.assertEqual({self.condo.id: 5, other.id: 2}, {k: t.count for k, t in totals.items()})
 
 
-class TestWithoutHidden(DataCase):
+class TestScopes(DataCase):
+    def test_in_group_picks_the_members(self):
+        self.assertEqual(5, len(Scope((InGroup(self.condo.id),)).select(self.entries)))
+        self.assertEqual([], Scope((InGroup(uuid4()),)).select(self.entries))
+
     def test_nothing_changes_when_no_group_is_hidden(self):
-        kept, left_out = without_hidden(self.state, self.rows)
-        self.assertEqual((6, 0), (len(kept), left_out))
-        self.assertIs(self.rows, kept)
+        self.assertEqual(6, len(Scope((NotHidden(),)).select(self.entries)))
 
     def test_a_hidden_group_takes_its_transactions_out(self):
         state = self.state.with_groups([replace(self.condo, hide_from_totals=True)])
-        kept, left_out = without_hidden(state, build_entries(state))
-        self.assertEqual((["COFFEE"], 5), ([r.txn.description for r in kept], left_out))
+        kept = Scope((NotHidden(),)).select(build_entries(state))
+        self.assertEqual(["COFFEE"], [e.txn.description for e in kept])
+
+    def test_a_transaction_in_one_hidden_group_and_one_shown_group_is_hidden(self):
+        shown = GroupRecord(uuid4(), "Shown")
+        state = self.state.with_groups([shown, replace(self.condo, hide_from_totals=True)])
+        state = add_to_group(shown.id, [self.coffee.id, self.move.id])(state)
+        kept = Scope((NotHidden(),)).select(build_entries(state))
+        self.assertEqual(["COFFEE"], [e.txn.description for e in kept])

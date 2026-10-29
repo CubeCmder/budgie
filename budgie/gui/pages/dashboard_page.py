@@ -41,11 +41,11 @@ from PyQt5.QtCore import (
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 
 from budgie.analysis import measures
+from budgie.analysis.scope import NotHidden, Scope
 from budgie.gui.logic import dashboard_data as data
 from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.gui.logic.filter_state import scope_of
-from budgie.gui.logic.group_data import without_hidden
 from budgie.gui.logic.presentation import pill_text
 from budgie.analysis.entries import CategoryView, Entry, build_entries
 from budgie.gui.style import painted_icon
@@ -1379,7 +1379,8 @@ class DashboardPage(QWidget):
             r for r in self._all_rows if scope.matches(r)
         ]
         # Transactions of a group marked "hide from totals" are left out of every figure and chart on this page.
-        self._visible, self._left_out = without_hidden(self._state, in_scope) if self._state is not None else (in_scope, 0)
+        self._visible = Scope((NotHidden(),)).select(in_scope)
+        self._left_out = len(in_scope) - len(self._visible)
         self._update_subtitle()
         self._update_stats()
         self._chart.set_data(data.periodize(self._visible, self._period_mode))
