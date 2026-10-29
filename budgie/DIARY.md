@@ -104,6 +104,7 @@ Each feature and each issue is an entry. An entry has these fields:
 - F-001, F-002, F-003, F-004, F-005, F-006, F-008, F-012, F-021, F-022, F-031.
 - F-041, F-042, F-043, F-044, F-045, F-047, F-050, F-051, F-052, F-053, F-054, F-056.
 - F-061, F-062, F-063, F-064, F-065, F-066, F-067, F-068.
+- F-072, F-073, F-074.
 
 ---
 
@@ -364,6 +365,29 @@ The Categories page shows the rules of a category. It does not show the transact
 The user will select a rule and open the list of its transactions. The Transactions page can show the list with its filters.
 An automatic categorization keeps `matched_rule_id`, and the index has this link. A manual categorization has no rule.
 The list can be out of date after a rule change. See F-055.
+
+**F-071 Welcome window** — Done — 2026-10-29
+The app shows a floating window when no project opens by itself. The logo is on the left. The actions are on the right.
+The actions are New project, Open project, and the list of recent projects.
+The user can remove a project from the list or show its folder. A missing file shows in grey.
+The user can drop a project file on the window. The window closes when a project opens and returns when the user closes the project.
+An option, "Reopen the last project at startup", is on by default. The code is `budgie/gui/welcome.py`.
+
+**F-072 Sample project** — Future — 2026-10-29
+The welcome window will have a button that builds a project from the files in `samples/`.
+A new user will see the app with data before the user imports any file.
+The project will use a new file that the user names.
+
+**F-073 Facts about a recent project** — Future — 2026-10-29
+Each recent project will show a second line with its number of transactions and accounts.
+The window must read the file without a change and without a delay for a large file.
+A file that cannot be read must not stop the list.
+
+**F-074 Settings window** — Future — 2026-10-29
+The app will have one window for the settings of the user. Today the settings have no common place.
+The first setting to move there is "Reopen the last project at startup" from the welcome window (F-071).
+The user can change this setting only after the user closes the project and the welcome window returns.
+Auto-save and other options of the machine can move there later.
 
 ### 4.6 Groups
 

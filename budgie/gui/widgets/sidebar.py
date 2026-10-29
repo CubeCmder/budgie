@@ -470,12 +470,16 @@ class ProjectSwitcherButton(QWidget):
         path, _ = QFileDialog.getOpenFileName(
             self.window(), "Open project", "", FILE_FILTER,
         )
-        if path and settle_unsaved(self._manager, self.window()) and not self._manager.open_project(path):
-            QMessageBox.warning(self.window(), "Open project", self._manager.last_error)
+        if path and settle_unsaved(self._manager, self.window()):
+            self._open(Path(path))
 
     def _open_recent(self, path: Path) -> None:
-        if settle_unsaved(self._manager, self.window()) and not self._manager.open_project(path):
-            QMessageBox.warning(self.window(), "Open project", self._manager.last_error)
+        if settle_unsaved(self._manager, self.window()):
+            self._open(path)
+
+    def _open(self, path: Path) -> None:
+        """Open a project in the background; the window shows a spinner, and a message when it fails."""
+        self._manager.open_project_async(path, BudgieApp.instance().tasks)
 
     def _new_dialog(self) -> None:
         path, _ = QFileDialog.getSaveFileName(

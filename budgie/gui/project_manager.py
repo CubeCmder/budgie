@@ -12,18 +12,22 @@ their constructors:
 * ``dirtyChanged``   - whether there are unsaved changes flipped (only possible with auto-save off, or after a
   failed save).
 * ``autosaveChanged`` - auto-save was turned on or off.
+* ``openStarted`` / ``openFinished`` / ``openFailed`` - a project is read in the background (``open_project_async``).
 """
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
-from PyQt5.QtCore import QObject, QSettings, pyqtSignal
+from PyQt5.QtCore import QObject, QSettings, pyqtSignal, pyqtSlot
 
 from budgie.project import AutoSave, ProjectError, ProjectFile
 from budgie.session.history import History
 from budgie.session.session import Change, Preview, Session
 from budgie.ledger.state import LedgerState
+
+if TYPE_CHECKING:
+    from budgie.gui.tasks import TaskManager
 
 PROJECT_SUFFIX = ".budgie"
 FILE_FILTER = f"Budgie projects (*{PROJECT_SUFFIX});;All files (*)"
@@ -48,6 +52,12 @@ class ProjectManager(QObject):
         Emitted with the new value of ``is_dirty`` whenever it flips.
     autosaveChanged : pyqtSignal(bool)
         Emitted with the new value of ``autosave_enabled`` when the user turns auto-save on or off.
+    openStarted : pyqtSignal(str)
+        Emitted with the project's name when a background open begins.
+    openFinished : pyqtSignal()
+        Emitted when it ends, whatever the outcome (the project is active by then if it worked).
+    openFailed : pyqtSignal(str)
+        Emitted with the reason, before ``openFinished``, when the file could not be opened.
     """
 
     projectChanged = pyqtSignal(object)
@@ -55,6 +65,9 @@ class ProjectManager(QObject):
     saveFailed = pyqtSignal(str)
     dirtyChanged = pyqtSignal(bool)
     autosaveChanged = pyqtSignal(bool)
+    openStarted = pyqtSignal(str)
+    openFinished = pyqtSignal()
+    openFailed = pyqtSignal(str)
 
     MAX_RECENT: int = 6
 
@@ -67,6 +80,7 @@ class ProjectManager(QObject):
         self._settings = QSettings("Budgie", "Budgie")
         self._dirty = False
         self.last_error: str = ""
+        self._opening = False
 
     # ── State ────────────────────────────────────────────────────────────────
 
@@ -142,21 +156,41 @@ class ProjectManager(QObject):
         self._refresh_dirty()
         return ok
 
-    def recent_projects(self) -> list[Path]:
+    def recent_projects(self, include_missing: bool = False) -> list[Path]:
         """Recently opened project files, most recent first.
+
+        Parameters
+        ----------
+        include_missing : bool
+            ``False`` (default) leaves out the files that are gone from the disk; ``True`` keeps them, so a
+            list can show them as missing.
 
         Returns
         -------
         list[Path]
-            Paths whose files still exist on disk, capped at ``MAX_RECENT``.
+            No path twice, capped at ``MAX_RECENT``.
         """
         raw = self._settings.value("recent_projects", [], type=list)
         seen: list[Path] = []
         for entry in raw:
             path = Path(entry)
-            if path.exists() and path not in seen:
+            if (include_missing or path.exists()) and path not in seen:
                 seen.append(path)
         return seen[: self.MAX_RECENT]
+
+    def forget_recent(self, path: str | Path) -> None:
+        """Take a project off the recent list. The file is not touched."""
+        kept = [str(p) for p in self.recent_projects(include_missing=True) if p != Path(path)]
+        self._settings.setValue("recent_projects", kept)
+
+    @property
+    def reopen_last(self) -> bool:
+        """Whether the app opens the most recent project at startup (default ``True``)."""
+        return self._settings.value("reopen_last", True, type=bool)
+
+    @reopen_last.setter
+    def reopen_last(self, value: bool) -> None:
+        self._settings.setValue("reopen_last", bool(value))
 
     # ── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -181,6 +215,64 @@ class ProjectManager(QObject):
             return False
         self._activate(project, state)
         return True
+
+    @property
+    def is_opening(self) -> bool:
+        """Whether a background open is running."""
+        return self._opening
+
+    def open_project_async(self, path: str | Path, tasks: "TaskManager") -> bool:
+        """Read a project file on a worker thread, then make it the active one.
+
+        The file is read (and upgraded) off the interface thread, so the interface can show that work is going on.
+        Making the project active, and the pages drawing it, still happen on the interface thread.
+
+        Parameters
+        ----------
+        path : str or Path
+            A ``.budgie`` file.
+        tasks : TaskManager
+            Runs the read.
+
+        Returns
+        -------
+        bool
+            ``False`` when another open is still running (nothing is started); otherwise ``True``. The outcome
+            comes through ``openFailed`` and ``openFinished``.
+        """
+        from budgie.gui.tasks import TaskBusy, TaskSpec      # tasks.py is a sibling that may import this module
+
+        source = Path(path)
+        spec = TaskSpec(
+            title=f"Open {source.stem}",
+            work=lambda _context: ProjectFile.open(source),
+            on_done=self._finish_open,
+            exclusive="open-project",
+            scoped=False,                       # its result is the new project, not a result about the old one
+        )
+        try:
+            task = tasks.submit(spec)
+        except TaskBusy:
+            return False
+        self._opening = True
+        task.finished.connect(self._on_open_task_finished)
+        self.openStarted.emit(source.stem)
+        return True
+
+    def _finish_open(self, result: tuple[ProjectFile, LedgerState]) -> None:
+        """Make the project that a worker read the active one (runs on the interface thread)."""
+        project, state = result
+        self._activate(project, state)
+
+    @pyqtSlot(object)
+    def _on_open_task_finished(self, task: object) -> None:
+        """A background open ended: report a failure, then say it is over."""
+        self._opening = False
+        error = getattr(task, "error", "")
+        if error:
+            self.last_error = error.split(": ", 1)[-1]      # "ProjectError: <reason>" -> "<reason>"
+            self.openFailed.emit(self.last_error)
+        self.openFinished.emit()
 
     def new_project(self, path: str | Path) -> bool:
         """Create an empty project file at ``path`` and open it.

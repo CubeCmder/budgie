@@ -18,8 +18,8 @@ dependencies = [
     "pydantic",
     "immutables",
     "cachetools",
-    "numpy"
-
+    "numpy",
+    "pyqtspinner>=2.0.0",
 ]
 
 [project.optional-dependencies]

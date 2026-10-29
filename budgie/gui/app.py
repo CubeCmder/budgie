@@ -30,6 +30,7 @@ from budgie.gui.logic.history_rows import step_note
 from budgie.gui.views import _TOOLS, _VIEWS
 from budgie.gui.project_manager import ProjectManager
 from budgie.gui.tasks import TaskManager
+from budgie.gui.widgets.busy import OpeningFeedback
 from budgie.gui.widgets.transparent import make_transparent
 from budgie.gui.dialogs.unsaved import settle_unsaved
 from budgie.session.history import label_of
@@ -208,6 +209,7 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(app_icon())
         central = QWidget()
         self.setCentralWidget(central)
+        self._feedback = OpeningFeedback(self, app.projects)    # the spinner while a project opens
 
         layout = QHBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -365,17 +367,15 @@ class MainWindow(QMainWindow):
 # ── Entry point ────────────────────────────────────────────────────────────────
 
 def start() -> None:
-    """Create the application, reopen the most recent project (if it still exists) and run."""
+    """Create the application and run it: the most recent project opens by itself, else the welcome window shows."""
     _claim_taskbar_identity()
     app = BudgieApp(sys.argv)
     app.setWindowIcon(app_icon())      # every window and dialog inherits it
+    from budgie.gui.welcome import Launcher, WelcomeWindow    # here: both import this module
+
     window = MainWindow()
-
-    recent = app.projects.recent_projects()
-    if recent:
-        app.projects.open_project(recent[0])
-
-    window.show()
+    launcher = Launcher(app.projects, window, WelcomeWindow(app.projects))
+    launcher.begin()
     sys.exit(app.exec_())
 
 

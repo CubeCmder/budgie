@@ -51,6 +51,10 @@ class ColorPalette:
     amber:    str = "#BA7517"   # reserved for "needs attention"
     accent:   str = "#378ADD"   # selection, focus, manual categorization
 
+    # The budgie itself (taken from the logo): used for the spinner, never for data
+    brand_green: str = "#14A064"
+    brand_gold:  str = "#F0C63C"
+
     def account_color(self, account_type: str) -> str:
         """Color for a given account type string."""
         return {
