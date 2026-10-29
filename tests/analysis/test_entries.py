@@ -145,3 +145,24 @@ class TestCategoryView(TestCase):
     def test_only_level_two_categories_are_groups(self):
         ids = {g.id for g in self.view.groups()}
         self.assertEqual({FOOD.id, HOME.id, EMPLOYMENT.id}, ids)
+
+
+class TestSharedEntries(TestCase):
+    def test_the_same_state_is_worked_out_once_and_every_caller_gets_its_own_list(self):
+        from unittest import mock
+        state = state_with((txn(), None))
+        with mock.patch("budgie.analysis.entries._make_entries", wraps=__import__("budgie.analysis.entries", fromlist=["x"])._make_entries) as make:
+            first, second = build_entries(state), build_entries(state)
+        self.assertEqual(1, make.call_count)
+        self.assertIsNot(first, second)
+        self.assertIs(first[0], second[0])
+        first.clear()                                  # a caller may change its list
+        self.assertEqual(1, len(build_entries(state)))
+
+    def test_a_changed_state_gets_new_entries(self):
+        before = state_with((txn(), None))
+        t = txn()
+        after = before.with_transactions([t])
+        self.assertEqual(1, len(build_entries(before)))
+        self.assertEqual(2, len(build_entries(after)))
+        self.assertEqual(1, len(build_entries(before)))

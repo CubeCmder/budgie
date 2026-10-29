@@ -39,6 +39,7 @@ from budgie.gui.dialogs.group_pick import AddTransactionsDialog
 from budgie.analysis.entries import build_entries
 from budgie.gui.logic.presentation import pill_text
 from budgie.gui.style import painted_icon
+from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.ledger.grouping import add_to_group, members_of, remove_from_group
 from budgie.ledger.ids import GroupId
 from budgie.ledger.records.categories import CategoryType
@@ -103,7 +104,7 @@ class _GroupItem(QFrame):
         super().mouseReleaseEvent(event)
 
 
-class GroupsPage(QWidget):
+class GroupsPage(ReloadingPage):
     """Master-detail view of the groups of the open project."""
 
     LIST_WIDTH = 290
@@ -172,8 +173,8 @@ class GroupsPage(QWidget):
         body.addWidget(detail_scroll, stretch=1)
         layout.addLayout(body, stretch=1)
 
-        app.projects.projectChanged.connect(self._reload)
-        app.projects.stateChanged.connect(self._reload)
+        app.projects.projectChanged.connect(self._request_reload)
+        app.projects.stateChanged.connect(self._request_reload)
         self._reload()
 
     # =========================================================================

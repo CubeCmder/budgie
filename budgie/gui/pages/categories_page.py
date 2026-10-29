@@ -55,6 +55,7 @@ from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, Cate
 from budgie.ledger.records.rules import KeywordSpec, RegexSpec, RuleRecord
 from budgie.ledger.state import LedgerState
 from budgie.gui.widgets.dialog_buttons import make_default
+from budgie.gui.widgets.lazy import ReloadingPage
 
 _MONO = "Consolas"
 
@@ -400,7 +401,7 @@ class NewCategoryDialog(QDialog):
 
 # ── Page ───────────────────────────────────────────────────────────────────────
 
-class CategoriesPage(QWidget):
+class CategoriesPage(ReloadingPage):
     """
     Master-detail taxonomy editor.
 
@@ -502,8 +503,8 @@ class CategoriesPage(QWidget):
         body.addWidget(self._detail_scroll, stretch=1)
 
         app.projects.projectChanged.connect(self._on_project_changed)
-        app.projects.stateChanged.connect(self._reload)
-        self._on_project_changed(app.projects.session)
+        app.projects.stateChanged.connect(self._request_reload)
+        self._reload()
 
     # =========================================================================
     # Tree pane construction
@@ -597,7 +598,7 @@ class CategoriesPage(QWidget):
         self._selection = None
         self._expanded.clear()
         self._reset_transients()
-        self._reload()
+        self._request_reload()
 
     def _reset_transients(self) -> None:
         self._adding_pattern = None

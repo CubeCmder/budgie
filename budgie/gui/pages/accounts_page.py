@@ -42,6 +42,7 @@ from budgie.ledger.records.account import AccountRecord, AccountType, SignConven
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.state import LedgerState
 from budgie.gui.widgets.dialog_buttons import make_default
+from budgie.gui.widgets.lazy import ReloadingPage
 
 # Rotation used when creating persons, so avatars land on palette colors
 # instead of Person's random default.
@@ -312,7 +313,7 @@ class AccountDialog(QDialog):
 
 # ── Page ───────────────────────────────────────────────────────────────────────
 
-class AccountsPage(QWidget):
+class AccountsPage(ReloadingPage):
     """Accounts grouped by owning person, with CRUD for both entities."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -403,8 +404,8 @@ class AccountsPage(QWidget):
         scroll.setWidget(list_widget)
         layout.addWidget(scroll, stretch=1)
 
-        app.projects.projectChanged.connect(self._reload)
-        app.projects.stateChanged.connect(self._reload)
+        app.projects.projectChanged.connect(self._request_reload)
+        app.projects.stateChanged.connect(self._request_reload)
         self._reload()
 
     # =========================================================================

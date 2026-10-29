@@ -31,6 +31,7 @@ from budgie.gui.views import _TOOLS, _VIEWS
 from budgie.gui.project_manager import ProjectManager
 from budgie.gui.tasks import TaskManager
 from budgie.gui.widgets.busy import OpeningFeedback
+from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.transparent import make_transparent
 from budgie.gui.dialogs.unsaved import settle_unsaved
 from budgie.session.history import label_of
@@ -284,6 +285,9 @@ class MainWindow(QMainWindow):
 
     def _switch_page(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
+        page = self.stack.currentWidget()
+        if isinstance(page, ReloadingPage):
+            page.refresh_if_stale()      # a page the window does not show yet (and so gets no show event)
         self.sidebar.set_active(index)
 
     def _undo(self) -> None:

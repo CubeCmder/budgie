@@ -65,6 +65,7 @@ from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
 from budgie.utils.timeutil import as_utc
 from budgie.gui.widgets.dialog_buttons import make_default
+from budgie.gui.widgets.lazy import ReloadingPage
 
 
 _TYPE_LETTER = {
@@ -897,7 +898,7 @@ class TransactionEditor(QDialog):
 
 # ── Page ───────────────────────────────────────────────────────────────────────
 
-class TransactionsPage(QWidget):
+class TransactionsPage(ReloadingPage):
     """
     The transactions working view (§2 of the design spec).
 
@@ -1067,8 +1068,8 @@ class TransactionsPage(QWidget):
         column.addWidget(scroll, stretch=1)
 
         app.projects.projectChanged.connect(self._on_project_changed)
-        app.projects.stateChanged.connect(self._reload)
-        self._on_project_changed(app.projects.session)
+        app.projects.stateChanged.connect(self._request_reload)
+        self._reload()
 
     # =========================================================================
     # Data loading
@@ -1078,7 +1079,7 @@ class TransactionsPage(QWidget):
     def _on_project_changed(self, session) -> None:
         self._selected_ids.clear()
         self._anchor_index = None
-        self._reload()
+        self._request_reload()
 
     @pyqtSlot()
     def _reload(self) -> None:

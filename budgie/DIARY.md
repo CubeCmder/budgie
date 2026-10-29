@@ -389,6 +389,16 @@ The first setting to move there is "Reopen the last project at startup" from the
 The user can change this setting only after the user closes the project and the welcome window returns.
 Auto-save and other options of the machine can move there later.
 
+**F-075 Spinner while a project opens** — Done — 2026-10-29
+The app reads a project file on a worker thread. A spinner in the green of the logo shows over the window.
+A line under the spinner gives the name of the project. A message gives the reason when the file does not open.
+The spinner uses the `pyqtspinner` library. The page redraws still run on the interface thread, so the spinner stops for a short time.
+
+**F-076 Faster project opening** — Done — 2026-10-29
+A page that is not visible does not redraw. It marks itself as stale and redraws when the user shows it.
+`build_entries` keeps the result for the last state, so the pages share one result.
+A project with 30 000 transactions opened in 1.6 seconds. It now opens in 0.9 seconds.
+
 ### 4.6 Groups
 
 **F-060 Groups** — Done — 2026-10-25
@@ -506,3 +516,8 @@ The port kept both faults to keep the look identical to the old app.
 **I-019 Old names in the scripts** — Closed — 2026-10-29
 The `scripts/` directory and `.claude/settings.local.json` are not in the repository now.
 Only a comment in `budgie/gui/style.py` names the old program `budgeter`. It points to the old theme file.
+
+**I-020 Test runs erased the recent projects** — Closed — 2026-10-29
+The smoke tests cleared the real settings of the app. Each test run erased the list of recent projects of the user.
+The app and the tests now get the settings from `app_settings()`. `tests/conftest.py` points it at a temporary file.
+Two tests fail if a test run uses the real settings again.

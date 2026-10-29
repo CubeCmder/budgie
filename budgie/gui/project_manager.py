@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Optional
 
 from PyQt5.QtCore import QObject, QSettings, pyqtSignal, pyqtSlot
 
+from budgie.gui.settings import app_settings
 from budgie.project import AutoSave, ProjectError, ProjectFile
 from budgie.session.history import History
 from budgie.session.session import Change, Preview, Session
@@ -77,7 +78,7 @@ class ProjectManager(QObject):
         self._project: Optional[ProjectFile] = None
         self._autosave: Optional[AutoSave] = None
         self._unsubscribe = lambda: None
-        self._settings = QSettings("Budgie", "Budgie")
+        self._settings = app_settings()
         self._dirty = False
         self.last_error: str = ""
         self._opening = False

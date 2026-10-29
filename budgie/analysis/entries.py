@@ -10,6 +10,7 @@ widgets are the business of whoever shows it.
 """
 from __future__ import annotations
 
+import weakref
 from dataclasses import dataclass
 from enum import Enum
 from typing import Optional, Union
@@ -235,8 +236,16 @@ class Entry:
         return self.category_key
 
 
+#: The entries of the state that ``build_entries`` served last. Several pages ask for the entries of the same state
+#: one after the other (a project that opens, an edit); a state never changes, so they can share one result.
+_last: Optional[tuple["weakref.ref[LedgerState]", tuple[Entry, ...]]] = None
+
+
 def build_entries(state: LedgerState) -> list[Entry]:
     """Make a ``Entry`` for every transaction of the ledger.
+
+    The result for the last state asked about is kept, so that asking again for the same state costs a copy of a list.
+    The state is held weakly: it is not kept alive by this.
 
     Parameters
     ----------
@@ -246,25 +255,36 @@ def build_entries(state: LedgerState) -> list[Entry]:
     Returns
     -------
     list[Entry]
-        One per transaction, in no particular order (the ledger keeps none; pages sort).
+        One per transaction, in no particular order (the ledger keeps none; pages sort). A new list each time: a
+        caller may change it. The entries are frozen and shared.
     """
+    global _last
+    if _last is not None and _last[0]() is state:
+        return list(_last[1])
+    entries = _make_entries(state)
+    _last = (weakref.ref(state), tuple(entries))
+    return entries
+
+
+def _make_entries(state: LedgerState) -> list[Entry]:
+    """Work out the entries of a state (``build_entries`` without the cache)."""
     view = CategoryView(state)
     in_groups: dict[TransactionId, list[GroupRecord]] = {}
     for membership in state.memberships.values():
         group = state.groups.get(membership.group_id)
         if group is not None:
             in_groups.setdefault(membership.transaction_id, []).append(group)
-    rows = []
+    entries = []
     for txn in state.transactions.values():
         categorization = state.categorizations.get(txn.id)
         target = state.categories.get(categorization.target_id) if categorization is not None else None
-        rows.append(Entry(
+        entries.append(Entry(
             txn, state.accounts[txn.account_id], categorization if target is not None else None, target,
             view.path(target.id) if target is not None else (),
             view.type_of(target.id) if target is not None else None,
             tuple(sorted(in_groups.get(txn.id, ()), key=lambda g: g.name.lower())),
         ))
-    return rows
+    return entries
 
 
 __all__ = ["CategoryGroup", "CategoryKey", "CategoryView", "Entry", "Origin", "Precision", "REVIEW_BELOW", "Status", "build_entries"]

@@ -50,6 +50,7 @@ from budgie.gui.logic.presentation import pill_text
 from budgie.analysis.entries import CategoryView, Entry, build_entries
 from budgie.gui.style import painted_icon
 from budgie.gui.widgets.transparent import make_transparent
+from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.pages.transactions_page import (
     FilterPanel,
     _ElideLabel,
@@ -1102,7 +1103,7 @@ class CategoryPieCard(DashboardCard):
 
 # ── Page ───────────────────────────────────────────────────────────────────────
 
-class DashboardPage(QWidget):
+class DashboardPage(ReloadingPage):
     """
     The read-only dashboard view (§3 of the design spec).
 
@@ -1248,8 +1249,8 @@ class DashboardPage(QWidget):
         body_layout.addLayout(grid)
         body_layout.addStretch()
 
-        app.projects.projectChanged.connect(self._reload)
-        app.projects.stateChanged.connect(self._reload)
+        app.projects.projectChanged.connect(self._request_reload)
+        app.projects.stateChanged.connect(self._request_reload)
         self._reload()
 
     # =========================================================================

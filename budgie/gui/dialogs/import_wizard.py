@@ -15,7 +15,7 @@ import json
 from pathlib import Path
 from typing import Optional
 
-from PyQt5.QtCore import QSettings, Qt, pyqtSlot
+from PyQt5.QtCore import Qt, pyqtSlot
 from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import (
     QCheckBox,
@@ -38,6 +38,7 @@ from PyQt5.QtWidgets import (
 
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic.import_flow import HELD, KNOWN, NEW, PROBLEM, DraftPreview, build_preview, read_headers
+from budgie.gui.settings import app_settings
 from budgie.gui.style import painted_icon
 from budgie.interchange.core import SuspectedRun, Verdict
 from budgie.readers.parsed import ColumnMapping
@@ -84,7 +85,7 @@ class ImportWizard(QDialog):
         app = BudgieApp.instance()
         self._p = app.palette
         self._projects = app.projects
-        self._settings = QSettings("Budgie", "Budgie")
+        self._settings = app_settings()
 
         self._path: Optional[Path] = None
         self._headers: list[str] = []

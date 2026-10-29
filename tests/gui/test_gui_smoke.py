@@ -17,6 +17,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 try:
     from PyQt5.QtCore import QEvent, QSettings
+    from budgie.gui.settings import app_settings
     from PyQt5.QtWidgets import QApplication, QDialog, QLabel
     HAVE_QT = True
 except ImportError:   # pragma: no cover
@@ -58,12 +59,16 @@ class GuiCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from budgie.gui.app import BudgieApp
-        QSettings("Budgie", "Budgie").clear()
+        app_settings().clear()
         cls.app = BudgieApp.instance() or BudgieApp([])
 
     def setUp(self):
         from budgie.gui.app import MainWindow
-        QSettings("Budgie", "Budgie").clear()
+        from budgie.gui.widgets.lazy import ReloadingPage
+        app_settings().clear()
+        # These tests read pages they never show: every page redraws at once here (test_lazy_pages covers the rest).
+        ReloadingPage.lazy = False
+        self.addCleanup(setattr, ReloadingPage, "lazy", True)
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         # The manager's settings (recent projects, auto-save) live in a file of this test, not in the registry:
