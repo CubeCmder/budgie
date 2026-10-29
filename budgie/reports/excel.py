@@ -44,8 +44,10 @@ from openpyxl.workbook.defined_name import DefinedName  # type: ignore[import-un
 from openpyxl.worksheet.datavalidation import DataValidation  # type: ignore[import-untyped]
 from openpyxl.worksheet.table import Table, TableStyleInfo  # type: ignore[import-untyped]
 
-from budgie.ledger.records.categorization import Categorization
-from budgie.ledger.ids import AccountId, CategoryId
+from budgie.analysis.entries import Entry, build_entries
+from budgie.analysis.scope import Criterion, InAccounts, Scope
+from budgie.analysis.scope import DateRange as DaysBetween
+from budgie.ledger.ids import AccountId
 from budgie.interchange.core import ExportResult
 from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
@@ -149,15 +151,13 @@ def _catalog(state: LedgerState) -> _Catalog:
     return _Catalog(path_to_type, {name: sorted(subs) for name, subs in parent_to_subs.items()})
 
 
-def _cells_of(state: LedgerState, categorization: Optional[Categorization]) -> tuple[Optional[str], str, str]:
-    """The ``(type_name, category, subcategory)`` cells for a categorization (see the module docstring)."""
-    target: Optional[CategoryRecord] = None
-    if categorization is not None:
-        target = state.categories.get(categorization.target_id)   # a dangling target reads as uncategorized
+def _cells_of(entry: Entry) -> tuple[Optional[str], str, str]:
+    """The ``(type_name, category, subcategory)`` cells for an entry (see the module docstring)."""
+    target = entry.target   # None for a dangling target: it reads as uncategorized
     if target is None:
         return None, "", ""
-    if target.level == CategoryLevel.Three and target.parent_id is not None and target.parent_id in state.categories:
-        return None, state.categories[target.parent_id].name, target.name
+    if target.level == CategoryLevel.Three and len(entry.path) >= 2:   # a shorter path: the parent is gone
+        return None, entry.path[-2], target.name
     if target.level == CategoryLevel.Two:
         return None, target.name, _NO_SUBCATEGORY
     return target.name, "", ""
@@ -186,22 +186,23 @@ def build_rows(
         and amount so the report is reproducible (the ledger keeps no order).
     """
     chosen = list(accounts) if accounts is not None else sorted(state.accounts.values(), key=lambda a: a.name)
-    first = last = None
+    criteria: list[Criterion] = [InAccounts(frozenset(a.id for a in chosen))]
     if date_range is not None:
         first, last = (d.date() if isinstance(d, datetime) else d for d in date_range)
+        criteria.append(DaysBetween(first, last))
+    entries = Scope(tuple(criteria)).select(build_entries(state))
+
+    by_account: dict[AccountId, list[Entry]] = {account.id: [] for account in chosen}
+    for entry in entries:
+        by_account[entry.account.id].append(entry)
 
     rows: list[ReportRow] = []
     for account in chosen:
-        records = [state.transactions[i] for i in state.index.txns_for_account(account.id)]
-        records.sort(key=lambda t: (t.date, t.description, t.amount))
-        for txn in records:
-            day = txn.date.date()
-            if (first is not None and day < first) or (last is not None and day > last):
-                continue
-            categorization = state.categorizations.get(txn.id)
-            type_name, category, subcategory = _cells_of(state, categorization)
+        for entry in sorted(by_account[account.id], key=lambda e: (e.txn.date, e.txn.description, e.txn.amount)):
+            txn, categorization = entry.txn, entry.categorization
+            type_name, category, subcategory = _cells_of(entry)
             rows.append(ReportRow(
-                account=account.name, day=day, amount=txn.amount, description=txn.description,
+                account=account.name, day=txn.date.date(), amount=txn.amount, description=txn.description,
                 merchant=txn.merchant, notes=txn.notes, bank_id=txn.external_id or "",
                 type_name=type_name, category=category, subcategory=subcategory,
                 source=categorization.source.value if categorization else "",

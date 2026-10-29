@@ -39,40 +39,40 @@ def state_with(*pairs):
     return state.with_categorizations({t.id: c for t, c in pairs if c is not None})
 
 
-def only_row(target=None, source=CategorizationSource.MANUAL, confidence=100.0):
+def only_entry(target=None, source=CategorizationSource.MANUAL, confidence=100.0):
     t = txn()
     state = state_with((t, Categorization(target.id, source, confidence) if target else None))
-    (row,) = build_entries(state)
-    return row
+    (entry,) = build_entries(state)
+    return entry
 
 
 class TestClassification(TestCase):
     def test_uncategorized(self):
-        row = only_row()
-        self.assertEqual((frozenset({Status.REVIEW}), "uncat"), (row.statuses, row.category_key))
-        self.assertEqual((None, None), (row.precision, row.cat_type))
-        self.assertTrue(row.needs_review)
-        self.assertFalse(row.is_categorized)
+        entry = only_entry()
+        self.assertEqual((frozenset({Status.REVIEW}), "uncat"), (entry.statuses, entry.category_key))
+        self.assertEqual((None, None), (entry.precision, entry.cat_type))
+        self.assertTrue(entry.needs_review)
+        self.assertFalse(entry.is_categorized)
 
     def test_manual_and_imported_are_the_same_protection_class(self):
         for source in (CategorizationSource.MANUAL, CategorizationSource.IMPORTED):
             with self.subTest(source):
-                row = only_row(GROCERIES, source)
-                self.assertEqual(frozenset({Status.MANUAL}), row.statuses)
-                self.assertFalse(row.needs_review)
+                entry = only_entry(GROCERIES, source)
+                self.assertEqual(frozenset({Status.MANUAL}), entry.statuses)
+                self.assertFalse(entry.needs_review)
 
     def test_a_confident_automatic_match_is_auto(self):
-        row = only_row(GROCERIES, CategorizationSource.AUTO_REGEX, 90.0)
-        self.assertEqual(frozenset({Status.AUTO}), row.statuses)
+        entry = only_entry(GROCERIES, CategorizationSource.AUTO_REGEX, 90.0)
+        self.assertEqual(frozenset({Status.AUTO}), entry.statuses)
 
     def test_a_weak_automatic_match_needs_review_too(self):
-        weak = only_row(GROCERIES, CategorizationSource.AUTO_KEYWORD, REVIEW_BELOW - 0.1)
-        edge = only_row(GROCERIES, CategorizationSource.AUTO_KEYWORD, REVIEW_BELOW)
+        weak = only_entry(GROCERIES, CategorizationSource.AUTO_KEYWORD, REVIEW_BELOW - 0.1)
+        edge = only_entry(GROCERIES, CategorizationSource.AUTO_KEYWORD, REVIEW_BELOW)
         self.assertEqual(frozenset({Status.AUTO, Status.REVIEW}), weak.statuses)
         self.assertEqual(frozenset({Status.AUTO}), edge.statuses)
 
     def test_the_level_of_the_target_is_its_precision_and_bucket(self):
-        sub, category, kind = only_row(GROCERIES), only_row(FOOD), only_row(EXPENSE)
+        sub, category, kind = only_entry(GROCERIES), only_entry(FOOD), only_entry(EXPENSE)
         self.assertEqual((Precision.SUBCATEGORY, Precision.CATEGORY, Precision.TYPE),
                          (sub.precision, category.precision, kind.precision))
         self.assertEqual(("cat", FOOD.id), sub.category_key)        # a subcategory rolls up to its category
@@ -80,23 +80,23 @@ class TestClassification(TestCase):
         self.assertEqual(("type", "Expense"), kind.category_key)
 
     def test_paths_and_types(self):
-        sub, category, kind = only_row(GROCERIES), only_row(FOOD), only_row(EXPENSE)
+        sub, category, kind = only_entry(GROCERIES), only_entry(FOOD), only_entry(EXPENSE)
         self.assertEqual(("Expense > Food > Groceries", "Expense > Food", "Expense"),
                          (sub.path_text, category.path_text, kind.path_text))
         self.assertEqual((CategoryType.Expense,) * 3, (sub.cat_type, category.cat_type, kind.cat_type))
-        self.assertEqual(CategoryType.Income, only_row(EMPLOYMENT).cat_type)
+        self.assertEqual(CategoryType.Income, only_entry(EMPLOYMENT).cat_type)
 
     def test_a_categorization_whose_category_is_gone_reads_as_uncategorized(self):
         t = txn()
         state = state_with((t, None))
         state = dataclasses.replace(state, categorizations=state.categorizations.set(t.id, Categorization(uuid4())))
-        (row,) = build_entries(state)
-        self.assertEqual(("uncat", None), (row.category_key, row.categorization))
+        (entry,) = build_entries(state)
+        self.assertEqual(("uncat", None), (entry.category_key, entry.categorization))
 
     def test_the_row_knows_its_account_and_id(self):
         t = txn()
-        (row,) = build_entries(state_with((t, None)))
-        self.assertEqual((t.id, ACCOUNT), (row.id, row.account))
+        (entry,) = build_entries(state_with((t, None)))
+        self.assertEqual((t.id, ACCOUNT), (entry.id, entry.account))
 
 
 class TestBuild(TestCase):

@@ -342,15 +342,15 @@ class GroupsPage(QWidget):
         header.setSectionResizeMode(1, QHeaderView.Stretch)
         for column in (0, 2, 3, 4):
             header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
-        for index, row in enumerate(summary.entries):
-            amount = float(row.txn.amount)
-            cells = [row.txn.date.strftime("%Y-%m-%d"), row.txn.description, row.account.name, pill_text(row), _cents(amount)]
+        for index, entry in enumerate(summary.entries):
+            amount = float(entry.txn.amount)
+            cells = [entry.txn.date.strftime("%Y-%m-%d"), entry.txn.description, entry.account.name, pill_text(entry), _cents(amount)]
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 if column == 4:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                     item.setForeground(QBrush(QColor(p.income if amount >= 0 else p.expense)))
-                if column == 3 and not row.is_categorized:
+                if column == 3 and not entry.is_categorized:
                     item.setForeground(QBrush(QColor(p.text_hint)))
                 table.setItem(index, column, item)
         table.setMinimumHeight(min(60 + 30 * max(len(summary.entries), 1), 420))

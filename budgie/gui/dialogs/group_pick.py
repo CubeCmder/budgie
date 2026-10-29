@@ -137,15 +137,15 @@ class AddTransactionsDialog(QDialog):
         self._shown, total = matching_rows(self._rows, self._search.text())
         self._loading = True
         self._table.setRowCount(len(self._shown))
-        for index, row in enumerate(self._shown):
-            amount = float(row.txn.amount)
-            cells = [row.txn.date.strftime("%Y-%m-%d"), row.txn.description, row.account.name, f"{amount:,.2f}"]
+        for index, entry in enumerate(self._shown):
+            amount = float(entry.txn.amount)
+            cells = [entry.txn.date.strftime("%Y-%m-%d"), entry.txn.description, entry.account.name, f"{amount:,.2f}"]
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 flags = Qt.ItemIsEnabled
                 if column == 0:
                     flags |= Qt.ItemIsUserCheckable
-                    item.setCheckState(Qt.Checked if row.id in self._checked else Qt.Unchecked)
+                    item.setCheckState(Qt.Checked if entry.id in self._checked else Qt.Unchecked)
                 if column == 3:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 item.setFlags(flags)
@@ -158,19 +158,19 @@ class AddTransactionsDialog(QDialog):
     def _on_item_changed(self, item: QTableWidgetItem) -> None:
         if self._loading or item.column() != 0:
             return
-        row = self._shown[item.row()]
+        entry = self._shown[item.row()]
         if item.checkState() == Qt.Checked:
-            self._checked.add(row.id)
+            self._checked.add(entry.id)
         else:
-            self._checked.discard(row.id)
+            self._checked.discard(entry.id)
         self._update_summary()
 
     def _set_shown(self, checked: bool) -> None:
         """Check or uncheck every row that is shown."""
         self._loading = True
-        for index, row in enumerate(self._shown):
+        for index, entry in enumerate(self._shown):
             self._table.item(index, 0).setCheckState(Qt.Checked if checked else Qt.Unchecked)
-            (self._checked.add if checked else self._checked.discard)(row.id)
+            (self._checked.add if checked else self._checked.discard)(entry.id)
         self._loading = False
         self._update_summary()
 

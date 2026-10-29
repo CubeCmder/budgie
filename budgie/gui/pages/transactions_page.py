@@ -199,13 +199,13 @@ class TransactionCard(QFrame):
     editRequested = pyqtSignal(object)
     categorizeRequested = pyqtSignal(object)
 
-    def __init__(self, row: Entry, compact: bool, show_account: bool,
+    def __init__(self, entry: Entry, compact: bool, show_account: bool,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.row = row
+        self.entry = entry
         self.index = -1   # visible-list position, set by the page
         self.setProperty("role", "txn-card")
-        self.setProperty("review", "true" if row.needs_review else "false")
+        self.setProperty("review", "true" if entry.needs_review else "false")
         self.setProperty("selected", "false")
         self.setCursor(Qt.PointingHandCursor)
 
@@ -213,7 +213,7 @@ class TransactionCard(QFrame):
         p = app.palette
         t = app.typo
         s = app.sizing
-        txn = row.txn
+        txn = entry.txn
 
         v_pad = 4 if compact else 8
         outer = QVBoxLayout(self)
@@ -230,7 +230,7 @@ class TransactionCard(QFrame):
 
         bubble = QLabel()
         bubble_px = 20 if compact else 24
-        bubble.setPixmap(_type_bubble(row.cat_type, bubble_px))
+        bubble.setPixmap(_type_bubble(entry.cat_type, bubble_px))
         row1.addWidget(bubble)
 
         desc = _ElideLabel(txn.description)
@@ -239,11 +239,11 @@ class TransactionCard(QFrame):
         )
         row1.addWidget(desc, stretch=1)
 
-        pill = _CategoryPill(pill_text(row), row.is_categorized)
+        pill = _CategoryPill(pill_text(entry), entry.is_categorized)
         pill.clicked.connect(lambda: self.categorizeRequested.emit(self))
         row1.addWidget(pill)
 
-        badge_role, badge_text = source_badge(row)
+        badge_role, badge_text = source_badge(entry)
         badge = QLabel(badge_text)
         badge.setProperty("role", badge_role)
         row1.addWidget(badge)
@@ -283,10 +283,10 @@ class TransactionCard(QFrame):
         # ── Row 2 (conditional dot-tags) ─────────────────────────────────────
         tags: list[_DotTag] = []
         if show_account:
-            tags.append(_DotTag(row.account.name, p.account_color(row.account.type.value)))
+            tags.append(_DotTag(entry.account.name, p.account_color(entry.account.type.value)))
         if txn.merchant:
             tags.append(_DotTag(txn.merchant, p.text_hint))
-        for group in row.groups:
+        for group in entry.groups:
             tags.append(_DotTag(f"▪ {group.name}", group.color or p.text_hint))
         if tags:
             row2 = QHBoxLayout()
@@ -676,8 +676,8 @@ class FilterPanel(QFrame):
         # Persons: one row per person, plus Unassigned when needed
         p = BudgieApp.instance().palette
         person_counts: dict = {}
-        for row in rows:
-            person_counts[row.account.owner_id] = person_counts.get(row.account.owner_id, 0) + 1
+        for entry in rows:
+            person_counts[entry.account.owner_id] = person_counts.get(entry.account.owner_id, 0) + 1
         person_items = [
             (person.id, person.name, None, person_counts.get(person.id, 0))
             for person in persons
@@ -689,9 +689,9 @@ class FilterPanel(QFrame):
         # Accounts (keyed by id, so two accounts with one name stay apart; dot color follows account type)
         account_counts: dict = {}
         account_by_id: dict = {}
-        for row in rows:
-            account_counts[row.account.id] = account_counts.get(row.account.id, 0) + 1
-            account_by_id[row.account.id] = row.account
+        for entry in rows:
+            account_counts[entry.account.id] = account_counts.get(entry.account.id, 0) + 1
+            account_by_id[entry.account.id] = entry.account
         self._accounts.set_items([
             (acct.id, acct.name, p.account_color(acct.type.value), account_counts[acct.id])
             for acct in sorted(account_by_id.values(), key=lambda a: (a.name.lower(), str(a.id)))
@@ -699,8 +699,8 @@ class FilterPanel(QFrame):
 
         # Categories: a tree of type > category > subcategory, with the transactions filed at each
         counts: dict = {}
-        for row in rows:
-            counts[row.filter_key] = counts.get(row.filter_key, 0) + 1
+        for entry in rows:
+            counts[entry.filter_key] = counts.get(entry.filter_key, 0) + 1
         type_names = [key[1] for key in counts if isinstance(key, tuple) and key[0] == "type"]
         self._cat_roots = build_tree(categories, counts, extra_type_keys=type_names)
         self._cat_unchecked &= all_leaf_keys(self._cat_roots)
@@ -797,18 +797,18 @@ class TransactionEditor(QDialog):
     Small modal form for creating or editing a transaction.
 
     Categorization is not edited here — that's the category pill / picker's
-    job. Pass ``row`` to edit an existing transaction; omit it to create.
+    job. Pass ``entry`` to edit an existing transaction; omit it to create.
     """
 
     def __init__(
         self,
         accounts: list[AccountRecord],
-        row: Optional[Entry] = None,
+        entry: Optional[Entry] = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._accounts = accounts
-        self.setWindowTitle("Edit Transaction" if row else "New Transaction")
+        self.setWindowTitle("Edit Transaction" if entry else "New Transaction")
         self.setModal(True)
         self.setMinimumWidth(360)
 
@@ -853,14 +853,14 @@ class TransactionEditor(QDialog):
         make_default(save_btn, cancel_btn)
         layout.addLayout(footer)
 
-        if row is not None:
-            self._account.setCurrentText(row.account.name)
-            date = row.txn.date
+        if entry is not None:
+            self._account.setCurrentText(entry.account.name)
+            date = entry.txn.date
             self._date.setDate(QDate(date.year, date.month, date.day))
-            self._amount.setValue(float(row.txn.amount))
-            self._description.setText(row.txn.description)
-            self._merchant.setText(row.txn.merchant)
-            self._notes.setText(row.txn.notes)
+            self._amount.setValue(float(entry.txn.amount))
+            self._description.setText(entry.txn.description)
+            self._merchant.setText(entry.txn.merchant)
+            self._notes.setText(entry.txn.notes)
         else:
             self._date.setDate(QDate.currentDate())
 
@@ -1165,14 +1165,14 @@ class TransactionsPage(QWidget):
             self._list_layout.addStretch()
             return
 
-        for index, row in enumerate(self._visible[:self._shown]):
-            card = TransactionCard(row, compact=self._compact, show_account=show_account)
+        for index, entry in enumerate(self._visible[:self._shown]):
+            card = TransactionCard(entry, compact=self._compact, show_account=show_account)
             card.index = index
             card.pressed.connect(self._on_card_pressed)
             card.checkToggled.connect(self._on_card_checked)
             card.editRequested.connect(self._on_card_edit)
             card.categorizeRequested.connect(self._on_card_categorize)
-            if row.id in self._selected_ids:
+            if entry.id in self._selected_ids:
                 card.set_selected(True)
             self._list_layout.addWidget(card)
             self._cards.append(card)
@@ -1199,10 +1199,10 @@ class TransactionsPage(QWidget):
 
     def _sync_selection_visuals(self) -> None:
         for card in self._cards:
-            card.set_selected(card.row.id in self._selected_ids)
+            card.set_selected(card.entry.id in self._selected_ids)
 
     def _on_card_pressed(self, card: TransactionCard, event) -> None:
-        txn_id = card.row.id
+        txn_id = card.entry.id
         modifiers = event.modifiers()
 
         if event.button() == Qt.RightButton:
@@ -1226,7 +1226,7 @@ class TransactionsPage(QWidget):
         self._sync_selection_visuals()
 
     def _on_card_checked(self, card: TransactionCard, checked: bool) -> None:
-        txn_id = card.row.id
+        txn_id = card.entry.id
         if checked:
             self._selected_ids.add(txn_id)
         else:
@@ -1303,7 +1303,7 @@ class TransactionsPage(QWidget):
             add_menu.addSeparator()
         actions[add_menu.addAction("New group…")] = ("new", None)
         menu.addMenu(add_menu)
-        member_of = {g.id: g for row in selected for g in row.groups}
+        member_of = {g.id: g for entry in selected for g in entry.groups}
         remove_menu = ShadowLessQMenu("Remove from group", menu)
         remove_menu.setEnabled(bool(member_of))
         for group in sorted(member_of.values(), key=lambda g: g.name.lower()):
@@ -1347,17 +1347,17 @@ class TransactionsPage(QWidget):
         self._edit(create_group_with(group, transaction_ids), f"New group {name} with {len(transaction_ids)} transaction(s)")
 
     def _select_solo(self, card: TransactionCard) -> None:
-        self._selected_ids = {card.row.id}
+        self._selected_ids = {card.entry.id}
         self._anchor_index = card.index
         self._sync_selection_visuals()
 
     def _on_card_edit(self, card: TransactionCard) -> None:
         self._select_solo(card)
-        self._edit_transaction(card.row)
+        self._edit_transaction(card.entry)
 
     def _on_card_categorize(self, card: TransactionCard) -> None:
         self._select_solo(card)
-        self._open_picker([card.row], QCursor.pos())
+        self._open_picker([card.entry], QCursor.pos())
 
     # ── Create / edit dialogs ────────────────────────────────────────────────
 
@@ -1380,16 +1380,16 @@ class TransactionsPage(QWidget):
         )
         self._edit(lambda s: s.with_transactions([record]), f"Add transaction {description}")
 
-    def _edit_transaction(self, row: Entry) -> None:
+    def _edit_transaction(self, entry: Entry) -> None:
         if self._state is None:
             return
-        dialog = TransactionEditor(self._accounts(), row=row, parent=self.window())
+        dialog = TransactionEditor(self._accounts(), entry=entry, parent=self.window())
         if dialog.exec_() != QDialog.Accepted:
             return
         account, date, amount, description, merchant, notes = dialog.values()
         # replace keeps what the dialog does not show (bank id, transfer link); the categorization stays.
         edited = replace(
-            row.txn, account_id=account.id, date=as_utc(date), amount=Decimal(str(amount)),
+            entry.txn, account_id=account.id, date=as_utc(date), amount=Decimal(str(amount)),
             description=description, merchant=merchant, notes=notes,
         )
         self._edit(lambda s: s.with_transactions([edited]), f"Edit transaction {description}")
@@ -1403,13 +1403,13 @@ class TransactionsPage(QWidget):
             return
         self._picker_pending = [r.id for r in rows]
         counts: dict = {}
-        for row in self._all_rows:
-            target = row.target
+        for entry in self._all_rows:
+            target = entry.target
             if target is None:
                 continue
-            if row.precision is Precision.SUBCATEGORY:
+            if entry.precision is Precision.SUBCATEGORY:
                 counts[("sub", target.id)] = counts.get(("sub", target.id), 0) + 1
-            elif row.precision is Precision.CATEGORY:
+            elif entry.precision is Precision.CATEGORY:
                 counts[("cat", target.id)] = counts.get(("cat", target.id), 0) + 1
         current = rows[0].target.id if len(rows) == 1 and rows[0].target is not None else None
         self._picker.popup_at(global_pos, CategoryView(self._state).groups(), counts, current)

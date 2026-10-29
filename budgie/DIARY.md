@@ -229,6 +229,13 @@ The diff will use the deltas of the change instead.
 The state reads it to check writes and to follow deletes.
 A new connection is one entry. Tests lock the old behavior and the new one.
 
+**F-070 Analysis layer** — Done — 2026-10-29
+`budgie/analysis/` answers questions about the ledger and has no user interface code.
+An `Entry` is a transaction with its account, category, and groups.
+A `Scope` is a list of criteria that pick entries. `group_by` adds entries up by any key.
+The dashboard, the Transactions page, the Groups page, and the Excel report use it.
+A test checks that this package imports no Qt and no `gui` code.
+
 ### 4.5 Desktop app
 
 **F-040 Desktop app port** — Active — 2026-10-24

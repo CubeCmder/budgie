@@ -205,20 +205,20 @@ class TestTransactionsPage(GuiCase):
     def test_delete_is_one_undoable_change(self):
         self.seed()
         page = self.page("Transactions")
-        row = page._visible[0]
-        page._edit(lambda s: s.without_transactions([row.id]), "Delete")
+        entry = page._visible[0]
+        page._edit(lambda s: s.without_transactions([entry.id]), "Delete")
         self.assertEqual(3, len(self.projects.state.transactions))
 
     def test_edit_keeps_the_categorization(self):
         from dataclasses import replace
         self.seed()
         page = self.page("Transactions")
-        row = next(r for r in page._all_rows if r.txn.description == "IGA EXTRA")
-        self.projects.apply(lambda s: s.with_categorizations({row.id: Categorization(self.coffee.id)}))
-        edited = replace(row.txn, description="IGA EXTRA FOODS")
+        entry = next(r for r in page._all_rows if r.txn.description == "IGA EXTRA")
+        self.projects.apply(lambda s: s.with_categorizations({entry.id: Categorization(self.coffee.id)}))
+        edited = replace(entry.txn, description="IGA EXTRA FOODS")
         page._edit(lambda s: s.with_transactions([edited]), "Edit")
-        self.assertIn(row.id, self.projects.state.categorizations)
-        self.assertEqual("IGA EXTRA FOODS", self.projects.state.transactions[row.id].description)
+        self.assertIn(entry.id, self.projects.state.categorizations)
+        self.assertEqual("IGA EXTRA FOODS", self.projects.state.transactions[entry.id].description)
 
     def test_a_large_list_is_drawn_in_pages(self):
         self.seed()
@@ -1231,7 +1231,7 @@ class TestGroupsUi(GuiCase):
         self.make_group("Condo", self.tim)
         self.window.show()
         flush()
-        texts = {label.text() for card in self.transactions._cards for label in card.findChildren(QLabel) if card.row.id == self.tim.id}
+        texts = {label.text() for card in self.transactions._cards for label in card.findChildren(QLabel) if card.entry.id == self.tim.id}
         self.assertIn("▪ Condo", texts)
 
     def test_the_groups_page_summarizes_the_chosen_group(self):

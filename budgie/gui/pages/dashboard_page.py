@@ -583,35 +583,35 @@ class RecentList(QWidget):
             self._layout.addWidget(hint)
             return
 
-        for row in rows:
-            txn = row.txn
-            entry = QWidget()
-            make_transparent(entry)
-            entry_layout = QHBoxLayout(entry)
-            entry_layout.setContentsMargins(0, 0, 0, 0)
-            entry_layout.setSpacing(10)
+        for entry in rows:
+            txn = entry.txn
+            line = QWidget()
+            make_transparent(line)
+            line_layout = QHBoxLayout(line)
+            line_layout.setContentsMargins(0, 0, 0, 0)
+            line_layout.setSpacing(10)
 
             bubble = QLabel()
-            bubble.setPixmap(_type_bubble(row.cat_type, 20))
-            entry_layout.addWidget(bubble)
+            bubble.setPixmap(_type_bubble(entry.cat_type, 20))
+            line_layout.addWidget(bubble)
 
-            label = QLabel(pill_text(row))
+            label = QLabel(pill_text(entry))
             style = (
                 f"color: {p.text_primary}; font-size: {t.size_body}pt; border: none;"
             )
-            if not row.is_categorized:
+            if not entry.is_categorized:
                 style = (
                     f"color: {p.text_hint}; font-style: italic;"
                     f" font-size: {t.size_body}pt; border: none;"
                 )
             label.setStyleSheet(style)
-            entry_layout.addWidget(label, stretch=1)
+            line_layout.addWidget(label, stretch=1)
 
             date_lbl = QLabel(txn.date.strftime("%b %d"))
             date_lbl.setStyleSheet(
                 f"color: {p.text_muted}; font-size: {t.size_sm}pt; border: none;"
             )
-            entry_layout.addWidget(date_lbl)
+            line_layout.addWidget(date_lbl)
 
             sign = "-" if txn.amount < 0 else "+"
             amount_lbl = QLabel(f"{sign}${abs(txn.amount):,.2f}")
@@ -622,8 +622,8 @@ class RecentList(QWidget):
                 f" font-size: {t.size_body}pt;"
                 f" font-weight: {t.weight_bold}; border: none;"
             )
-            entry_layout.addWidget(amount_lbl)
-            self._layout.addWidget(entry)
+            line_layout.addWidget(amount_lbl)
+            self._layout.addWidget(line)
         self._layout.addStretch()
 
 
