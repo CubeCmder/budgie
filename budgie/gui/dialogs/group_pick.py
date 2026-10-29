@@ -25,19 +25,19 @@ from PyQt5.QtWidgets import (
 
 from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.dialog_buttons import make_default
-from budgie.gui.logic.rows import Row
+from budgie.analysis.entries import Entry
 from budgie.ledger.ids import TransactionId
 
 #: The most rows the list draws at once; a search narrows it. Keeps a project of tens of thousands responsive.
 SHOWN_LIMIT = 500
 
 
-def matching_rows(rows: list[Row], text: str, limit: int = SHOWN_LIMIT) -> tuple[list[Row], int]:
+def matching_rows(rows: list[Entry], text: str, limit: int = SHOWN_LIMIT) -> tuple[list[Entry], int]:
     """The rows whose description or merchant contains ``text``, newest first.
 
     Parameters
     ----------
-    rows : list[Row]
+    rows : list[Entry]
         The candidates.
     text : str
         What to look for (ignoring case); empty matches everything.
@@ -46,7 +46,7 @@ def matching_rows(rows: list[Row], text: str, limit: int = SHOWN_LIMIT) -> tuple
 
     Returns
     -------
-    tuple[list[Row], int]
+    tuple[list[Entry], int]
         At most ``limit`` rows, and how many matched in all.
     """
     needle = text.strip().lower()
@@ -62,17 +62,17 @@ class AddTransactionsDialog(QDialog):
     ----------
     group_name : str
         Shown in the title.
-    rows : list[Row]
+    rows : list[Entry]
         The transactions that are not in the group yet.
     parent : QWidget, optional
         The window it belongs to.
     """
 
-    def __init__(self, group_name: str, rows: list[Row], parent: Optional[QWidget] = None) -> None:
+    def __init__(self, group_name: str, rows: list[Entry], parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._rows = rows
         self._checked: set[TransactionId] = set()
-        self._shown: list[Row] = []
+        self._shown: list[Entry] = []
         self._loading = False
         p = BudgieApp.instance().palette
         self.setWindowTitle(f"Add transactions to {group_name}")

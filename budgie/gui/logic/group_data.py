@@ -12,7 +12,7 @@ from datetime import date
 from typing import Optional
 
 from budgie.gui.logic import dashboard_data as data
-from budgie.gui.logic.rows import Row
+from budgie.analysis.entries import Entry
 from budgie.ledger.grouping import hidden_transactions
 from budgie.ledger.ids import GroupId, TransactionId
 from budgie.ledger.records.groups import GroupRecord
@@ -46,7 +46,7 @@ class GroupSummary:
     ----------
     group : GroupRecord
         The group.
-    rows : tuple[Row, ...]
+    rows : tuple[Entry, ...]
         Its transactions, newest first.
     totals : FlowTotals
         Signed sums and counts by category type (Income, Expense, Savings, Transfer), worked out like the
@@ -58,7 +58,7 @@ class GroupSummary:
     """
 
     group: GroupRecord
-    rows: tuple[Row, ...]
+    rows: tuple[Entry, ...]
     totals: data.FlowTotals
     first: Optional[date]
     last: Optional[date]
@@ -75,15 +75,15 @@ class GroupSummary:
         return sum(float(row.txn.amount) for row in self.rows)
 
 
-def summarize(group: GroupRecord, rows: list[Row], members: frozenset[TransactionId]) -> GroupSummary:
+def summarize(group: GroupRecord, rows: list[Entry], members: frozenset[TransactionId]) -> GroupSummary:
     """Work out what the page shows for a group.
 
     Parameters
     ----------
     group : GroupRecord
         The group.
-    rows : list[Row]
-        Every transaction row of the project (``build_rows``); the members are picked out of it.
+    rows : list[Entry]
+        Every transaction row of the project (``build_entries``); the members are picked out of it.
     members : frozenset[TransactionId]
         The ids of the transactions in the group (``budgie.ledger.grouping.members_of``).
 
@@ -101,14 +101,14 @@ def summarize(group: GroupRecord, rows: list[Row], members: frozenset[Transactio
     )
 
 
-def group_lines(state: LedgerState, rows: list[Row]) -> list[GroupLine]:
+def group_lines(state: LedgerState, rows: list[Entry]) -> list[GroupLine]:
     """The list of groups with their sizes, by name.
 
     Parameters
     ----------
     state : LedgerState
         The ledger.
-    rows : list[Row]
+    rows : list[Entry]
         Every transaction row of the project.
 
     Returns
@@ -127,19 +127,19 @@ def group_lines(state: LedgerState, rows: list[Row]) -> list[GroupLine]:
     return sorted(lines, key=lambda line: line.group.name.lower())
 
 
-def without_hidden(state: LedgerState, rows: list[Row]) -> tuple[list[Row], int]:
+def without_hidden(state: LedgerState, rows: list[Entry]) -> tuple[list[Entry], int]:
     """Take out the rows the dashboard leaves out of its totals.
 
     Parameters
     ----------
     state : LedgerState
         The ledger (it knows which groups are hidden).
-    rows : list[Row]
+    rows : list[Entry]
         The rows in scope.
 
     Returns
     -------
-    tuple[list[Row], int]
+    tuple[list[Entry], int]
         The rows that count, and how many were left out.
     """
     hidden = hidden_transactions(state)

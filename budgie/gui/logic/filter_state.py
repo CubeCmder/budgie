@@ -1,0 +1,81 @@
+"""
+budgie/gui/logic/filter_state.py
+
+What the filter panel holds, and how it becomes a ``Scope``. No Qt: the Transactions and Dashboard pages share it,
+and the panel only has to fill a ``FilterState``.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Optional
+
+from budgie.analysis.entries import Status
+from budgie.analysis.scope import (
+    AmountBetween, Criterion, DateRange, HasStatus, InAccounts, InCategories, OwnedBy, Scope, TextContains,
+)
+
+
+@dataclass
+class FilterState:
+    """Snapshot of every filter dimension. ``None`` means no filtering on that dimension.
+
+    Attributes
+    ----------
+    search : str
+        Text to find in the description or merchant, lower case. Empty for no search.
+    date_from, date_to : date or None
+        First and last UTC day, both included.
+    persons : set or None
+        Person ids, with ``None`` for accounts that have no owner.
+    accounts : set or None
+        Account ids.
+    statuses : set or None
+        Review classes (``Status`` values).
+    amount : tuple[float, float] or None
+        Lowest and highest signed amount, as the slider reports them.
+    categories : set or None
+        Category bucket keys (``Entry.filter_key``).
+    """
+
+    search: str = ""
+    date_from: Optional[date] = None
+    date_to: Optional[date] = None
+    persons: Optional[set] = None
+    accounts: Optional[set] = None
+    statuses: Optional[set] = None
+    amount: Optional[tuple[float, float]] = None
+    categories: Optional[set] = None
+
+
+def scope_of(state: FilterState) -> Scope:
+    """The scope that a filter snapshot describes.
+
+    Parameters
+    ----------
+    state : FilterState
+        The snapshot of the panel.
+
+    Returns
+    -------
+    Scope
+        One criterion for each dimension that filters; the empty scope when none does.
+    """
+    criteria: list[Criterion] = []
+    if state.search:
+        criteria.append(TextContains(state.search))
+    if state.date_from is not None or state.date_to is not None:
+        criteria.append(DateRange(state.date_from, state.date_to))
+    if state.persons is not None:
+        criteria.append(OwnedBy(frozenset(state.persons)))
+    if state.accounts is not None:
+        criteria.append(InAccounts(frozenset(state.accounts)))
+    if state.statuses is not None:
+        criteria.append(HasStatus(frozenset(Status(s) for s in state.statuses)))
+    if state.amount is not None:
+        # repr gives the shortest text that reads back as the same float, so 12.34 stays 12.34 (not 12.3399...).
+        criteria.append(AmountBetween(Decimal(repr(state.amount[0])), Decimal(repr(state.amount[1]))))
+    if state.categories is not None:
+        criteria.append(InCategories(frozenset(state.categories)))
+    return Scope(tuple(criteria))

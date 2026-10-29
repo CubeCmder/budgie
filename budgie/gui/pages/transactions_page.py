@@ -10,8 +10,8 @@ sort/density icon toggles), and the scrollable card list.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from dataclasses import replace
+from datetime import datetime
 from decimal import Decimal
 from typing import Callable, Optional
 from uuid import uuid4
@@ -52,10 +52,12 @@ from budgie.gui.dialogs.group_dialogs import GroupDialog, name_taken, next_group
 from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.ledger.grouping import add_to_group, create_group_with, remove_from_group
 from budgie.ledger.records.groups import GroupRecord
-from budgie.gui.logic.rows import CategoryGroup, CategoryView, Row, build_rows
+from budgie.analysis.entries import CategoryGroup, CategoryView, Entry, Precision, build_entries
 from budgie.gui.style import painted_icon
 from budgie.ledger.ids import CategoryId, TransactionId
 from budgie.ledger.records.account import AccountRecord
+from budgie.gui.logic.filter_state import FilterState, scope_of
+from budgie.gui.logic.presentation import pill_text, source_badge
 from budgie.gui.logic.category_filter import CategoryNode, all_leaf_keys, build_tree, expand_keys, selection_summary
 from budgie.gui.dialogs.category_filter_dialog import CategoryFilterDialog
 from budgie.ledger.records.categories import CategoryType
@@ -64,9 +66,6 @@ from budgie.ledger.state import LedgerState
 from budgie.utils.timeutil import as_utc
 from budgie.gui.widgets.dialog_buttons import make_default
 
-
-# A row (transaction + account + categorization) and its classification live in budgie.gui.logic.rows.
-_Row = Row
 
 _TYPE_LETTER = {
     CategoryType.Income:   "I",
@@ -200,7 +199,7 @@ class TransactionCard(QFrame):
     editRequested = pyqtSignal(object)
     categorizeRequested = pyqtSignal(object)
 
-    def __init__(self, row: Row, compact: bool, show_account: bool,
+    def __init__(self, row: Entry, compact: bool, show_account: bool,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.row = row
@@ -240,11 +239,11 @@ class TransactionCard(QFrame):
         )
         row1.addWidget(desc, stretch=1)
 
-        pill = _CategoryPill(row.pill_text, row.is_categorized)
+        pill = _CategoryPill(pill_text(row), row.is_categorized)
         pill.clicked.connect(lambda: self.categorizeRequested.emit(self))
         row1.addWidget(pill)
 
-        badge_role, badge_text = row.badge
+        badge_role, badge_text = source_badge(row)
         badge = QLabel(badge_text)
         badge.setProperty("role", badge_role)
         row1.addWidget(badge)
@@ -513,63 +512,6 @@ class _RangeSlider(QWidget):
         self._drag = None
 
 
-@dataclass
-class FilterState:
-    """Snapshot of every filter dimension, read by the page's matcher."""
-    search: str = ""
-    date_from: Optional[datetime] = None   # timezone-aware (UTC), like the transactions' dates
-    date_to: Optional[datetime] = None
-    persons: Optional[set] = None      # None = no filtering on this dimension
-    accounts: Optional[set] = None
-    statuses: Optional[set] = None
-    amount: Optional[tuple[float, float]] = None
-    categories: Optional[set] = None
-
-
-def matches_filter_state(row: Row, state: FilterState) -> bool:
-    """
-    Test one row against a filter snapshot.
-
-    Module-level so pages sharing ``FilterPanel`` (Transactions, Dashboard)
-    apply identical semantics.
-
-    Parameters
-    ----------
-    row : Row
-        Transaction paired with its owning account and categorization.
-    state : FilterState
-        Snapshot from ``FilterPanel.state()``.
-
-    Returns
-    -------
-    bool
-        ``True`` when the row passes every active dimension.
-    """
-    txn = row.txn
-    if state.search:
-        haystack = f"{txn.description} {txn.merchant}".lower()
-        if state.search not in haystack:
-            return False
-    if state.date_from and txn.date < state.date_from:
-        return False
-    if state.date_to and txn.date > state.date_to:
-        return False
-    if state.persons is not None and row.account.owner_id not in state.persons:
-        return False
-    if state.accounts is not None and row.account.name not in state.accounts:
-        return False
-    if state.statuses is not None and not (row.status_classes & state.statuses):
-        return False
-    if state.amount is not None:
-        lo, hi = state.amount
-        # Floats on both sides: the slider's bounds are floats, and a Decimal compares exactly against them.
-        if not (lo <= float(txn.amount) <= hi):
-            return False
-    if state.categories is not None and row.filter_key not in state.categories:
-        return False
-    return True
-
-
 class FilterPanel(QFrame):
     """
     280px filter panel: search, date range, persons, accounts, status,
@@ -706,7 +648,7 @@ class FilterPanel(QFrame):
     # Data / state
     # =========================================================================
 
-    def set_data(self, rows: list[Row], persons: list, categories: list[CategoryGroup]) -> None:
+    def set_data(self, rows: list[Entry], persons: list, categories: list[CategoryGroup]) -> None:
         """
         Rebuild data-driven sections (persons, accounts, categories, spans)
         from the loaded rows. Check states are preserved by key.
@@ -744,15 +686,15 @@ class FilterPanel(QFrame):
             person_items.append((None, "Unassigned", None, person_counts[None]))
         self._persons.set_items(person_items)
 
-        # Accounts (keyed by name; dot color follows account type)
+        # Accounts (keyed by id, so two accounts with one name stay apart; dot color follows account type)
         account_counts: dict = {}
-        account_by_name: dict = {}
+        account_by_id: dict = {}
         for row in rows:
-            account_counts[row.account.name] = account_counts.get(row.account.name, 0) + 1
-            account_by_name[row.account.name] = row.account
+            account_counts[row.account.id] = account_counts.get(row.account.id, 0) + 1
+            account_by_id[row.account.id] = row.account
         self._accounts.set_items([
-            (name, name, p.account_color(acct.type.value), account_counts[name])
-            for name, acct in sorted(account_by_name.items())
+            (acct.id, acct.name, p.account_color(acct.type.value), account_counts[acct.id])
+            for acct in sorted(account_by_id.values(), key=lambda a: (a.name.lower(), str(a.id)))
         ])
 
         # Categories: a tree of type > category > subcategory, with the transactions filed at each
@@ -770,9 +712,8 @@ class FilterPanel(QFrame):
         date_to = self._date_to.date()
         return FilterState(
             search=self._search.text().strip().lower(),
-            date_from=as_utc(datetime(date_from.year(), date_from.month(), date_from.day())),
-            date_to=as_utc(datetime(date_to.year(), date_to.month(), date_to.day()))
-                    + timedelta(days=1) - timedelta(microseconds=1),
+            date_from=date_from.toPyDate(),
+            date_to=date_to.toPyDate(),
             persons=None if self._persons.all_checked() else self._persons.checked_keys(),
             accounts=None if self._accounts.all_checked() else self._accounts.checked_keys(),
             statuses=None if self._status.all_checked() else self._status.checked_keys(),
@@ -862,7 +803,7 @@ class TransactionEditor(QDialog):
     def __init__(
         self,
         accounts: list[AccountRecord],
-        row: Optional[Row] = None,
+        row: Optional[Entry] = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -984,8 +925,8 @@ class TransactionsPage(QWidget):
         self._p = p
 
         self._state: Optional[LedgerState] = None
-        self._all_rows: list[Row] = []
-        self._visible: list[Row] = []
+        self._all_rows: list[Entry] = []
+        self._visible: list[Entry] = []
         self._shown = self._PAGE      # how many of the visible rows are drawn as cards
         self._cards: list[TransactionCard] = []
         self._selected_ids: set[TransactionId] = set()
@@ -1147,7 +1088,7 @@ class TransactionsPage(QWidget):
             self._all_rows = []
             self._subtitle.setText("No project open")
         else:
-            self._all_rows = build_rows(self._state)
+            self._all_rows = build_entries(self._state)
             n_accounts = len(self._state.accounts)
             self._subtitle.setText(
                 f"{len(self._all_rows)} transactions · {n_accounts} accounts"
@@ -1163,10 +1104,7 @@ class TransactionsPage(QWidget):
     # Filtering / sorting / list build
     # =========================================================================
 
-    def _matches(self, row: Row, state: FilterState) -> bool:
-        return matches_filter_state(row, state)
-
-    def _sorted(self, rows: list[Row]) -> list[Row]:
+    def _sorted(self, rows: list[Entry]) -> list[Entry]:
         key = self._sort_key
         if key == "date_desc":
             return sorted(rows, key=lambda r: r.txn.date, reverse=True)
@@ -1182,14 +1120,14 @@ class TransactionsPage(QWidget):
         if key == "source":
             order = {"review": 0, "manual": 1, "auto": 2}
             return sorted(rows, key=lambda r: min(
-                order.get(c, 9) for c in r.status_classes
+                order.get(c, 9) for c in r.statuses
             ))
         return rows
 
     def _apply(self) -> None:
         """Re-filter, re-sort, and rebuild the visible card list."""
         state = self._panel.state()
-        visible = [r for r in self._all_rows if self._matches(r, state)]
+        visible = scope_of(state).select(self._all_rows)
         self._visible = self._sorted(visible)
 
         # Drop selections that fell out of view.
@@ -1256,7 +1194,7 @@ class TransactionsPage(QWidget):
     # Selection
     # =========================================================================
 
-    def _selected_rows(self) -> list[Row]:
+    def _selected_rows(self) -> list[Entry]:
         return [r for r in self._visible if r.id in self._selected_ids]
 
     def _sync_selection_visuals(self) -> None:
@@ -1338,14 +1276,14 @@ class TransactionsPage(QWidget):
             self._selected_ids.clear()
             self._sync_selection_visuals()
 
-    def _add_group_menus(self, menu: QMenu, selected: list[Row]) -> dict:
+    def _add_group_menus(self, menu: QMenu, selected: list[Entry]) -> dict:
         """Add "Add to group" and "Remove from group" submenus; return what each action does.
 
         Parameters
         ----------
         menu : QMenu
             The context menu.
-        selected : list[Row]
+        selected : list[Entry]
             The selected rows; the submenus are disabled when there are none.
 
         Returns
@@ -1373,14 +1311,14 @@ class TransactionsPage(QWidget):
         menu.addMenu(remove_menu)
         return actions
 
-    def _apply_group_action(self, action: tuple, selected: list[Row]) -> None:
+    def _apply_group_action(self, action: tuple, selected: list[Entry]) -> None:
         """Do what a group submenu item says with the selected rows.
 
         Parameters
         ----------
         action : tuple
             ``(kind, group)`` from ``_add_group_menus``.
-        selected : list[Row]
+        selected : list[Entry]
             The rows the menu was opened for.
         """
         kind, group = action
@@ -1442,7 +1380,7 @@ class TransactionsPage(QWidget):
         )
         self._edit(lambda s: s.with_transactions([record]), f"Add transaction {description}")
 
-    def _edit_transaction(self, row: Row) -> None:
+    def _edit_transaction(self, row: Entry) -> None:
         if self._state is None:
             return
         dialog = TransactionEditor(self._accounts(), row=row, parent=self.window())
@@ -1460,7 +1398,7 @@ class TransactionsPage(QWidget):
         """The ledger's accounts by name (what the editor lists)."""
         return sorted(self._state.accounts.values(), key=lambda a: a.name.lower()) if self._state else []
 
-    def _open_picker(self, rows: list[Row], global_pos) -> None:
+    def _open_picker(self, rows: list[Entry], global_pos) -> None:
         if self._state is None or not rows:
             return
         self._picker_pending = [r.id for r in rows]
@@ -1469,9 +1407,9 @@ class TransactionsPage(QWidget):
             target = row.target
             if target is None:
                 continue
-            if row.precision == "subcategory":
+            if row.precision is Precision.SUBCATEGORY:
                 counts[("sub", target.id)] = counts.get(("sub", target.id), 0) + 1
-            elif row.precision == "category":
+            elif row.precision is Precision.CATEGORY:
                 counts[("cat", target.id)] = counts.get(("cat", target.id), 0) + 1
         current = rows[0].target.id if len(rows) == 1 and rows[0].target is not None else None
         self._picker.popup_at(global_pos, CategoryView(self._state).groups(), counts, current)
@@ -1487,7 +1425,7 @@ class TransactionsPage(QWidget):
         self._edit(lambda s: s.with_categorizations({i: assignment for i in ids}),
                    f"Categorize {len(ids)} transaction(s) as {name}")
 
-    def _delete_rows(self, rows: list[Row]) -> None:
+    def _delete_rows(self, rows: list[Entry]) -> None:
         confirm = QMessageBox.question(
             self,
             "Delete transactions",

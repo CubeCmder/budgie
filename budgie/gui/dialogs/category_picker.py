@@ -28,7 +28,7 @@ from PyQt5.QtCore import Qt, QSize, QPoint, pyqtSignal
 from PyQt5.QtGui import QIcon
 
 from budgie.gui.app import BudgieApp
-from budgie.gui.logic.rows import CategoryGroup
+from budgie.analysis.entries import CategoryGroup
 from budgie.gui.style import painted_icon
 from budgie.ledger.ids import CategoryId
 

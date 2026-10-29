@@ -9,13 +9,14 @@ PACKAGE = Path(__file__).resolve().parents[1] / "budgie"
 ALLOWED = {
     "utils": set(),
     "ledger": {"utils"},
+    "analysis": {"utils", "ledger"},
     "matching": {"utils", "ledger"},
     "session": {"utils", "ledger"},
     "readers": {"utils", "ledger"},
     "project": {"utils", "ledger", "matching", "session"},
     "interchange": {"utils", "ledger", "matching", "readers", "project"},
     "reports": {"utils", "ledger", "interchange"},
-    "gui": {"utils", "ledger", "matching", "session", "project", "readers", "interchange", "reports"},
+    "gui": {"utils", "ledger", "analysis", "matching", "session", "project", "readers", "interchange", "reports"},
 }
 
 
@@ -48,3 +49,8 @@ class TestLayers(TestCase):
         for path in (PACKAGE / "gui" / "logic").rglob("*.py"):
             with self.subTest(file=path.name):
                 self.assertFalse([m for m in imports_of(path) if m.startswith("PyQt5")])
+
+    def test_the_analysis_layer_knows_nothing_of_the_screen(self):
+        for path in (PACKAGE / "analysis").rglob("*.py"):
+            with self.subTest(file=path.name):
+                self.assertFalse([m for m in imports_of(path) if m.startswith(("PyQt5", "budgie.gui"))])

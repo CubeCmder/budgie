@@ -1,4 +1,4 @@
-"""What the pages show: rows, their classification and the category groups."""
+"""Entries: a transaction with its account, category and classification, and the category groups."""
 import dataclasses
 from datetime import datetime
 from decimal import Decimal
@@ -6,7 +6,7 @@ from unittest import TestCase
 from uuid import uuid4
 
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
-from budgie.gui.logic.rows import REVIEW_BELOW, CategoryView, build_rows
+from budgie.analysis.entries import REVIEW_BELOW, CategoryView, Precision, Status, build_entries
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
 from budgie.ledger.records.transaction import TransactionRecord
@@ -42,16 +42,15 @@ def state_with(*pairs):
 def only_row(target=None, source=CategorizationSource.MANUAL, confidence=100.0):
     t = txn()
     state = state_with((t, Categorization(target.id, source, confidence) if target else None))
-    (row,) = build_rows(state)
+    (row,) = build_entries(state)
     return row
 
 
 class TestClassification(TestCase):
     def test_uncategorized(self):
         row = only_row()
-        self.assertEqual(({"review"}, "REVIEW", "uncat", "Uncategorized"),
-                         (row.status_classes, row.badge[1], row.category_key, row.pill_text))
-        self.assertEqual(("badge-review", None, None), (row.badge[0], row.precision, row.cat_type))
+        self.assertEqual((frozenset({Status.REVIEW}), "uncat"), (row.statuses, row.category_key))
+        self.assertEqual((None, None), (row.precision, row.cat_type))
         self.assertTrue(row.needs_review)
         self.assertFalse(row.is_categorized)
 
@@ -59,32 +58,31 @@ class TestClassification(TestCase):
         for source in (CategorizationSource.MANUAL, CategorizationSource.IMPORTED):
             with self.subTest(source):
                 row = only_row(GROCERIES, source)
-                self.assertEqual(({"manual"}, "MANUAL", "badge-manual"), (row.status_classes, row.badge[1], row.badge[0]))
+                self.assertEqual(frozenset({Status.MANUAL}), row.statuses)
                 self.assertFalse(row.needs_review)
 
     def test_a_confident_automatic_match_is_auto(self):
         row = only_row(GROCERIES, CategorizationSource.AUTO_REGEX, 90.0)
-        self.assertEqual(({"auto"}, "AUTO", "badge-auto"), (row.status_classes, row.badge[1], row.badge[0]))
+        self.assertEqual(frozenset({Status.AUTO}), row.statuses)
 
     def test_a_weak_automatic_match_needs_review_too(self):
         weak = only_row(GROCERIES, CategorizationSource.AUTO_KEYWORD, REVIEW_BELOW - 0.1)
         edge = only_row(GROCERIES, CategorizationSource.AUTO_KEYWORD, REVIEW_BELOW)
-        self.assertEqual({"auto", "review"}, weak.status_classes)
-        self.assertEqual({"auto"}, edge.status_classes)
+        self.assertEqual(frozenset({Status.AUTO, Status.REVIEW}), weak.statuses)
+        self.assertEqual(frozenset({Status.AUTO}), edge.statuses)
 
     def test_the_level_of_the_target_is_its_precision_and_bucket(self):
         sub, category, kind = only_row(GROCERIES), only_row(FOOD), only_row(EXPENSE)
-        self.assertEqual(("subcategory", "category", "type"), (sub.precision, category.precision, kind.precision))
+        self.assertEqual((Precision.SUBCATEGORY, Precision.CATEGORY, Precision.TYPE),
+                         (sub.precision, category.precision, kind.precision))
         self.assertEqual(("cat", FOOD.id), sub.category_key)        # a subcategory rolls up to its category
         self.assertEqual(("cat", FOOD.id), category.category_key)
         self.assertEqual(("type", "Expense"), kind.category_key)
 
-    def test_paths_and_the_pill(self):
+    def test_paths_and_types(self):
         sub, category, kind = only_row(GROCERIES), only_row(FOOD), only_row(EXPENSE)
         self.assertEqual(("Expense > Food > Groceries", "Expense > Food", "Expense"),
                          (sub.path_text, category.path_text, kind.path_text))
-        # The pill drops the type, which the bubble shows; a type-level row has only the type to show.
-        self.assertEqual(("Food › Groceries", "Food", "Expense"), (sub.pill_text, category.pill_text, kind.pill_text))
         self.assertEqual((CategoryType.Expense,) * 3, (sub.cat_type, category.cat_type, kind.cat_type))
         self.assertEqual(CategoryType.Income, only_row(EMPLOYMENT).cat_type)
 
@@ -92,23 +90,23 @@ class TestClassification(TestCase):
         t = txn()
         state = state_with((t, None))
         state = dataclasses.replace(state, categorizations=state.categorizations.set(t.id, Categorization(uuid4())))
-        (row,) = build_rows(state)
+        (row,) = build_entries(state)
         self.assertEqual(("uncat", None), (row.category_key, row.categorization))
 
     def test_the_row_knows_its_account_and_id(self):
         t = txn()
-        (row,) = build_rows(state_with((t, None)))
+        (row,) = build_entries(state_with((t, None)))
         self.assertEqual((t.id, ACCOUNT), (row.id, row.account))
 
 
 class TestBuild(TestCase):
     def test_one_row_per_transaction(self):
         pairs = [(txn(f"T{i}"), None) for i in range(5)]
-        rows = build_rows(state_with(*pairs))
+        rows = build_entries(state_with(*pairs))
         self.assertEqual({t.id for t, _ in pairs}, {r.id for r in rows})
 
     def test_an_empty_ledger_has_no_rows(self):
-        self.assertEqual([], build_rows(LedgerState()))
+        self.assertEqual([], build_entries(LedgerState()))
 
 
 class TestCategoryView(TestCase):

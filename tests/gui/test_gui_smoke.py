@@ -23,7 +23,7 @@ except ImportError:   # pragma: no cover
     HAVE_QT = False
 
 from budgie.ledger.records.categorization import Categorization
-from budgie.gui.logic.rows import build_rows
+from budgie.analysis.entries import build_entries
 from budgie.ledger.grouping import create_group_with, members_of
 from budgie.project import ProjectFile
 from budgie.ledger.records.account import AccountRecord, AccountType
@@ -995,10 +995,10 @@ class TestCategoryFilterWindow(GuiCase):
 
     def passing(self):
         """Descriptions of the transactions that pass the panel's category filter."""
-        from budgie.gui.logic.rows import build_rows
-        from budgie.gui.pages.transactions_page import matches_filter_state
-        state = self.panel.state()
-        return sorted(r.txn.description for r in build_rows(self.projects.state) if matches_filter_state(r, state))
+        from budgie.analysis.entries import build_entries
+        from budgie.gui.logic.filter_state import scope_of
+        scope = scope_of(self.panel.state())
+        return sorted(r.txn.description for r in build_entries(self.projects.state) if scope.matches(r))
 
     def open_dialog(self):
         from budgie.gui.dialogs.category_filter_dialog import CategoryFilterDialog
@@ -1147,7 +1147,7 @@ class TestGroupsUi(GuiCase):
 
     def rows_of(self, *txns):
         wanted = {t.id for t in txns}
-        return [r for r in build_rows(self.projects.state) if r.id in wanted]
+        return [r for r in build_entries(self.projects.state) if r.id in wanted]
 
     def make_group(self, name="Condo", *txns, hide=False):
         group = GroupRecord(uuid4(), name, "#7F77DD", "", hide)
@@ -1306,7 +1306,7 @@ class TestGroupsUi(GuiCase):
         from PyQt5.QtCore import Qt
         from budgie.gui.dialogs.group_pick import AddTransactionsDialog
         group = self.make_group("Condo", self.tim)
-        candidates = [r for r in build_rows(self.projects.state) if r.id not in members_of(self.projects.state, group.id)]
+        candidates = [r for r in build_entries(self.projects.state) if r.id not in members_of(self.projects.state, group.id)]
         dialog = AddTransactionsDialog("Condo", candidates)
         self.addCleanup(dialog.close)
         self.assertEqual(3, dialog._table.rowCount())

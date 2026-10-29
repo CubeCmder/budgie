@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
-from budgie.gui.logic.rows import CategoryView, Row
+from budgie.analysis.entries import CategoryView, Entry
 from budgie.ledger.ids import CategoryId
 from budgie.ledger.records.categories import CategoryLevel, CategoryType
 
@@ -27,7 +27,7 @@ MAX_PERIODS = 60
 _NEGLIGIBLE = 0.005
 
 
-def flow_bucket(row: Row) -> CategoryType:
+def flow_bucket(row: Entry) -> CategoryType:
     """The cash-flow bucket of a transaction.
 
     Categorized transactions use the type of their category; uncategorized ones use the engine's
@@ -51,7 +51,7 @@ class FlowTotals:
         return self.sums[CategoryType.Income] + self.sums[CategoryType.Expense]
 
 
-def flow_totals(rows: list[Row]) -> FlowTotals:
+def flow_totals(rows: list[Entry]) -> FlowTotals:
     """Aggregate rows into per-bucket signed sums and counts."""
     totals = FlowTotals()
     for row in rows:
@@ -88,12 +88,12 @@ def period_label(key: date, mode: str) -> str:
     return key.strftime("%b %Y") if mode == "monthly" else key.strftime("%b %d")
 
 
-def periodize(rows: list[Row], mode: str) -> list[tuple[str, tuple[float, float, float]]]:
+def periodize(rows: list[Entry], mode: str) -> list[tuple[str, tuple[float, float, float]]]:
     """Bucket rows into contiguous periods of (income, expenses, savings).
 
     Parameters
     ----------
-    rows : list[Row]
+    rows : list[Entry]
         Filtered transaction rows.
     mode : {"daily", "weekly", "monthly"}
         The period length.
@@ -130,7 +130,7 @@ def periodize(rows: list[Row], mode: str) -> list[tuple[str, tuple[float, float,
 
 # ── Lists and meters ───────────────────────────────────────────────────────────
 
-def top_expense_categories(rows: list[Row], n: int) -> list[tuple[str, float]]:
+def top_expense_categories(rows: list[Entry], n: int) -> list[tuple[str, float]]:
     """Rank expense magnitudes rolled up to category granularity.
 
     Returns
@@ -173,7 +173,7 @@ class Health:
     unmatched: list[tuple[str, int]]
 
 
-def health(rows: list[Row], top: int = 4) -> Health:
+def health(rows: list[Entry], top: int = 4) -> Health:
     """Count rows by how they were categorized and list the commonest unmatched descriptions."""
     counts = {"auto": 0, "manual": 0, "uncat": 0}
     unmatched: Counter[str] = Counter()
@@ -188,7 +188,7 @@ def health(rows: list[Row], top: int = 4) -> Health:
     return Health(counts, unmatched.most_common(top))
 
 
-def categorized_share(rows: list[Row]) -> tuple[int, float]:
+def categorized_share(rows: list[Entry]) -> tuple[int, float]:
     """``(number of rows, percent of them that are categorized)``."""
     total = len(rows)
     categorized = sum(1 for r in rows if r.is_categorized)
@@ -231,12 +231,12 @@ class SliceData:
     tone_count: int = 1
 
 
-def root_slices(rows: list[Row], root_type: CategoryType, view: CategoryView) -> list[SliceData]:
+def root_slices(rows: list[Entry], root_type: CategoryType, view: CategoryView) -> list[SliceData]:
     """Per-category slices of one cash-flow type (plus uncategorized and type-level buckets).
 
     Parameters
     ----------
-    rows : list[Row]
+    rows : list[Entry]
         Filtered rows.
     root_type : CategoryType
         Which bucket to break down (Expense by default on the page).
@@ -273,7 +273,7 @@ def root_slices(rows: list[Row], root_type: CategoryType, view: CategoryView) ->
     return slices
 
 
-def drilled_slices(rows: list[Row], root_type: CategoryType, category_id: CategoryId,
+def drilled_slices(rows: list[Entry], root_type: CategoryType, category_id: CategoryId,
                    view: CategoryView) -> list[SliceData]:
     """Subcategory slices of one category.
 

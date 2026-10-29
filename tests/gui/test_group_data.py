@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from budgie.ledger.records.categorization import Categorization
 from budgie.gui.logic.group_data import group_lines, summarize, without_hidden
-from budgie.gui.logic.rows import build_rows
+from budgie.analysis.entries import build_entries
 from budgie.ledger.grouping import add_to_group, members_of
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
@@ -42,7 +42,7 @@ class DataCase(TestCase):
                       .with_categorizations({self.down.id: Categorization(SAVINGS.id), self.notary.id: Categorization(MORTGAGE.id),
                                              self.move.id: Categorization(TRANSFER.id)}))
         self.state = add_to_group(self.condo.id, [t.id for t in self.all[:5]])(self.state)
-        self.rows = build_rows(self.state)
+        self.rows = build_entries(self.state)
 
     def summary(self):
         return summarize(self.condo, self.rows, members_of(self.state, self.condo.id))
@@ -75,7 +75,7 @@ class TestSummary(DataCase):
     def test_an_empty_group(self):
         empty = GroupRecord(uuid4(), "Nothing")
         state = self.state.with_groups([empty])
-        s = summarize(empty, build_rows(state), members_of(state, empty.id))
+        s = summarize(empty, build_entries(state), members_of(state, empty.id))
         self.assertEqual((0, 0.0, None, None, []), (s.count, s.total, s.first, s.last, s.months))
 
 
@@ -83,7 +83,7 @@ class TestLines(DataCase):
     def test_each_group_with_its_size_and_total_by_name(self):
         other = GroupRecord(uuid4(), "alpha")
         state = self.state.with_groups([other])
-        lines = group_lines(state, build_rows(state))
+        lines = group_lines(state, build_entries(state))
         self.assertEqual(["alpha", "Condo"], [line.group.name for line in lines])
         self.assertEqual((0, 0.0), (lines[0].count, lines[0].total))
         self.assertEqual((5, -7200.0), (lines[1].count, lines[1].total))
@@ -97,5 +97,5 @@ class TestWithoutHidden(DataCase):
 
     def test_a_hidden_group_takes_its_transactions_out(self):
         state = self.state.with_groups([replace(self.condo, hide_from_totals=True)])
-        kept, left_out = without_hidden(state, build_rows(state))
+        kept, left_out = without_hidden(state, build_entries(state))
         self.assertEqual((["COFFEE"], 5), ([r.txn.description for r in kept], left_out))

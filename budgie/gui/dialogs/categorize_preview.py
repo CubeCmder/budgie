@@ -32,7 +32,7 @@ from budgie.gui.tasks import Task, TaskContext, TaskSpec
 from budgie.matching.categorizer import CategorizationReport, Outcome, categorize
 from budgie.ledger.records.categorization import Categorization
 from budgie.gui.app import BudgieApp
-from budgie.gui.logic.rows import CategoryView
+from budgie.analysis.entries import CategoryView
 from budgie.session.session import Preview
 from budgie.ledger.state import LedgerState
 from budgie.gui.widgets.dialog_buttons import make_default

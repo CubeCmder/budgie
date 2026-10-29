@@ -107,6 +107,7 @@ budgie/                     the package
 ├── ledger/                                 the immutable model: state, index, diff, links, ids, grouping
 │   ├── records/                            frozen records: person, account, transaction, category, rules
 │   └── graph/                              node API: rich, state-bound views over the records
+├── analysis/                               entries (a transaction with its account and category) and scopes, for any reader
 ├── matching/                               rule matching (matcher.py) and the categorization engine
 ├── session/                                undo / redo, preview / commit, history
 ├── readers/                                CSV parsing: delimiters, dates, money, column mapping

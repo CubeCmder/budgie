@@ -45,7 +45,7 @@ from PyQt5.QtWidgets import (
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic.category_ops import add_category, rule_matches, rule_tag, sibling_name_taken
 from budgie.gui.widgets.menus import ShadowLessQMenu
-from budgie.gui.logic.rows import CategoryGroup, CategoryView, Row, build_rows
+from budgie.analysis.entries import CategoryGroup, CategoryView, Entry, build_entries
 from budgie.gui.style import painted_icon
 from budgie.ledger.ids import CategoryId
 from budgie.interchange.category_sync import CategorySync, plan_sync
@@ -426,7 +426,7 @@ class CategoriesPage(QWidget):
 
         self._state: Optional[LedgerState] = None
         self._view: Optional[CategoryView] = None
-        self._rows: list[Row] = []
+        self._rows: list[Entry] = []
         # ("cat" | "sub" | "uncat", category id or None)
         self._selection: Optional[tuple[str, Optional[CategoryId]]] = None
         self._sort_key = "name"
@@ -612,7 +612,7 @@ class CategoriesPage(QWidget):
             self._view, self._rows = None, []
         else:
             self._view = CategoryView(self._state)
-            self._rows = build_rows(self._state)
+            self._rows = build_entries(self._state)
             if (self._selection is not None and self._selection[0] != "uncat"
                     and self._selection[1] not in self._state.categories):
                 self._selection = None

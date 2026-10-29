@@ -8,7 +8,7 @@ from budgie.ledger.records.categorization import Categorization
 from budgie.gui.logic.category_filter import (
     all_leaf_keys, build_tree, expand_keys, selected_count, selection_summary,
 )
-from budgie.gui.logic.rows import CategoryView, build_rows
+from budgie.analysis.entries import CategoryView, build_entries
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.transaction import TransactionRecord
@@ -158,7 +158,7 @@ class TestRowFilterKey(TestCase):
             state = state.with_transactions([txn])
             if target is not None:
                 state = state.with_categorizations({txn.id: Categorization(target.id)})
-        return {r.txn.description: r for r in build_rows(state)}
+        return {r.txn.description: r for r in build_entries(state)}
 
     def test_each_level_has_its_own_key_but_the_rollup_key_is_unchanged(self):
         rows = self.rows(None, EXPENSE, FOOD, GROCERIES)

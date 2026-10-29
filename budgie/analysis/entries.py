@@ -1,15 +1,17 @@
 """
-budgie/gui/logic/rows.py
+budgie/analysis/entries.py
 
-What the pages show, derived from a ledger state, without any Qt.
+A transaction together with what the ledger knows about it, for any reader of the ledger (a page, a report, a script).
 
-A page works on ``Row`` objects: a transaction together with its account, its categorization and the
-category it is filed under, resolved once for the whole state. The classification the filter panel
-and the cards need (status, badge, bucket, text of the pill) lives here, where it can be tested.
+An ``Entry`` is a transaction with its account, its categorization, the category it is filed under, the path and
+type of that category and its groups, resolved once for the whole state. It holds facts and the classifications
+that follow from them (how it is filed, whether it needs review, which bucket it falls in). Wording, colours and
+widgets are the business of whoever shows it.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Optional, Union
 
 from budgie.ledger.records.categorization import Categorization
@@ -24,11 +26,24 @@ from budgie.ledger.state import LedgerState
 REVIEW_BELOW = 60.0
 
 #: A category bucket: ``"uncat"``, ``("cat", category_id)``, ``("sub", subcategory_id)`` or ``("type", "Income")``.
-#: ``Row.category_key`` rolls a subcategory up to its category; ``Row.filter_key`` keeps the subcategory.
+#: ``Entry.category_key`` rolls a subcategory up to its category; ``Entry.filter_key`` keeps the subcategory.
 CategoryKey = Union[str, tuple[str, object]]
 
-#: Level names, as the old pages called them.
-PRECISION = {CategoryLevel.One: "type", CategoryLevel.Two: "category", CategoryLevel.Three: "subcategory"}
+class Precision(str, Enum):
+    """How exactly a transaction is filed: at the level of its target category."""
+    TYPE = "type"
+    CATEGORY = "category"
+    SUBCATEGORY = "subcategory"
+
+
+_PRECISION = {CategoryLevel.One: Precision.TYPE, CategoryLevel.Two: Precision.CATEGORY, CategoryLevel.Three: Precision.SUBCATEGORY}
+
+
+class Status(str, Enum):
+    """The review classes of a transaction. A transaction can have more than one (see ``Entry.statuses``)."""
+    AUTO = "auto"
+    MANUAL = "manual"
+    REVIEW = "review"
 
 
 @dataclass(frozen=True)
@@ -102,8 +117,8 @@ class CategoryView:
 
 
 @dataclass(frozen=True)
-class Row:
-    """A transaction as a page sees it.
+class Entry:
+    """A transaction with its account, categorization, category and groups.
 
     Attributes
     ----------
@@ -142,9 +157,9 @@ class Row:
         return self.target is not None
 
     @property
-    def precision(self) -> Optional[str]:
-        """``"type"``, ``"category"`` or ``"subcategory"`` by the level of the target; ``None`` when not filed."""
-        return PRECISION[self.target.level] if self.target is not None else None
+    def precision(self) -> Optional[Precision]:
+        """The level of the target; ``None`` when not filed."""
+        return _PRECISION[self.target.level] if self.target is not None else None
 
     @property
     def path_text(self) -> str:
@@ -152,43 +167,25 @@ class Row:
         return " > ".join(self.path)
 
     @property
-    def pill_text(self) -> str:
-        """The text of the card's category pill: the path without the type (the bubble carries it)."""
-        if self.target is None:
-            return "Uncategorized"
-        parts = self.path[1:] if len(self.path) > 1 else self.path
-        return " › ".join(parts)
-
-    @property
-    def status_classes(self) -> set[str]:
-        """Classes for the Status filter, a subset of ``{"auto", "manual", "review"}``.
+    def statuses(self) -> frozenset[Status]:
+        """The review classes of the transaction.
 
         Manual covers hand-assigned and imported categories; a low-confidence automatic match is both
-        ``auto`` and ``review``; a transaction that is not filed is ``review``.
+        ``AUTO`` and ``REVIEW``; a transaction that is not filed is ``REVIEW``.
         """
         info = self.categorization
         if self.target is None or info is None:
-            return {"review"}
+            return frozenset({Status.REVIEW})
         if info.source.is_manual:
-            return {"manual"}
-        classes = {"auto"}
+            return frozenset({Status.MANUAL})
         if info.confidence < REVIEW_BELOW:
-            classes.add("review")
-        return classes
+            return frozenset({Status.AUTO, Status.REVIEW})
+        return frozenset({Status.AUTO})
 
     @property
     def needs_review(self) -> bool:
-        """Whether the Status filter counts it as needing review."""
-        return "review" in self.status_classes
-
-    @property
-    def badge(self) -> tuple[str, str]:
-        """``(QSS role, label)`` of the card's source badge."""
-        if self.target is None or self.categorization is None:
-            return "badge-review", "REVIEW"
-        if self.categorization.source.is_manual:
-            return "badge-manual", "MANUAL"
-        return "badge-auto", "AUTO"
+        """Whether the transaction is classed as needing review."""
+        return Status.REVIEW in self.statuses
 
     @property
     def category_key(self) -> CategoryKey:
@@ -217,8 +214,8 @@ class Row:
         return self.category_key
 
 
-def build_rows(state: LedgerState) -> list[Row]:
-    """Make a ``Row`` for every transaction of the ledger.
+def build_entries(state: LedgerState) -> list[Entry]:
+    """Make a ``Entry`` for every transaction of the ledger.
 
     Parameters
     ----------
@@ -227,7 +224,7 @@ def build_rows(state: LedgerState) -> list[Row]:
 
     Returns
     -------
-    list[Row]
+    list[Entry]
         One per transaction, in no particular order (the ledger keeps none; pages sort).
     """
     view = CategoryView(state)
@@ -240,7 +237,7 @@ def build_rows(state: LedgerState) -> list[Row]:
     for txn in state.transactions.values():
         categorization = state.categorizations.get(txn.id)
         target = state.categories.get(categorization.target_id) if categorization is not None else None
-        rows.append(Row(
+        rows.append(Entry(
             txn, state.accounts[txn.account_id], categorization if target is not None else None, target,
             view.path(target.id) if target is not None else (),
             view.type_of(target.id) if target is not None else None,
@@ -249,4 +246,4 @@ def build_rows(state: LedgerState) -> list[Row]:
     return rows
 
 
-__all__ = ["CategoryGroup", "CategoryKey", "CategoryView", "PRECISION", "REVIEW_BELOW", "Row", "build_rows"]
+__all__ = ["CategoryGroup", "CategoryKey", "CategoryView", "Entry", "Precision", "REVIEW_BELOW", "Status", "build_entries"]

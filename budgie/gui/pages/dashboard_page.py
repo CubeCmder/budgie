@@ -42,15 +42,16 @@ from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPe
 from budgie.gui.logic import dashboard_data as data
 from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.menus import ShadowLessQMenu
+from budgie.gui.logic.filter_state import scope_of
 from budgie.gui.logic.group_data import without_hidden
-from budgie.gui.logic.rows import CategoryView, Row, build_rows
+from budgie.gui.logic.presentation import pill_text
+from budgie.analysis.entries import CategoryView, Entry, build_entries
 from budgie.gui.style import painted_icon
 from budgie.gui.widgets.transparent import make_transparent
 from budgie.gui.pages.transactions_page import (
     FilterPanel,
     _ElideLabel,
     _type_bubble,
-    matches_filter_state,
 )
 from budgie.ledger.ids import CategoryId
 from budgie.ledger.records.categories import CategoryType
@@ -565,7 +566,7 @@ class RecentList(QWidget):
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(10)
 
-    def set_data(self, rows: list[Row]) -> None:
+    def set_data(self, rows: list[Entry]) -> None:
         """Rebuild the list from the given rows (already newest-first)."""
         while self._layout.count():
             item = self._layout.takeAt(0)
@@ -592,7 +593,7 @@ class RecentList(QWidget):
             bubble.setPixmap(_type_bubble(row.cat_type, 20))
             entry_layout.addWidget(bubble)
 
-            label = QLabel(row.pill_text)
+            label = QLabel(pill_text(row))
             style = (
                 f"color: {p.text_primary}; font-size: {t.size_body}pt; border: none;"
             )
@@ -965,7 +966,7 @@ class CategoryPieCard(DashboardCard):
         app = BudgieApp.instance()
         p, s = app.palette, app.sizing
 
-        self._rows: list[Row] = []
+        self._rows: list[Entry] = []
         self._view: Optional[CategoryView] = None
         self._root_type = CategoryType.Expense
         # (category id, category name) while drilled into one category
@@ -1021,7 +1022,7 @@ class CategoryPieCard(DashboardCard):
     # Data
     # =========================================================================
 
-    def set_rows(self, rows: list[Row], view: CategoryView) -> None:
+    def set_rows(self, rows: list[Entry], view: CategoryView) -> None:
         """Feed the filtered rows; the card re-aggregates its current level."""
         self._rows = rows
         self._view = view
@@ -1131,8 +1132,8 @@ class DashboardPage(QWidget):
 
         self._state: Optional[LedgerState] = None
         self._view: Optional[CategoryView] = None
-        self._all_rows: list[Row] = []
-        self._visible: list[Row] = []
+        self._all_rows: list[Entry] = []
+        self._visible: list[Entry] = []
         self._left_out = 0              # transactions in hidden groups, left out of the figures
         self._period_mode = "monthly"
         self._top_n = 5
@@ -1356,7 +1357,7 @@ class DashboardPage(QWidget):
         if self._state is None:
             self._all_rows, self._view = [], None
         else:
-            self._all_rows = build_rows(self._state)
+            self._all_rows = build_entries(self._state)
             self._view = CategoryView(self._state)
         persons = sorted(self._state.persons.values(), key=lambda person: person.name.lower()) if self._state else []
         groups = self._view.groups() if self._view else []
@@ -1371,9 +1372,9 @@ class DashboardPage(QWidget):
 
     def _apply(self) -> None:
         """Re-filter and recompute every stat card and grid card."""
-        state = self._panel.state()
+        scope = scope_of(self._panel.state())
         in_scope = [
-            r for r in self._all_rows if matches_filter_state(r, state)
+            r for r in self._all_rows if scope.matches(r)
         ]
         # Transactions of a group marked "hide from totals" are left out of every figure and chart on this page.
         self._visible, self._left_out = without_hidden(self._state, in_scope) if self._state is not None else (in_scope, 0)

@@ -1,0 +1,131 @@
+"""
+budgie/analysis/scope.py
+
+Which transactions are in play: a ``Scope`` is a set of criteria that an entry must all meet.
+
+A criterion is a small frozen value with a ``matches(entry)`` method. A new way of narrowing the ledger is one new
+class; nothing that takes a ``Scope`` changes. The scope knows nothing of widgets: a page, a report or a rule builds
+it from whatever it has.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Optional, Protocol
+
+from budgie.analysis.entries import CategoryKey, Entry, Status
+from budgie.ledger.ids import AccountId, PersonId
+
+
+class Criterion(Protocol):
+    """One condition on an entry."""
+
+    def matches(self, entry: Entry) -> bool:
+        """Whether the entry meets the condition."""
+        ...
+
+
+@dataclass(frozen=True)
+class TextContains:
+    """The description or the merchant contains the text, without regard to case. Empty text lets all through."""
+
+    text: str
+
+    def matches(self, entry: Entry) -> bool:
+        return self.text.lower() in f"{entry.txn.description} {entry.txn.merchant}".lower()
+
+
+@dataclass(frozen=True)
+class DateRange:
+    """The UTC day of the transaction lies between two days, both included. ``None`` leaves that side open."""
+
+    first: Optional[date] = None
+    last: Optional[date] = None
+
+    def matches(self, entry: Entry) -> bool:
+        day = entry.txn.date.date()
+        return (self.first is None or day >= self.first) and (self.last is None or day <= self.last)
+
+
+@dataclass(frozen=True)
+class OwnedBy:
+    """The account belongs to one of these persons. ``None`` in the set stands for an account with no owner."""
+
+    persons: frozenset[Optional[PersonId]]
+
+    def matches(self, entry: Entry) -> bool:
+        return entry.account.owner_id in self.persons
+
+
+@dataclass(frozen=True)
+class InAccounts:
+    """The transaction is in one of these accounts."""
+
+    accounts: frozenset[AccountId]
+
+    def matches(self, entry: Entry) -> bool:
+        return entry.account.id in self.accounts
+
+
+@dataclass(frozen=True)
+class AmountBetween:
+    """The signed amount lies between two values, both included (expenses are negative)."""
+
+    low: Decimal
+    high: Decimal
+
+    def matches(self, entry: Entry) -> bool:
+        return self.low <= entry.txn.amount <= self.high
+
+
+@dataclass(frozen=True)
+class HasStatus:
+    """The transaction has at least one of these review classes."""
+
+    statuses: frozenset[Status]
+
+    def matches(self, entry: Entry) -> bool:
+        return bool(entry.statuses & self.statuses)
+
+
+@dataclass(frozen=True)
+class InCategories:
+    """The transaction is filed in one of these buckets (``Entry.filter_key``): uncategorized, a type, a category or a subcategory."""
+
+    keys: frozenset[CategoryKey]
+
+    def matches(self, entry: Entry) -> bool:
+        return entry.filter_key in self.keys
+
+
+@dataclass(frozen=True)
+class Scope:
+    """Criteria that an entry must all meet. The empty scope lets every entry through.
+
+    Attributes
+    ----------
+    criteria : tuple[Criterion, ...]
+        The conditions, all of which must hold.
+    """
+
+    criteria: tuple[Criterion, ...] = ()
+
+    def matches(self, entry: Entry) -> bool:
+        """Whether the entry meets every criterion."""
+        return all(criterion.matches(entry) for criterion in self.criteria)
+
+    def select(self, entries: Iterable[Entry]) -> list[Entry]:
+        """The entries that meet every criterion, in their order."""
+        return [entry for entry in entries if self.matches(entry)]
+
+    def and_(self, *criteria: Criterion) -> Scope:
+        """A scope with more criteria added."""
+        return Scope((*self.criteria, *criteria))
+
+
+__all__ = [
+    "AmountBetween", "Criterion", "DateRange", "HasStatus", "InAccounts", "InCategories", "OwnedBy",
+    "Scope", "TextContains",
+]

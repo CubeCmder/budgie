@@ -9,7 +9,7 @@ from budgie.gui.logic.dashboard_data import (
     MAX_PERIODS, SliceData, categorized_share, drilled_slices, flow_bucket, flow_totals, fold_small, health,
     next_period, period_key, period_label, periodize, root_slices, top_expense_categories,
 )
-from budgie.gui.logic.rows import CategoryView, build_rows
+from budgie.analysis.entries import CategoryView, build_entries
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
 from budgie.ledger.records.transaction import TransactionRecord
@@ -43,7 +43,7 @@ def rows_of(*pairs):
     assignments = {p[0].id: Categorization(p[1].id, p[2] if len(p) > 2 else CategorizationSource.MANUAL)
                    for p in pairs if p[1] is not None}
     state = state.with_categorizations(assignments)
-    return build_rows(state), CategoryView(state)
+    return build_entries(state), CategoryView(state)
 
 
 class TestFlow(TestCase):
@@ -115,7 +115,7 @@ class TestPeriods(TestCase):
         state = LedgerState().with_categories([transfer]).with_accounts([ACCOUNT])
         t = txn("-10")
         state = state.with_transactions([t]).with_categorizations({t.id: Categorization(transfer.id)})
-        self.assertEqual([("Jan 2026", (0.0, 0.0, 0.0))], periodize(build_rows(state), "monthly"))
+        self.assertEqual([("Jan 2026", (0.0, 0.0, 0.0))], periodize(build_entries(state), "monthly"))
 
     def test_no_rows_no_periods(self):
         self.assertEqual([], periodize([], "monthly"))

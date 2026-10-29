@@ -5,7 +5,7 @@ The category filter as a tree, without any Qt: the nodes of the tree window, how
 ("show this category's transactions") become the keys of the tree, and the one-line summary of a selection.
 
 A *leaf key* names one bucket of transactions, the most specific one a transaction can be filed under (see
-``Row.filter_key``): ``"uncat"``, ``("type", "Expense")``, ``("cat", id)`` and ``("sub", id)``. A selection is a
+``Entry.filter_key``): ``"uncat"``, ``("type", "Expense")``, ``("cat", id)`` and ``("sub", id)``. A selection is a
 set of leaf keys. A category that has subcategories is a container in the tree; transactions filed at the
 category itself get a leaf of their own, "Directly in Food", so every box of the tree is the plain sum of its
 children.
@@ -16,7 +16,7 @@ from collections.abc import Hashable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Optional
 
-from budgie.gui.logic.rows import CategoryGroup
+from budgie.analysis.entries import CategoryGroup
 from budgie.ledger.records.categories import CategoryType
 
 OTHER_TYPE = "Other"
@@ -73,7 +73,7 @@ def build_tree(groups: Iterable[CategoryGroup], counts: Mapping[Hashable, int], 
     groups : Iterable[CategoryGroup]
         The categories (level two) with their subcategories, from ``CategoryView.groups()``.
     counts : Mapping[Hashable, int]
-        Transactions per leaf key (``Row.filter_key``); a missing key counts 0.
+        Transactions per leaf key (``Entry.filter_key``); a missing key counts 0.
     extra_type_keys : Iterable[str]
         Names of type-level buckets that hold transactions although no category is listed under them (a
         transaction filed straight at a level-one category that is not one of the four types).

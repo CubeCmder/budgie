@@ -35,7 +35,8 @@ from budgie.gui.pages.dashboard_page import DashboardCard, GroupedBarChart, Stat
 from budgie.gui.logic.group_data import GroupLine, GroupSummary, group_lines, summarize
 from budgie.gui.dialogs.group_dialogs import GroupDialog, name_taken, next_group_color
 from budgie.gui.dialogs.group_pick import AddTransactionsDialog
-from budgie.gui.logic.rows import build_rows
+from budgie.analysis.entries import build_entries
+from budgie.gui.logic.presentation import pill_text
 from budgie.gui.style import painted_icon
 from budgie.ledger.grouping import add_to_group, members_of, remove_from_group
 from budgie.ledger.ids import GroupId
@@ -199,7 +200,7 @@ class GroupsPage(QWidget):
         """Take the open project's ledger and redraw the list and the detail."""
         self._state = BudgieApp.instance().projects.state
         state = self._state
-        self._rows = build_rows(state) if state is not None else []
+        self._rows = build_entries(state) if state is not None else []
         lines = group_lines(state, self._rows) if state is not None else []
         if self._selected not in {line.group.id for line in lines}:
             self._selected = lines[0].group.id if lines else None
@@ -342,7 +343,7 @@ class GroupsPage(QWidget):
             header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
         for index, row in enumerate(summary.rows):
             amount = float(row.txn.amount)
-            cells = [row.txn.date.strftime("%Y-%m-%d"), row.txn.description, row.account.name, row.pill_text, _cents(amount)]
+            cells = [row.txn.date.strftime("%Y-%m-%d"), row.txn.description, row.account.name, pill_text(row), _cents(amount)]
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 if column == 4:
