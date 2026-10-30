@@ -1365,7 +1365,7 @@ class DashboardPage(ReloadingPage):
         persons = sorted(self._state.persons.values(), key=lambda person: person.name.lower()) if self._state else []
         groups = self._view.groups() if self._view else []
         self._panel.blockSignals(True)
-        self._panel.set_data(self._all_rows, persons, groups)
+        self._panel.set_data(self._all_rows, persons, groups, list(self._state.accounts.values()) if self._state else [])
         self._panel.blockSignals(False)
         self._apply()
 

@@ -13,7 +13,7 @@ from typing import Optional
 
 from budgie.analysis.entries import Status
 from budgie.analysis.scope import (
-    AmountBetween, Criterion, DateRange, HasStatus, InAccounts, InCategories, OwnedBy, Scope, TextContains,
+    AmountBetween, Criterion, DateRange, HasStatus, InAccounts, InCategories, Scope, TextContains,
 )
 
 
@@ -27,10 +27,8 @@ class FilterState:
         Text to find in the description or merchant, lower case. Empty for no search.
     date_from, date_to : date or None
         First and last UTC day, both included.
-    persons : set or None
-        Person ids, with ``None`` for accounts that have no owner.
     accounts : set or None
-        Account ids.
+        Account ids. The panel groups the accounts by person, so a person is a set of accounts.
     statuses : set or None
         Review classes (``Status`` values).
     amount : tuple[float, float] or None
@@ -42,7 +40,6 @@ class FilterState:
     search: str = ""
     date_from: Optional[date] = None
     date_to: Optional[date] = None
-    persons: Optional[set] = None
     accounts: Optional[set] = None
     statuses: Optional[set] = None
     amount: Optional[tuple[float, float]] = None
@@ -67,8 +64,6 @@ def scope_of(state: FilterState) -> Scope:
         criteria.append(TextContains(state.search))
     if state.date_from is not None or state.date_to is not None:
         criteria.append(DateRange(state.date_from, state.date_to))
-    if state.persons is not None:
-        criteria.append(OwnedBy(frozenset(state.persons)))
     if state.accounts is not None:
         criteria.append(InAccounts(frozenset(state.accounts)))
     if state.statuses is not None:

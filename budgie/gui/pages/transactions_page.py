@@ -54,8 +54,10 @@ from budgie.ledger.grouping import add_to_group, create_group_with, remove_from_
 from budgie.ledger.records.groups import GroupRecord
 from budgie.analysis.entries import CategoryGroup, CategoryView, Entry, Precision, build_entries
 from budgie.gui.style import painted_icon
-from budgie.ledger.ids import CategoryId, TransactionId
+from budgie.ledger.ids import AccountId, CategoryId, TransactionId
+from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.account import AccountRecord
+from budgie.gui.logic.account_filter import build_groups
 from budgie.gui.logic.filter_state import FilterState, scope_of
 from budgie.gui.logic.presentation import pill_text, source_badge
 from budgie.gui.logic.category_filter import CategoryNode, all_leaf_keys, build_tree, expand_keys, selection_summary
@@ -66,6 +68,7 @@ from budgie.ledger.state import LedgerState
 from budgie.utils.timeutil import as_utc
 from budgie.gui.widgets.dialog_buttons import make_default
 from budgie.gui.widgets.lazy import ReloadingPage
+from budgie.gui.widgets.account_filter import AccountFilter
 
 
 _TYPE_LETTER = {
@@ -515,7 +518,7 @@ class _RangeSlider(QWidget):
 
 class FilterPanel(QFrame):
     """
-    280px filter panel: search, date range, persons, accounts, status,
+    280px filter panel: search, date range, accounts (grouped by person), status,
     amount range, categories, and a reset link.
 
     Emits ``changed`` whenever any control moves; the page re-filters.
@@ -582,17 +585,11 @@ class FilterPanel(QFrame):
         date_row.addWidget(self._date_to)
         layout.addLayout(date_row)
 
-        # Persons
-        section("Persons")
-        self._persons = _CheckList()
-        self._persons.changed.connect(self.changed)
-        layout.addWidget(self._persons)
-
-        # Accounts
-        section("Accounts")
-        self._accounts = _CheckList()
-        self._accounts.changed.connect(self.changed)
-        layout.addWidget(self._accounts)
+        # Accounts, under the person who owns them
+        section("Persons & accounts")
+        self._owners = AccountFilter()
+        self._owners.changed.connect(self.changed)
+        layout.addWidget(self._owners)
 
         # Status
         section("Status")
@@ -649,10 +646,22 @@ class FilterPanel(QFrame):
     # Data / state
     # =========================================================================
 
-    def set_data(self, rows: list[Entry], persons: list, categories: list[CategoryGroup]) -> None:
+    def set_data(self, rows: list[Entry], persons: list[PersonRecord], categories: list[CategoryGroup],
+                 accounts: list[AccountRecord]) -> None:
         """
-        Rebuild data-driven sections (persons, accounts, categories, spans)
-        from the loaded rows. Check states are preserved by key.
+        Rebuild data-driven sections (accounts under their persons, categories, spans) from the loaded rows.
+        Check states are preserved by key.
+
+        Parameters
+        ----------
+        rows : list[Entry]
+            Every entry of the ledger.
+        persons : list[PersonRecord]
+            Every person.
+        categories : list[CategoryGroup]
+            The categories with their subcategories.
+        accounts : list[AccountRecord]
+            Every account, also the ones with no transaction.
         """
         # Date and amount spans
         if rows:
@@ -674,29 +683,11 @@ class FilterPanel(QFrame):
             edit.blockSignals(False)
         self._update_amount_label()
 
-        # Persons: one row per person, plus Unassigned when needed
-        p = BudgieApp.instance().palette
-        person_counts: dict = {}
-        for entry in rows:
-            person_counts[entry.account.owner_id] = person_counts.get(entry.account.owner_id, 0) + 1
-        person_items = [
-            (person.id, person.name, None, person_counts.get(person.id, 0))
-            for person in persons
-        ]
-        if None in person_counts:
-            person_items.append((None, "Unassigned", None, person_counts[None]))
-        self._persons.set_items(person_items)
-
-        # Accounts (keyed by id, so two accounts with one name stay apart; dot color follows account type)
-        account_counts: dict = {}
-        account_by_id: dict = {}
+        # Accounts under their owners: counted by id, so two accounts with one name stay apart
+        account_counts: dict[AccountId, int] = {}
         for entry in rows:
             account_counts[entry.account.id] = account_counts.get(entry.account.id, 0) + 1
-            account_by_id[entry.account.id] = entry.account
-        self._accounts.set_items([
-            (acct.id, acct.name, p.account_color(acct.type.value), account_counts[acct.id])
-            for acct in sorted(account_by_id.values(), key=lambda a: (a.name.lower(), str(a.id)))
-        ])
+        self._owners.set_groups(build_groups(persons, accounts, account_counts))
 
         # Categories: a tree of type > category > subcategory, with the transactions filed at each
         counts: dict = {}
@@ -715,8 +706,7 @@ class FilterPanel(QFrame):
             search=self._search.text().strip().lower(),
             date_from=date_from.toPyDate(),
             date_to=date_to.toPyDate(),
-            persons=None if self._persons.all_checked() else self._persons.checked_keys(),
-            accounts=None if self._accounts.all_checked() else self._accounts.checked_keys(),
+            accounts=None if self._owners.all_checked() else self._owners.checked_ids(),
             statuses=None if self._status.all_checked() else self._status.checked_keys(),
             amount=self._amount.values(),
             categories=None if not self._cat_unchecked
@@ -735,11 +725,11 @@ class FilterPanel(QFrame):
                 edit.blockSignals(False)
         self._cat_unchecked.clear()
         self._refresh_categories_button()
-        for checklist in (self._persons, self._accounts, self._status):
-            for _, cb in checklist._rows:
-                cb.blockSignals(True)
-                cb.setChecked(True)
-                cb.blockSignals(False)
+        self._owners.check_all(emit=False)
+        for _, cb in self._status._rows:
+            cb.blockSignals(True)
+            cb.setChecked(True)
+            cb.blockSignals(False)
         self._amount.reset()
         self._update_amount_label()
         self.blockSignals(False)
@@ -1097,7 +1087,7 @@ class TransactionsPage(ReloadingPage):
         persons = sorted(self._state.persons.values(), key=lambda person: person.name.lower()) if self._state else []
         groups = CategoryView(self._state).groups() if self._state else []
         self._panel.blockSignals(True)
-        self._panel.set_data(self._all_rows, persons, groups)
+        self._panel.set_data(self._all_rows, persons, groups, list(self._state.accounts.values()) if self._state else [])
         self._panel.blockSignals(False)
         self._apply()
 

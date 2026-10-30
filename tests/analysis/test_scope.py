@@ -86,15 +86,15 @@ class TestFilterState(ScopeCase):
 
     def test_each_dimension_becomes_a_criterion(self):
         state = FilterState(
-            search="tim", date_from=date(2026, 1, 1), date_to=date(2026, 1, 31), persons={ANA.id}, accounts={OWNED.id},
+            search="tim", date_from=date(2026, 1, 1), date_to=date(2026, 1, 31), accounts={OWNED.id},
             statuses={"manual"}, amount=(-10.0, 0.0), categories={("cat", FOOD.id)})
         scope = scope_of(state)
-        self.assertEqual(7, len(scope.criteria))
+        self.assertEqual(6, len(scope.criteria))
         self.assertEqual(["TIM HORTONS"], self.names(scope))
 
     def test_a_dimension_that_is_off_is_left_out(self):
-        self.assertEqual(1, len(scope_of(FilterState(persons={ANA.id})).criteria))
-        self.assertEqual(0, len(scope_of(replace(FilterState(), persons=None)).criteria))
+        self.assertEqual(1, len(scope_of(FilterState(accounts={OWNED.id})).criteria))
+        self.assertEqual(0, len(scope_of(replace(FilterState(accounts={OWNED.id}), accounts=None)).criteria))
 
     def test_a_slider_bound_in_floats_keeps_its_cents(self):
         # float("-4.50") and float("-12.34") are not exact in binary; the bound must still reach the amount.
