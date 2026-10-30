@@ -42,7 +42,7 @@ class TestLazyPages(LazyCase):
             self.add_category("Income")
             self.add_category("Savings")
             reload.assert_not_called()
-            self.window._switch_page(self.index)
+            self.window._show_transactions()
             flush()
         reload.assert_called_once()
         self.assertFalse(self.transactions.is_stale)
@@ -51,10 +51,11 @@ class TestLazyPages(LazyCase):
         self.open_project()
         self.window.show()
         flush()
-        current = self.window.stack.currentWidget()
-        others = [self.window.stack.widget(i) for i in range(self.window.stack.count())
-                  if self.window.stack.widget(i) is not current and isinstance(self.window.stack.widget(i), ReloadingPage)]
-        self.assertTrue(isinstance(current, ReloadingPage) and others)
+        ledger = self.window._pages["Ledger"]
+        current = ledger._stack.currentWidget()          # the tab on screen: the Overview
+        others = [page for page in (*self.window._pages.values(), ledger.transactions)
+                  if page is not current and isinstance(page, ReloadingPage)]
+        self.assertTrue(isinstance(current, ReloadingPage) and ledger.transactions in others)
         self.add_category("Expense")
         self.assertFalse(current.is_stale)
         self.assertTrue(all(page.is_stale for page in others))
@@ -62,7 +63,7 @@ class TestLazyPages(LazyCase):
     def test_a_page_shows_the_current_project_after_the_switch(self):
         self.seed()
         self.assertTrue(self.transactions.is_stale)
-        self.window._switch_page(self.index)             # also for a window that was never shown
+        self.window._show_transactions()                 # also for a window that was never shown
         self.assertFalse(self.transactions.is_stale)
         self.assertIn("4 transactions", self.transactions._subtitle.text())
 

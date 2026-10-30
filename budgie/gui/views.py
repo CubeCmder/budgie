@@ -1,6 +1,5 @@
 _VIEWS: list[tuple[str, str, str]] = [
-    ("Dashboard",          "Overview and key metrics", 'dashboard'),
-    ("Transactions",       "Browse, filter, and categorize", 'list'),
+    ("Ledger",             "Overview and transactions of one filter", 'dashboard'),
     ("Accounts & Persons", "Household accounts by owner", 'credit_card'),
     ("Categories",         "Spending categories", 'tag'),
     ("Groups",             "Sets of transactions, like a condo", 'group'),

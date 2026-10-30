@@ -1,8 +1,8 @@
 """
 budgie/gui/pages/groups_page.py
 
-The Groups page: the groups on the left, and on the right what the chosen group holds, by category type,
-by month, and as a list of transactions. Like every page it keeps no data of its own: it redraws from the
+The Groups page: the groups on the left, and on the right the chosen group as a list of transactions. "Analyze" shows
+the group alone on the Overview, which does the adding up. Like every page it keeps no data of its own: it redraws from the
 project on every change, and edits only through ``projects.apply`` (so every edit is saved and can be undone).
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ from dataclasses import replace
 from typing import Callable, Optional
 from uuid import uuid4
 
-from PyQt5.QtCore import Qt, pyqtSlot
+from PyQt5.QtCore import Qt, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QBrush, QColor
 from PyQt5.QtWidgets import (
     QAbstractItemView,
@@ -31,9 +31,8 @@ from PyQt5.QtWidgets import (
 )
 
 from budgie.gui.app import BudgieApp
-from budgie.gui.pages.dashboard_page import DashboardCard, GroupedBarChart, StatCard, _fmt_money
+from budgie.gui.logic.money import fmt_money
 from budgie.analysis.groups import GroupLine, GroupSummary, group_lines, summarize
-from budgie.gui.logic.dashboard_data import periodize
 from budgie.gui.dialogs.group_dialogs import GroupDialog, name_taken, next_group_color
 from budgie.gui.dialogs.group_pick import AddTransactionsDialog
 from budgie.analysis.entries import build_entries
@@ -42,7 +41,6 @@ from budgie.gui.style import painted_icon
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.ledger.grouping import add_to_group, members_of, remove_from_group
 from budgie.ledger.ids import GroupId
-from budgie.ledger.records.categories import CategoryType
 from budgie.ledger.records.groups import GroupRecord
 from budgie.ledger.state import LedgerState
 
@@ -92,7 +90,7 @@ class _GroupItem(QFrame):
         texts.addWidget(name)
         texts.addWidget(detail)
         layout.addLayout(texts, stretch=1)
-        total = QLabel(_fmt_money(line.total, signed=True) if line.count else "")
+        total = QLabel(fmt_money(line.total, signed=True) if line.count else "")
         total.setStyleSheet(f"color: {p.text_muted}; background: transparent;")
         layout.addWidget(total, alignment=Qt.AlignVCenter)
         for child in self.findChildren(QWidget):
@@ -105,7 +103,15 @@ class _GroupItem(QFrame):
 
 
 class GroupsPage(ReloadingPage):
-    """Master-detail view of the groups of the open project."""
+    """Master-detail view of the groups of the open project.
+
+    Signals
+    -------
+    analyzeRequested : pyqtSignal(object)
+        The user asked to analyze a group; the argument is its ``GroupId``.
+    """
+
+    analyzeRequested = pyqtSignal(object)
 
     LIST_WIDTH = 290
 
@@ -246,6 +252,12 @@ class GroupsPage(ReloadingPage):
         name.setStyleSheet(f"color: {p.text_primary}; font-size: {app.typo.size_h1}pt; font-weight: {app.typo.weight_bold};")
         header.addWidget(name)
         header.addStretch()
+        analyze = QPushButton("Analyze")
+        analyze.setProperty("role", "primary")
+        analyze.setCursor(Qt.PointingHandCursor)
+        analyze.setToolTip("Show only this group on the Overview")
+        analyze.clicked.connect(self._analyze)
+        header.addWidget(analyze)
         for text, handler, danger in (("Edit", self._edit_group, False), ("Delete", self._delete_group, True)):
             button = QPushButton(text)
             button.setCursor(Qt.PointingHandCursor)
@@ -266,31 +278,9 @@ class GroupsPage(ReloadingPage):
         span = ""
         if summary.first is not None and summary.last is not None:
             span = f" · {summary.first:%b %d, %Y}" + (f" – {summary.last:%b %d, %Y}" if summary.last != summary.first else "")
-        facts = QLabel(f"{summary.count} transaction{'s' * (summary.count != 1)}{span} · total {_fmt_money(summary.total, signed=True)}")
+        facts = QLabel(f"{summary.count} transaction{'s' * (summary.count != 1)}{span} · total {fmt_money(summary.total, signed=True)}")
         facts.setStyleSheet(f"color: {p.text_muted};")
         self._detail.addWidget(facts)
-
-        if summary.count:
-            cards = QHBoxLayout()
-            cards.setSpacing(app.sizing.spacing_md)
-            for kind, label, color in ((CategoryType.Income, "Income", p.income), (CategoryType.Expense, "Expenses", p.expense),
-                                       (CategoryType.Savings, "Savings", p.savings), (CategoryType.Transfer, "Transfers", p.transfer)):
-                card = StatCard(label, color)
-                count = summary.totals.counts[kind]
-                card.set_value(_fmt_money(summary.totals.sums[kind], signed=True) if count else "—",
-                               f"{count} transaction{'s' * (count != 1)}")
-                cards.addWidget(card)
-            host = QWidget()
-            host.setLayout(cards)
-            self._detail.addWidget(host)
-
-            if len(summary.months) > 1:
-                chart_card = DashboardCard("By month")
-                chart = GroupedBarChart()
-                chart.setMinimumHeight(170)
-                chart.set_data(periodize(list(summary.entries), "monthly"))
-                chart_card.body.addWidget(chart)
-                self._detail.addWidget(chart_card)
 
         self._detail.addLayout(self._table_section(group, summary))
         self._detail.addStretch()
@@ -352,6 +342,11 @@ class GroupsPage(ReloadingPage):
         table.itemSelectionChanged.connect(lambda: self._remove_button.setEnabled(bool(table.selectionModel().selectedRows())))
         section.addWidget(table)
         return section
+
+    def _analyze(self) -> None:
+        """Ask for the Overview of this group alone."""
+        if self._selected is not None:
+            self.analyzeRequested.emit(self._selected)
 
     # =========================================================================
     # Editing (every edit is a change of the project: saved, and undoable)

@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
+from functools import partial
 from heapq import nlargest
 from typing import Optional, Union
 
@@ -45,7 +47,9 @@ from budgie.gui.logic import dashboard_data as data
 from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.gui.widgets.set_line import SetLine
+from budgie.gui.widgets.view_tabs import ViewTabs
 from budgie.gui.logic.filter_state import scope_of
+from budgie.gui.logic.money import fmt_money, fmt_money_short
 from budgie.gui.logic.presentation import pill_text
 from budgie.analysis.entries import CategoryView, Entry, build_entries
 from budgie.gui.style import painted_icon
@@ -62,24 +66,6 @@ from budgie.ledger.state import LedgerState
 
 
 # ── Formatting ─────────────────────────────────────────────────────────────────
-
-def _fmt_money(value: Union[float, Decimal], signed: bool = False) -> str:
-    """Format a dollar amount; ``signed`` prefixes +/− on non-zero values."""
-    prefix = ""
-    if signed and round(value, 2) != 0:
-        prefix = "+" if value > 0 else "-"
-    return f"{prefix}${abs(value):,.0f}"
-
-
-def _fmt_money_short(value: float) -> str:
-    """Abbreviated dollar amount for chart axes ($950, $1.2k, $3.4M)."""
-    v = abs(value)
-    if v >= 1_000_000:
-        return f"${v / 1_000_000:.1f}M"
-    if v >= 1_000:
-        return f"${v / 1_000:.1f}k"
-    return f"${v:,.0f}"
-
 
 # ── Stat cards ─────────────────────────────────────────────────────────────────
 
@@ -210,6 +196,8 @@ class GroupedBarChart(QWidget):
     hint/muted ink. Hovering a period shows a tooltip with its three values.
     """
 
+    periodClicked = pyqtSignal(int)      # the index of the period group the user clicked
+
     _SERIES = ("Income", "Expenses", "Savings")
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -275,7 +263,7 @@ class GroupedBarChart(QWidget):
             painter.drawText(
                 QRectF(0, y - 8, margin_l - 6, 16),
                 Qt.AlignRight | Qt.AlignVCenter,
-                _fmt_money_short(top * i / 4),
+                fmt_money_short(top * i / 4),
             )
         painter.setPen(QColor(p.border))
         painter.drawLine(margin_l, baseline, self.width() - margin_r, baseline)
@@ -334,6 +322,7 @@ class GroupedBarChart(QWidget):
             if x0 <= x < x1:
                 found = i
                 break
+        self.setCursor(Qt.PointingHandCursor if found is not None else Qt.ArrowCursor)
         if found != self._hover:
             self._hover = found
             self.update()
@@ -341,12 +330,23 @@ class GroupedBarChart(QWidget):
                 label, values = self._zones[found][2], self._zones[found][3]
                 QToolTip.showText(
                     event.globalPos(),
-                    f"{label} — Income {_fmt_money(values[0])} · "
-                    f"Expenses {_fmt_money(values[1])} · "
-                    f"Savings {_fmt_money(values[2])}",
+                    f"{label} — Income {fmt_money(values[0])} · "
+                    f"Expenses {fmt_money(values[1])} · "
+                    f"Savings {fmt_money(values[2])}\n"
+                    f"Click to show these transactions",
                     self,
                 )
         super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        """A click on a period group reports its index."""
+        if event.button() == Qt.LeftButton:
+            x = event.pos().x()
+            for i, (x0, x1, _, _) in enumerate(self._zones):
+                if x0 <= x < x1:
+                    self.periodClicked.emit(i)
+                    break
+        super().mousePressEvent(event)
 
     def leaveEvent(self, event) -> None:
         self._hover = None
@@ -387,8 +387,27 @@ class ProportionBar(QWidget):
         painter.end()
 
 
+class _ClickableRow(QWidget):
+    """A row of the ranked list that can be clicked."""
+
+    clicked = pyqtSignal()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(event)
+
+
 class RankedBarList(QWidget):
-    """Ranked category list: name, proportional bar, dollar amount per row."""
+    """Ranked category list: name, proportional bar, dollar amount per row.
+
+    Signals
+    -------
+    rowClicked : pyqtSignal(object)
+        The user clicked a row that has filter keys; the argument is the ``frozenset`` of keys.
+    """
+
+    rowClicked = pyqtSignal(object)
 
     def __init__(self, color: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -397,7 +416,7 @@ class RankedBarList(QWidget):
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(10)
 
-    def set_data(self, items: list[tuple[str, float]]) -> None:
+    def set_data(self, items: list[tuple[str, float]], keys: list[frozenset] | None = None) -> None:
         """
         Rebuild the rows.
 
@@ -406,6 +425,9 @@ class RankedBarList(QWidget):
         items : list[tuple[str, float]]
             ``(name, magnitude)`` pairs, already ranked largest-first; bars
             are proportional to the largest magnitude.
+        keys : list[frozenset], optional
+            The filter keys of each row, in the same order; a row that has some can be clicked to list its
+            transactions.
         """
         while self._layout.count():
             item = self._layout.takeAt(0)
@@ -423,9 +445,13 @@ class RankedBarList(QWidget):
         label_font = QFont(self.font())
         label_font.setPointSizeF(float(t.size_body))
         top = max(value for _, value in items) or 1.0
-        for name, value in items:
-            row = QWidget()
+        for index, (name, value) in enumerate(items):
+            row = _ClickableRow()
             make_transparent(row)
+            if keys is not None:
+                row.setCursor(Qt.PointingHandCursor)
+                row.setToolTip("Show these transactions")
+                row.clicked.connect(partial(self.rowClicked.emit, keys[index]))
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(0, 0, 0, 0)
             row_layout.setSpacing(10)
@@ -442,7 +468,7 @@ class RankedBarList(QWidget):
             bar.set_fraction(value / top)
             row_layout.addWidget(bar, stretch=1)
 
-            amount_lbl = QLabel(_fmt_money(value))
+            amount_lbl = QLabel(fmt_money(value))
             amount_lbl.setFixedWidth(70)
             amount_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             amount_lbl.setStyleSheet(
@@ -845,7 +871,7 @@ class PieChart(QWidget):
         painter.setPen(QColor(p.text_primary))
         painter.drawText(
             QRectF(cx - r_in, cy - 18, 2 * r_in, 20), Qt.AlignCenter,
-            _fmt_money(total),
+            fmt_money(total),
         )
         painter.setFont(QFont(t.family, t.size_sm))
         painter.setPen(QColor(p.text_muted))
@@ -869,7 +895,7 @@ class PieChart(QWidget):
                 noun = "txn" if s.count == 1 else "txns"
                 QToolTip.showText(
                     event.globalPos(),
-                    f"{s.label} — {_fmt_money(s.value)} · "
+                    f"{s.label} — {fmt_money(s.value)} · "
                     f"{100 * s.value / total:.0f}% · {s.count} {noun}",
                     self,
                 )
@@ -919,7 +945,7 @@ class _LegendRow(QWidget):
         )
         layout.addWidget(name, stretch=1)
 
-        amount = QLabel(_fmt_money(s.value))
+        amount = QLabel(fmt_money(s.value))
         amount.setStyleSheet(
             f"color: {p.text_primary}; font-size: {t.size_sm}pt;"
             f" font-weight: {t.weight_semibold}; border: none;"
@@ -1121,6 +1147,7 @@ class DashboardPage(ReloadingPage):
 
     viewTransactions = pyqtSignal()
     showTransactionsFor = pyqtSignal(object)
+    showTransactionsInPeriod = pyqtSignal(object, object)      # first and last day (dates) of a clicked period
 
     _TOP_N_CHOICES = (5, 8, 10)
 
@@ -1137,6 +1164,7 @@ class DashboardPage(ReloadingPage):
         self._all_rows: list[Entry] = []
         self._visible: list[Entry] = []
         self._period_mode = "monthly"
+        self._period_bounds: list[tuple[date, date]] = []      # the dates of each group of the chart
         self._top_n = 5
 
         root = QHBoxLayout(self)
@@ -1178,9 +1206,8 @@ class DashboardPage(ReloadingPage):
 
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
-        title = QLabel("Dashboard")
-        title.setProperty("role", "page-title")
-        title_box.addWidget(title)
+        self._tabs = ViewTabs("overview")      # the title: switches to the transactions of the same set
+        title_box.addWidget(self._tabs)
         self._subtitle = QLabel("No project open")
         self._subtitle.setProperty("role", "page-subtitle")
         title_box.addWidget(self._subtitle)
@@ -1301,6 +1328,7 @@ class DashboardPage(ReloadingPage):
         card.body.addLayout(legend)
 
         self._chart = GroupedBarChart()
+        self._chart.periodClicked.connect(self._on_period_clicked)
         card.body.addWidget(self._chart, stretch=1)
         return card
 
@@ -1327,6 +1355,7 @@ class DashboardPage(ReloadingPage):
         options.setMenu(menu)
 
         self._top_list = RankedBarList(BudgieApp.instance().palette.expense)
+        self._top_list.rowClicked.connect(self.showTransactionsFor)
         card.body.addWidget(self._top_list)
         card.body.addStretch()
         return card
@@ -1383,7 +1412,7 @@ class DashboardPage(ReloadingPage):
         self._set_line.set_entries(self._visible, len(self._all_rows))
         self._update_subtitle()
         self._update_stats()
-        self._chart.set_data(data.periodize(self._visible, self._period_mode))
+        self._draw_chart()
         if self._view is not None:
             self._pie_card.set_rows(self._visible, self._view)
         self._update_top_categories()
@@ -1398,33 +1427,43 @@ class DashboardPage(ReloadingPage):
         text = f"{total} transactions · {pct:.0f}% categorized"
         self._subtitle.setText(text)
 
+    def focus_group(self, group_id) -> None:
+        """Show only one group, with every other filter cleared.
+
+        Parameters
+        ----------
+        group_id : GroupId
+            The group; the page must already know it (it is shown first, so a stale page has caught up).
+        """
+        self._panel.focus_group(group_id)
+
     def _update_stats(self) -> None:
         totals = measures.flow_totals(self._visible)
         sums, counts = totals.sums, totals.counts
         accounts = {r.account.id for r in self._visible}
 
         self._stat_income.set_value(
-            _fmt_money(sums[CategoryType.Income]),
+            fmt_money(sums[CategoryType.Income]),
             f"{counts[CategoryType.Income]} transactions",
         )
         self._stat_expenses.set_value(
-            _fmt_money(sums[CategoryType.Expense]),
+            fmt_money(sums[CategoryType.Expense]),
             f"{counts[CategoryType.Expense]} transactions",
         )
         self._stat_savings.set_value(
-            _fmt_money(sums[CategoryType.Savings]),
+            fmt_money(sums[CategoryType.Savings]),
             f"{counts[CategoryType.Savings]} transactions",
         )
         plural = "account" if len(accounts) == 1 else "accounts"
         self._stat_net.set_value(
-            _fmt_money(totals.net, signed=True),
+            fmt_money(totals.net, signed=True),
             f"income − expenses · {len(accounts)} {plural}",
         )
 
     def _update_top_categories(self) -> None:
         """Rank expense magnitudes rolled up to category granularity."""
-        top = data.top_expense_categories(self._visible, self._top_n, self._view) if self._view is not None else []
-        self._top_list.set_data(top)
+        top = data.top_expense_lines(self._visible, self._top_n, self._view) if self._view is not None else []
+        self._top_list.set_data([(name, value) for name, value, _ in top], [keys for _, _, keys in top])
 
     def _update_health(self) -> None:
         result = measures.health(self._visible)
@@ -1451,7 +1490,18 @@ class DashboardPage(ReloadingPage):
 
     def _set_period_mode(self, mode: str) -> None:
         self._period_mode = mode
-        self._chart.set_data(data.periodize(self._visible, mode))
+        self._draw_chart()
+
+    def _draw_chart(self) -> None:
+        """Plot the periods of the set, and keep the dates of each group for a click."""
+        self._chart.set_data(data.periodize(self._visible, self._period_mode))
+        self._period_bounds = data.period_bounds(self._visible, self._period_mode)
+
+    @pyqtSlot(int)
+    def _on_period_clicked(self, index: int) -> None:
+        """A group of the chart was clicked: list the transactions of that period."""
+        if 0 <= index < len(self._period_bounds):
+            self.showTransactionsInPeriod.emit(*self._period_bounds[index])
 
     def _set_top_n(self, n: int) -> None:
         self._top_n = n

@@ -191,12 +191,10 @@ class MainWindow(QMainWindow):
         from budgie.gui.dialogs.import_wizard import ImportPage
         # Pages that are already ported; the others show a placeholder.
         from budgie.gui.pages.categories_page import CategoriesPage
-        from budgie.gui.pages.dashboard_page import DashboardPage
         from budgie.gui.pages.groups_page import GroupsPage
-        from budgie.gui.pages.transactions_page import TransactionsPage
+        from budgie.gui.pages.ledger_page import LedgerPage
         self._page_factories: dict[str, type] = {
-            "Dashboard": DashboardPage,
-            "Transactions": TransactionsPage,
+            "Ledger": LedgerPage,
             "Categories": CategoriesPage,
             "Groups": GroupsPage,
             "Accounts & Persons": AccountsPage,
@@ -251,20 +249,27 @@ class MainWindow(QMainWindow):
             abs_idx = idx + offset
             self.sidebar.addButton(tools_sidebar_section, title, cb=lambda _, i=abs_idx: self._switch_page(i), icon=_nav_icon(icon_name))
 
+        # The Ledger page holds the Dashboard and the Transactions page as its tabs; they keep their own names here.
+        ledger = self._pages["Ledger"]
+        self._pages["Dashboard"], self._pages["Transactions"] = ledger.dashboard, ledger.transactions
+        self._page_index["Dashboard"] = self._page_index["Transactions"] = self._page_index["Ledger"]
+
         # Cross-page: "View all matches" on Categories lands on Transactions
         # pre-filtered to the clicked node's category bucket.
         self._pages["Categories"].showTransactions.connect(self._show_transactions_for)
 
         # Cross-page: the Dashboard's "View all" link on the Recent card.
-        self._pages["Dashboard"].viewTransactions.connect(
-            lambda: self._switch_page(self._page_index["Transactions"])
-        )
+        self._pages["Dashboard"].viewTransactions.connect(self._show_transactions)
 
         # Cross-page: the Dashboard's breakdown pie lands on Transactions
         # scoped to the clicked slice / current pie view.
         self._pages["Dashboard"].showTransactionsFor.connect(
             self._show_transactions_for_keys
         )
+        self._pages["Dashboard"].showTransactionsInPeriod.connect(self._show_transactions_in_period)
+
+        # Cross-page: "Analyze" on the Groups page shows that group alone on the Overview.
+        self._pages["Groups"].analyzeRequested.connect(self._analyze_group)
 
         layout.addWidget(self.sidebar)
         layout.addWidget(self.stack, stretch=1)
@@ -289,7 +294,7 @@ class MainWindow(QMainWindow):
     def _switch_page(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
         page = self.stack.currentWidget()
-        if isinstance(page, ReloadingPage):
+        if hasattr(page, "refresh_if_stale"):
             page.refresh_if_stale()      # a page the window does not show yet (and so gets no show event)
         self.sidebar.set_active(index)
 
@@ -346,15 +351,31 @@ class MainWindow(QMainWindow):
         """Tell the user that a change could not be saved (it stays in memory; the next change retries)."""
         QMessageBox.warning(self, "Could not save the project", message)
 
+    def _analyze_group(self, group_id) -> None:
+        """Show the Overview with every filter cleared and only this group checked."""
+        self._switch_page(self._page_index["Ledger"])
+        self._pages["Ledger"].show_view("overview")      # first, so a page that was stale knows the group
+        self._pages["Dashboard"].focus_group(group_id)
+
+    def _show_transactions(self) -> None:
+        """Jump to the Transactions tab of the Ledger page, with the filter as it is."""
+        self._switch_page(self._page_index["Ledger"])
+        self._pages["Ledger"].show_view("transactions")
+
     def _show_transactions_for(self, key) -> None:
-        """Jump to the Transactions page scoped to one category filter key."""
-        self._switch_page(self._page_index["Transactions"])
+        """Jump to the Transactions tab scoped to one category filter key."""
+        self._show_transactions()
         self._pages["Transactions"].focus_category(key)
 
     def _show_transactions_for_keys(self, keys: set) -> None:
-        """Jump to the Transactions page scoped to a set of category keys."""
-        self._switch_page(self._page_index["Transactions"])
-        self._pages["Transactions"].focus_categories(keys)
+        """Jump to the Transactions tab with the categories of a click on the Overview added to the filter."""
+        self._show_transactions()
+        self._pages["Transactions"].focus_categories(keys, keep_filter=True)
+
+    def _show_transactions_in_period(self, first, last) -> None:
+        """Jump to the Transactions tab with the days of a clicked period added to the filter."""
+        self._show_transactions()
+        self._pages["Transactions"].focus_dates(first, last)
 
     @pyqtSlot(object)
     def _on_project_changed(self, session) -> None:

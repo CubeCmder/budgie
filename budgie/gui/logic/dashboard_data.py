@@ -8,7 +8,7 @@ filter keys a click on a wedge sends to the Transactions page. Colours are the p
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from budgie.analysis.aggregate import Period
 from budgie.analysis.entries import CategoryView, Entry
@@ -52,6 +52,49 @@ def periodize(entries: list[Entry], mode: str) -> list[tuple[str, tuple[float, f
             for p in periods][-MAX_PERIODS:]
 
 
+def period_end(start: date, mode: str) -> date:
+    """The last day of the period that starts on ``start``.
+
+    Parameters
+    ----------
+    start : date
+        The first day of a period (see ``Period.start``).
+    mode : {"daily", "weekly", "monthly"}
+        The period length.
+
+    Returns
+    -------
+    date
+        The same day for a day, six days later for a week, the last day of the month for a month.
+    """
+    kind = Period(mode)
+    if kind is Period.WEEK:
+        return start + timedelta(days=6)
+    if kind is Period.MONTH:
+        return (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    return start
+
+
+def period_bounds(entries: list[Entry], mode: str) -> list[tuple[date, date]]:
+    """The first and last day of each period of the cash-flow chart.
+
+    Parameters
+    ----------
+    entries : list[Entry]
+        The entries in scope.
+    mode : {"daily", "weekly", "monthly"}
+        The period length.
+
+    Returns
+    -------
+    list[tuple[date, date]]
+        One ``(first day, last day)`` for each bar group ``periodize`` gives, in the same order (so the index of a
+        clicked group finds its dates).
+    """
+    periods = period_totals(entries, Period(mode))
+    return [(p.start, period_end(p.start, mode)) for p in periods][-MAX_PERIODS:]
+
+
 def _name(slice_: Slice) -> str:
     """The text of a wedge or a ranked line."""
     if slice_.kind is SliceKind.UNCATEGORIZED:
@@ -61,6 +104,27 @@ def _name(slice_: Slice) -> str:
     if slice_.kind is SliceKind.DIRECT:
         return "Directly assigned"
     return slice_.name or "Unknown"
+
+
+def top_expense_lines(entries: list[Entry], n: int, view: CategoryView) -> list[tuple[str, float, frozenset]]:
+    """The ranked expense categories with the filter keys a click on one sends to the Transactions tab.
+
+    Parameters
+    ----------
+    entries : list[Entry]
+        The entries in scope.
+    n : int
+        The most lines to return.
+    view : CategoryView
+        Names the categories.
+
+    Returns
+    -------
+    list[tuple[str, float, frozenset]]
+        ``(name, magnitude, filter keys)`` for the ``n`` largest, largest first; see ``top_expense_categories``.
+    """
+    return [(_name(s), float(s.total.size), frozenset({s.key}))
+            for s in top_categories(entries, CategoryType.Expense, n, view)]
 
 
 def top_expense_categories(entries: list[Entry], n: int, view: CategoryView) -> list[tuple[str, float]]:
@@ -82,7 +146,7 @@ def top_expense_categories(entries: list[Entry], n: int, view: CategoryView) -> 
         category; entries with no category are one ``"Uncategorized"`` line; type-level ones are
         ``"Expense (type-level)"``.
     """
-    return [(_name(s), float(s.total.size)) for s in top_categories(entries, CategoryType.Expense, n, view)]
+    return [(name, value) for name, value, _ in top_expense_lines(entries, n, view)]
 
 
 @dataclass(frozen=True)

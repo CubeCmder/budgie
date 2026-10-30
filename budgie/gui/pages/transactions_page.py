@@ -11,7 +11,7 @@ sort/density icon toggles), and the scrollable card list.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Callable, Optional, Sequence
 from uuid import uuid4
@@ -55,7 +55,7 @@ from budgie.ledger.records.groups import GroupRecord
 from budgie.analysis.entries import CategoryGroup, CategoryView, Entry, Precision, build_entries
 from budgie.gui.style import painted_icon
 from budgie.ledger.accounts import account_labels
-from budgie.ledger.ids import AccountId, CategoryId, TransactionId
+from budgie.ledger.ids import AccountId, CategoryId, GroupId, TransactionId
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.account import AccountRecord
 from budgie.gui.logic.account_filter import build_groups
@@ -73,6 +73,7 @@ from budgie.gui.widgets.account_filter import AccountFilter
 from budgie.gui.logic.group_filter import build_group_lines
 from budgie.gui.widgets.group_filter import GroupFilter
 from budgie.gui.widgets.set_line import SetLine
+from budgie.gui.widgets.view_tabs import ViewTabs
 
 
 _TYPE_LETTER = {
@@ -795,6 +796,37 @@ class FilterPanel(QFrame):
 
     def reset(self) -> None:
         """Restore every control to its pass-everything default."""
+        self._reset_controls()
+        self.changed.emit()
+
+    def focus_dates(self, first: date, last: date) -> None:
+        """Set the date range and report the change.
+
+        Parameters
+        ----------
+        first, last : date
+            The first and the last day shown, both included.
+        """
+        for edit, day in ((self._date_from, first), (self._date_to, last)):
+            edit.blockSignals(True)
+            edit.setDate(QDate(day.year, day.month, day.day))
+            edit.blockSignals(False)
+        self.changed.emit()
+
+    def focus_group(self, group_id: GroupId) -> None:
+        """Clear the filter, then show only one group (one change is reported).
+
+        Parameters
+        ----------
+        group_id : GroupId
+            The group to isolate; it must be one of the groups the panel shows.
+        """
+        self._reset_controls()
+        self._groups.apply(frozenset({group_id}), False)
+        self.changed.emit()
+
+    def _reset_controls(self) -> None:
+        """Put every control back to its pass-everything default, without reporting it."""
         self.blockSignals(True)
         self._search.clear()
         if self._date_span:
@@ -814,7 +846,6 @@ class FilterPanel(QFrame):
         self._amount.reset()
         self._update_amount_label()
         self.blockSignals(False)
-        self.changed.emit()
 
     def focus_category(self, key) -> None:
         """Scope the category filter to exactly ``key`` (see ``focus_categories``)."""
@@ -1053,16 +1084,16 @@ class TransactionsPage(ReloadingPage):
 
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
-        title = QLabel("Transactions")
-        title.setProperty("role", "page-title")
-        title_box.addWidget(title)
+        self._tabs = ViewTabs("transactions")      # the title: switches to the overview of the same set
+        title_box.addWidget(self._tabs)
         self._subtitle = QLabel("No project open")
         self._subtitle.setProperty("role", "page-subtitle")
         title_box.addWidget(self._subtitle)
         topbar.addLayout(title_box)
         topbar.addStretch()
 
-        new_btn = QPushButton("New Transaction")
+        new_btn = QPushButton("New")
+        new_btn.setToolTip("New transaction")
         new_btn.setCursor(Qt.PointingHandCursor)
         new_btn.setIcon(painted_icon("plus", p.text_muted))
         new_btn.clicked.connect(self._new_transaction)
@@ -1575,17 +1606,25 @@ class TransactionsPage(ReloadingPage):
         """
         self.focus_categories({key})
 
-    def focus_categories(self, keys: set) -> None:
+    def focus_categories(self, keys: set, keep_filter: bool = False) -> None:
         """
-        Reset filters and scope the list to a set of category buckets.
+        Scope the list to a set of category buckets.
 
         Parameters
         ----------
         keys : set
             Category filter keys in the ``_category_key`` vocabulary.
+        keep_filter : bool
+            ``False`` (default) clears the other filters first. ``True`` narrows the filter as it is: a click on a
+            card of the Overview adds its choice to the set the user studies.
         """
-        self._panel.reset()
+        if not keep_filter:
+            self._panel.reset()
         self._panel.focus_categories(set(keys))
+
+    def focus_dates(self, first: date, last: date) -> None:
+        """Narrow the filter to the days from ``first`` to ``last``, both included (the other filters stay)."""
+        self._panel.focus_dates(first, last)
 
     # =========================================================================
     # View toggles

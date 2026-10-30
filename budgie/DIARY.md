@@ -98,13 +98,13 @@ Each feature and each issue is an entry. An entry has these fields:
 - F-040.
 
 ### Next
-- F-080, F-083, F-059, F-058, F-020, F-033, F-046, F-055.
+- F-059, F-058, F-020, F-033, F-046, F-055.
 
 ### Later
 - F-001, F-002, F-003, F-004, F-005, F-006, F-008, F-012, F-021, F-022, F-031.
 - F-041, F-042, F-043, F-044, F-045, F-047, F-050, F-051, F-052, F-053, F-054, F-056.
 - F-061, F-062, F-063, F-064, F-067, F-068.
-- F-072, F-073, F-074, F-081, F-082.
+- F-072, F-073, F-074, F-082.
 
 ---
 
@@ -419,22 +419,24 @@ The link "only" on a row checks that row and unchecks the others. The criterion 
 The group flag `hide_from_totals` is removed, with the `NotHidden` criterion. Project file version 5 drops the column.
 The user unchecks a group in the filter to keep it out of the figures. The filter is not saved. See F-082.
 
-**F-080 One page for the Dashboard and the Transactions** — Next — 2026-10-30
-The two pages will become one page with two tabs, "Overview" and "Transactions". The filter panel and the set line stay on both tabs.
-The sidebar will have one entry. The tab that the user last used stays for the session.
-This depends on F-078 and F-079. F-081 and F-083 build on it.
+**F-080 One page for the Dashboard and the Transactions** — Done — 2026-10-30
+The Dashboard and the Transactions page are the two tabs of one page, "Overview" and "Transactions". The code is `budgie/gui/pages/ledger_page.py`.
+The title of each tab is the tab control (`widgets/view_tabs.py`). The keys Ctrl+1 and Ctrl+2 switch the tab.
+The filter panel and the set line stay on both tabs. The sidebar has one entry, "Ledger", in place of "Dashboard" and "Transactions".
+The page opens on the Overview. This depends on F-078 and F-079. F-081 and F-083 build on it.
 
-**F-081 Click-through from the Overview** — Future — 2026-10-30
-A click on a bar, a category or a slice of the Overview adds that choice to the filter and shows the Transactions tab.
-The user must see the new choice in the filter, and must be able to remove it. This depends on F-080.
+**F-081 Click-through from the Overview** — Done — 2026-10-30
+A click on a row of "Top expense categories", on a slice of the breakdown, or on a group of bars of "Cash flow" adds that choice to the filter and shows the Transactions tab.
+A bar group adds the days of its period. The other filters stay, and the filter panel shows the new choice.
+The old link of the breakdown cleared the other filters. It now keeps them. The links from the Categories page still clear them. This depends on F-080.
 
 **F-082 Saved filters** — Future — 2026-10-30
 The app will remember a filter between sessions, or let the user name a filter and open it again.
 After F-079 the user unchecks a group each time the app starts, if the user wants the group out of the figures.
 
-**F-083 Analyze a group** — Next — 2026-10-30
-The Groups page will have a button "Analyze" in place of the cards of its detail pane. The button clears the filter, checks only this group, and shows the Overview.
-The Groups page then no longer imports cards from the Dashboard module. This depends on F-080.
+**F-083 Analyze a group** — Done — 2026-10-30
+The Groups page has a button "Analyze" in place of the cards of its detail pane. The button clears the filter, checks only this group, and shows the Overview.
+The Groups page no longer imports cards from the Dashboard module. This closes the known issue in the notes of `CLAUDE.md`. This depends on F-080.
 
 ### 4.6 Groups
 

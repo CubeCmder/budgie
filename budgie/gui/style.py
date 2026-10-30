@@ -451,6 +451,7 @@ def build_stylesheet(p: ColorPalette, t: Typography, s: Sizing) -> str:
         role="card"             solid white surface card
         role="card-placeholder" dashed outline placeholder card
         role="page-title"       large page heading
+        role="view-tab"         a page heading that switches the view (QToolButton); the checked one is dark
         role="page-subtitle"    muted subtitle below page heading
         role="muted"            any label styled in text_muted color
         role="wordmark"         sidebar wordmark label
@@ -536,6 +537,18 @@ QLabel[role="page-title"] {{
     color: {p.text_primary};
     background: transparent;
 }}
+
+/* ── View tabs: page headings that switch between the views of one page ── */
+QToolButton[role="view-tab"] {{
+    font-size: {t.size_h2}pt;
+    font-weight: {t.weight_bold};
+    color: {p.text_hint};
+    background: transparent;
+    border: none;
+    padding: 0 12px 0 0;
+}}
+QToolButton[role="view-tab"]:hover {{ color: {p.text_muted}; }}
+QToolButton[role="view-tab"]:checked {{ color: {p.text_primary}; }}
 
 /* ── Page subtitle ───────────────────────────────────────────────────── */
 QLabel[role="page-subtitle"] {{
