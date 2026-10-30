@@ -54,6 +54,7 @@ from budgie.ledger.grouping import add_to_group, create_group_with, remove_from_
 from budgie.ledger.records.groups import GroupRecord
 from budgie.analysis.entries import CategoryGroup, CategoryView, Entry, Precision, build_entries
 from budgie.gui.style import painted_icon
+from budgie.ledger.accounts import account_labels
 from budgie.ledger.ids import AccountId, CategoryId, TransactionId
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.account import AccountRecord
@@ -287,7 +288,7 @@ class TransactionCard(QFrame):
         # ── Row 2 (conditional dot-tags) ─────────────────────────────────────
         tags: list[_DotTag] = []
         if show_account:
-            tags.append(_DotTag(entry.account.name, p.account_color(entry.account.type.value)))
+            tags.append(_DotTag(entry.account_label, p.account_color(entry.account.type.value)))
         if txn.merchant:
             tags.append(_DotTag(txn.merchant, p.text_hint))
         for group in entry.groups:
@@ -789,11 +790,13 @@ class TransactionEditor(QDialog):
 
     Categorization is not edited here — that's the category pill / picker's
     job. Pass ``entry`` to edit an existing transaction; omit it to create.
+    ``labels`` names each account in the list (see ``account_labels``): two accounts can have one name.
     """
 
     def __init__(
         self,
         accounts: list[AccountRecord],
+        labels: dict[AccountId, str],
         entry: Optional[Entry] = None,
         parent: QWidget | None = None,
     ) -> None:
@@ -812,7 +815,7 @@ class TransactionEditor(QDialog):
 
         self._account = QComboBox()
         for account in accounts:
-            self._account.addItem(account.name)
+            self._account.addItem(labels[account.id])
         self._date = QDateEdit()
         self._date.setCalendarPopup(True)
         self._date.setDisplayFormat("yyyy-MM-dd")
@@ -845,7 +848,7 @@ class TransactionEditor(QDialog):
         layout.addLayout(footer)
 
         if entry is not None:
-            self._account.setCurrentText(entry.account.name)
+            self._account.setCurrentIndex(next(i for i, a in enumerate(accounts) if a.id == entry.account.id))
             date = entry.txn.date
             self._date.setDate(QDate(date.year, date.month, date.day))
             self._amount.setValue(float(entry.txn.amount))
@@ -1139,7 +1142,7 @@ class TransactionsPage(ReloadingPage):
                 item.widget().deleteLater()
         self._cards = []
 
-        show_account = len({r.account.name for r in self._all_rows}) > 1
+        show_account = len({r.account.id for r in self._all_rows}) > 1
         self._list_layout.setSpacing(3 if self._compact else 6)
 
         if not self._visible:
@@ -1362,7 +1365,7 @@ class TransactionsPage(ReloadingPage):
                 "Create an account first — transactions belong to an account.",
             )
             return
-        dialog = TransactionEditor(accounts, parent=self.window())
+        dialog = TransactionEditor(accounts, account_labels(self._state), parent=self.window())
         if dialog.exec_() != QDialog.Accepted:
             return
         account, date, amount, description, merchant, notes = dialog.values()
@@ -1374,7 +1377,7 @@ class TransactionsPage(ReloadingPage):
     def _edit_transaction(self, entry: Entry) -> None:
         if self._state is None:
             return
-        dialog = TransactionEditor(self._accounts(), entry=entry, parent=self.window())
+        dialog = TransactionEditor(self._accounts(), account_labels(self._state), entry=entry, parent=self.window())
         if dialog.exec_() != QDialog.Accepted:
             return
         account, date, amount, description, merchant, notes = dialog.values()
@@ -1386,8 +1389,11 @@ class TransactionsPage(ReloadingPage):
         self._edit(lambda s: s.with_transactions([edited]), f"Edit transaction {description}")
 
     def _accounts(self) -> list[AccountRecord]:
-        """The ledger's accounts by name (what the editor lists)."""
-        return sorted(self._state.accounts.values(), key=lambda a: a.name.lower()) if self._state else []
+        """The ledger's accounts by label (what the editor lists)."""
+        if self._state is None:
+            return []
+        labels = account_labels(self._state)
+        return sorted(self._state.accounts.values(), key=lambda a: (labels[a.id].lower(), str(a.id)))
 
     def _open_picker(self, rows: list[Entry], global_pos) -> None:
         if self._state is None or not rows:

@@ -39,6 +39,7 @@ from PyQt5.QtWidgets import (
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic.import_flow import HELD, KNOWN, NEW, PROBLEM, DraftPreview, build_preview, read_headers
 from budgie.gui.settings import app_settings
+from budgie.ledger.accounts import account_labels
 from budgie.gui.style import painted_icon
 from budgie.interchange.core import SuspectedRun, Verdict
 from budgie.readers.parsed import ColumnMapping
@@ -290,8 +291,9 @@ class ImportWizard(QDialog):
         # Populate account combo once per open (accounts don't change mid-flow).
         self._account.blockSignals(True)
         self._account.clear()
+        labels = account_labels(self._projects.state) if self._projects.state else {}
         for account in self._accounts():
-            self._account.addItem(account.name)
+            self._account.addItem(labels[account.id])
         self._account.blockSignals(False)
 
         self._apply_suggested_mapping()
@@ -301,7 +303,10 @@ class ImportWizard(QDialog):
 
     def _accounts(self) -> list[AccountRecord]:
         state = self._projects.state
-        return sorted(state.accounts.values(), key=lambda a: a.name.lower()) if state else []
+        if state is None:
+            return []
+        labels = account_labels(state)
+        return sorted(state.accounts.values(), key=lambda a: (labels[a.id].lower(), str(a.id)))
 
     def _load_headers(self) -> bool:
         try:
@@ -367,7 +372,9 @@ class ImportWizard(QDialog):
         self._settings.setValue(self._mapping_key(), json.dumps(payload))
 
     def _mapping_key(self) -> str:
-        return f"import_mapping/{self._account.currentText()}"
+        """Where the column layout of the chosen account is remembered. By id: two accounts can have one name."""
+        account = self._current_account()
+        return f"import_mapping/{account.id if account is not None else ''}"
 
     def _on_account_changed(self) -> None:
         if self._path is not None:
@@ -498,7 +505,7 @@ class ImportWizard(QDialog):
         muted = self._p.text_muted
         lines = [
             f"<b>{self._path.name}</b>",
-            f"<span style='color:{muted}'>into</span> <b>{account.name}</b>"
+            f"<span style='color:{muted}'>into</span> <b>{account_labels(self._projects.state)[account.id]}</b>"
             f" <span style='color:{muted}'>({sign_text})</span>",
             f"<span style='color:{muted}'>to add:</span> {len(preview.plan.fresh)}",
         ]

@@ -37,6 +37,7 @@ from PyQt5.QtGui import QPixmap, QPainter, QColor, QFont, QPen, QCursor
 from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.gui.style import painted_icon
+from budgie.ledger.accounts import account_name_taken
 from budgie.ledger.ids import AccountId, PersonId
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
 from budgie.ledger.records.person import PersonRecord
@@ -714,6 +715,13 @@ class AccountsPage(ReloadingPage):
         """Whether another record of ``records`` already has this name (ignoring case)."""
         return any(r.name.lower() == name.lower() for r in records if keep is None or r.id != keep.id)
 
+    def _taken_message(self, name: str, owner_id: Optional[PersonId]) -> str:
+        """Why an account cannot have this name: the owner already has one (a name is unique for one owner)."""
+        owner = self._state.persons.get(owner_id) if self._state is not None and owner_id is not None else None
+        if owner is None:
+            return f"An unassigned account named “{name}” already exists."
+        return f"{owner.name} already has an account named “{name}”."
+
     def _add_person(self) -> None:
         if self._state is None:
             return
@@ -768,8 +776,8 @@ class AccountsPage(ReloadingPage):
         if dialog.exec_() != QDialog.Accepted:
             return
         v = dialog.values()
-        if self._name_taken(v["name"], self._accounts()):
-            QMessageBox.warning(self, "Cannot create account", f"An account named “{v['name']}” already exists.")
+        if account_name_taken(self._state, v["name"], v["owner_id"]):
+            QMessageBox.warning(self, "Cannot create account", self._taken_message(v["name"], v["owner_id"]))
             return
         account = AccountRecord(
             uuid4(), v["name"], v["type"], institution=v["institution"],
@@ -782,8 +790,8 @@ class AccountsPage(ReloadingPage):
         if dialog.exec_() != QDialog.Accepted:
             return
         v = dialog.values()
-        if self._name_taken(v["name"], self._accounts(), keep=account):
-            QMessageBox.warning(self, "Cannot update account", f"An account named “{v['name']}” already exists.")
+        if account_name_taken(self._state, v["name"], v["owner_id"], keep=account.id):
+            QMessageBox.warning(self, "Cannot update account", self._taken_message(v["name"], v["owner_id"]))
             return
         # "Auto" is None: the account keeps following its (possibly new) type.
         edited = replace(
@@ -805,6 +813,9 @@ class AccountsPage(ReloadingPage):
             action.setData(person)
         chosen = menu.exec_(QCursor.pos())
         if chosen is None:
+            return
+        if account_name_taken(self._state, account.name, chosen.data().id, keep=account.id):
+            QMessageBox.warning(self, "Cannot assign account", self._taken_message(account.name, chosen.data().id))
             return
         assigned = replace(account, owner_id=chosen.data().id)
         self._edit(lambda s: s.with_accounts([assigned]), f"Assign {account.name} to {chosen.data().name}")

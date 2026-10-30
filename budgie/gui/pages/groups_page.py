@@ -345,7 +345,7 @@ class GroupsPage(ReloadingPage):
             header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
         for index, entry in enumerate(summary.entries):
             amount = float(entry.txn.amount)
-            cells = [entry.txn.date.strftime("%Y-%m-%d"), entry.txn.description, entry.account.name, pill_text(entry), _cents(amount)]
+            cells = [entry.txn.date.strftime("%Y-%m-%d"), entry.txn.description, entry.account_label, pill_text(entry), _cents(amount)]
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 if column == 4:

@@ -11,12 +11,10 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
 
+from budgie.ledger.accounts import UNASSIGNED
 from budgie.ledger.ids import AccountId, PersonId
 from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.records.person import PersonRecord
-
-#: The name of the group of accounts that have no owner.
-UNASSIGNED = "Unassigned"
 
 
 @dataclass(frozen=True)

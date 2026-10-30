@@ -16,6 +16,7 @@ from enum import Enum
 from typing import Optional, Union
 
 from budgie.ledger.records.categorization import Categorization
+from budgie.ledger.accounts import account_labels
 from budgie.ledger.ids import CategoryId, TransactionId
 from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
@@ -134,6 +135,9 @@ class Entry:
         The transaction.
     account : AccountRecord
         The account that owns it.
+    account_label : str
+        What tells the account apart from the others: its name, or ``"Name (Owner)"`` when another account has
+        the same name (see ``account_labels``).
     categorization : Categorization or None
         How it is filed, ``None`` when it is not.
     target : CategoryRecord or None
@@ -152,6 +156,7 @@ class Entry:
     target: Optional[CategoryRecord]
     path: tuple[str, ...]
     cat_type: Optional[CategoryType]
+    account_label: str
     groups: tuple[GroupRecord, ...] = ()
 
     @property
@@ -269,6 +274,7 @@ def build_entries(state: LedgerState) -> list[Entry]:
 def _make_entries(state: LedgerState) -> list[Entry]:
     """Work out the entries of a state (``build_entries`` without the cache)."""
     view = CategoryView(state)
+    labels = account_labels(state)
     in_groups: dict[TransactionId, list[GroupRecord]] = {}
     for membership in state.memberships.values():
         group = state.groups.get(membership.group_id)
@@ -282,6 +288,7 @@ def _make_entries(state: LedgerState) -> list[Entry]:
             txn, state.accounts[txn.account_id], categorization if target is not None else None, target,
             view.path(target.id) if target is not None else (),
             view.type_of(target.id) if target is not None else None,
+            labels[txn.account_id],
             tuple(sorted(in_groups.get(txn.id, ()), key=lambda g: g.name.lower())),
         ))
     return entries

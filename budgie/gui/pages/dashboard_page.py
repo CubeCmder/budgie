@@ -1404,7 +1404,7 @@ class DashboardPage(ReloadingPage):
     def _update_stats(self) -> None:
         totals = measures.flow_totals(self._visible)
         sums, counts = totals.sums, totals.counts
-        accounts = {r.account.name for r in self._visible}
+        accounts = {r.account.id for r in self._visible}
 
         self._stat_income.set_value(
             _fmt_money(sums[CategoryType.Income]),

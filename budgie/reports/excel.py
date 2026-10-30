@@ -45,6 +45,7 @@ from openpyxl.worksheet.datavalidation import DataValidation  # type: ignore[imp
 from openpyxl.worksheet.table import Table, TableStyleInfo  # type: ignore[import-untyped]
 
 from budgie.analysis.entries import Entry, build_entries
+from budgie.ledger.accounts import account_labels
 from budgie.analysis.scope import Criterion, InAccounts, Scope
 from budgie.analysis.scope import DateRange as DaysBetween
 from budgie.ledger.ids import AccountId
@@ -83,7 +84,7 @@ class ReportRow:
     Attributes
     ----------
     account : str
-        Name of the account that owns the transaction.
+        The label of the account that owns the transaction: its name, with the owner when two accounts share a name.
     day : date
         The calendar day (UTC) of the transaction.
     amount : Decimal
@@ -202,7 +203,7 @@ def build_rows(
             txn, categorization = entry.txn, entry.categorization
             type_name, category, subcategory = _cells_of(entry)
             rows.append(ReportRow(
-                account=account.name, day=txn.date.date(), amount=txn.amount, description=txn.description,
+                account=entry.account_label, day=txn.date.date(), amount=txn.amount, description=txn.description,
                 merchant=txn.merchant, notes=txn.notes, bank_id=txn.external_id or "",
                 type_name=type_name, category=category, subcategory=subcategory,
                 source=categorization.source.value if categorization else "",
@@ -350,13 +351,14 @@ class ExcelReport:
         for account in chosen:
             if account.id not in state.accounts:
                 raise LookupError(f"account {account.name!r} is not in the ledger")
+        labels = account_labels(state)
         if title is None:
-            title = f"Account: {chosen[0].name}" if len(chosen) == 1 else "All Accounts"
+            title = f"Account: {labels[chosen[0].id]}" if len(chosen) == 1 else "All Accounts"
         if include_account_column is None:
             include_account_column = len(chosen) != 1
 
         rows = build_rows(state, chosen, date_range)
-        workbook = _Workbook(_catalog(state), rows, [a.name for a in chosen], title, include_account_column)
+        workbook = _Workbook(_catalog(state), rows, [labels[a.id] for a in chosen], title, include_account_column)
         out = Path(sink)
         out.parent.mkdir(parents=True, exist_ok=True)
         workbook.build().save(out)

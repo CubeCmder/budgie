@@ -66,6 +66,8 @@ LedgerState ──(a Change: LedgerState -> LedgerState)──▶ new LedgerStat
 
 **Importing and duplicates.** Rows inside one file are never duplicates of each other. A row whose bank id (`external_id`) exists is a certain duplicate (`plan.known`). Without an id, a run of at least `min_run` (3) adjacent rows that already exist is quarantined (`plan.suspected`) until a `Verdict` releases it. A plan is only valid for the state it was made for (`StalePlanError`).
 
+**Account names.** A name is unique for one owner (`ledger/accounts.py`: `account_name_taken`), so two people can each have a "Chequing". Never show or look up an account by its name alone: show `Entry.account_label` (or `account_labels(state)[id]`, which adds the owner when a name is shared), and select, key or save by account id (the import layouts are saved per id).
+
 **Everything is a change.** To edit the ledger, build a change (a function `LedgerState -> LedgerState`, usually from the node API or an `Import`/`categorize` result), `session.preview` it, then `commit`.
 
 ## Test Suite

@@ -166,3 +166,16 @@ class TestSharedEntries(TestCase):
         self.assertEqual(1, len(build_entries(before)))
         self.assertEqual(2, len(build_entries(after)))
         self.assertEqual(1, len(build_entries(before)))
+
+
+class TestAccountLabel(TestCase):
+    def test_an_entry_carries_the_label_that_tells_its_account_from_one_of_the_same_name(self):
+        from budgie.ledger.records.person import PersonRecord
+        ana, ben = PersonRecord(uuid4(), "Ana", "#1D9E75"), PersonRecord(uuid4(), "Ben", "#378ADD")
+        mine = AccountRecord(uuid4(), "Chequing", AccountType.CHECKING, owner_id=ana.id)
+        theirs = AccountRecord(uuid4(), "Chequing", AccountType.CHECKING, owner_id=ben.id)
+        other = AccountRecord(uuid4(), "Visa", AccountType.CREDIT_CARD, owner_id=ana.id)
+        txns = [dataclasses.replace(txn(), account_id=a.id) for a in (mine, theirs, other)]
+        state = LedgerState().with_persons([ana, ben]).with_accounts([mine, theirs, other]).with_transactions(txns)
+        labels = {e.account.id: e.account_label for e in build_entries(state)}
+        self.assertEqual({mine.id: "Chequing (Ana)", theirs.id: "Chequing (Ben)", other.id: "Visa"}, labels)

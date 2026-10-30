@@ -103,7 +103,7 @@ Each feature and each issue is an entry. An entry has these fields:
 ### Later
 - F-001, F-002, F-003, F-004, F-005, F-006, F-008, F-012, F-021, F-022, F-031.
 - F-041, F-042, F-043, F-044, F-045, F-047, F-050, F-051, F-052, F-053, F-054, F-056.
-- F-061, F-062, F-063, F-064, F-065, F-066, F-067, F-068.
+- F-061, F-062, F-063, F-064, F-067, F-068.
 - F-072, F-073, F-074.
 
 ---
@@ -344,14 +344,16 @@ A test of 164 patterns on 30 000 texts took 1.74 s with `re.search` and 0.23 s w
 The regex rules cost about 2.8 s of a 5.5 s run in the full engine. The change must give the same decisions. A test will compare both paths.
 This depends on no other entry. F-058 uses the same test for plain text.
 
-**F-065 Same account name for different people** — Future — 2026-10-25
-The Accounts page refuses an account name that another account already has, even for another person.
-Two people will be able to have an account with the same name, for example "Chequing". The name will be unique for one person only.
-The check is `_name_taken` in `accounts_page.py`. A list that shows only the account name will also need the person. See F-066.
+**F-065 Same account name for different people** — Done — 2026-10-30
+Two people can have an account with the same name, for example "Chequing". The name is unique for one person only.
+Accounts with no owner share one space. Case and the spaces around a name do not count.
+The check is `account_name_taken` in `budgie/ledger/accounts.py`. The Accounts page uses it to add, edit and assign an account.
+The ledger itself does not refuse a duplicate name.
 
-**F-066 Person in account dialogs** — Future — 2026-10-25
-A dialog that asks for an account name will show the name of the person, or will ask for it.
-After F-065, two accounts can have the same name. The name alone then does not tell them apart.
+**F-066 Person in account dialogs** — Done — 2026-10-30
+Two accounts can have the same name, so the name alone does not tell them apart.
+`account_labels` gives "Name (Person)" when a name is shared, and "Unassigned" for an account with no owner. `Entry.account_label` holds it.
+The cards, the account lists, the import wizard and the Excel report show the label. The import layouts are saved by account id.
 This depends on F-065.
 
 **F-067 Match transfers between accounts** — Future — 2026-10-25
@@ -398,6 +400,11 @@ The spinner uses the `pyqtspinner` library. The page redraws still run on the in
 A page that is not visible does not redraw. It marks itself as stale and redraws when the user shows it.
 `build_entries` keeps the result for the last state, so the pages share one result.
 A project with 30 000 transactions opened in 1.6 seconds. It now opens in 0.9 seconds.
+
+**F-077 Accounts under their person in the filter panel** — Done — 2026-10-30
+The filter panel lists each account under the person who owns it. Accounts with no owner are in a group "Unassigned".
+A person is a header with a box that has three states. A click on the header checks or unchecks all their accounts. A chevron folds the group.
+The panel reports a set of account ids only. It has no separate filter for persons.
 
 ### 4.6 Groups
 

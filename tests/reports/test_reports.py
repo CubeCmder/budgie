@@ -288,3 +288,25 @@ class TestWorkbook(TestCase):
     def test_formulas_are_recalculated_when_the_file_opens(self):
         _, wb = self.make(self.full_state())
         self.assertTrue(wb.calculation.fullCalcOnLoad)
+
+
+class TestSharedAccountNames(TestCase):
+    def setUp(self):
+        from budgie.ledger.records.person import PersonRecord
+        self.ana, self.ben = PersonRecord(uuid4(), "Ana", "#1D9E75"), PersonRecord(uuid4(), "Ben", "#378ADD")
+        self.mine = AccountRecord(uuid4(), "Checking", AccountType.CHECKING, owner_id=self.ana.id)
+        self.theirs = AccountRecord(uuid4(), "Checking", AccountType.CHECKING, owner_id=self.ben.id)
+        state = LedgerState().with_persons([self.ana, self.ben]).with_accounts([self.mine, self.theirs])
+        self.state = state.with_transactions([txn(self.mine, 1, "-1"), txn(self.theirs, 2, "-2")])
+
+    def test_rows_carry_the_label_so_two_accounts_of_one_name_stay_apart(self):
+        rows = build_rows(self.state, [self.mine, self.theirs])
+        self.assertEqual(["Checking (Ana)", "Checking (Ben)"], [r.account for r in rows])
+
+    def test_the_title_of_a_one_account_report_and_the_account_list_use_the_label(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "report.xlsx"
+            ExcelReport().export(self.state, path, [self.theirs])
+            workbook = load_workbook(path)
+        self.assertEqual("Account: Checking (Ben) — Income", workbook["Income"]["A1"].value)
+        self.assertEqual(["Checking (Ben)"], [c.value for c in workbook["Lists"]["C"][1:] if c.value])

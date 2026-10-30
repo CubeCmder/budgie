@@ -139,7 +139,7 @@ class AddTransactionsDialog(QDialog):
         self._table.setRowCount(len(self._shown))
         for index, entry in enumerate(self._shown):
             amount = float(entry.txn.amount)
-            cells = [entry.txn.date.strftime("%Y-%m-%d"), entry.txn.description, entry.account.name, f"{amount:,.2f}"]
+            cells = [entry.txn.date.strftime("%Y-%m-%d"), entry.txn.description, entry.account_label, f"{amount:,.2f}"]
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 flags = Qt.ItemIsEnabled
