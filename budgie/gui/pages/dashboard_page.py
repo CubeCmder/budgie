@@ -356,7 +356,7 @@ class GroupedBarChart(QWidget):
 
 
 class ProportionBar(QWidget):
-    """Thin horizontal bar filled to a fraction; rounded data end, square base."""
+    """Thin horizontal bar filled to a fraction; rounded at both ends."""
 
     def __init__(self, color: str, track: bool = False,
                  parent: QWidget | None = None) -> None:
@@ -383,11 +383,7 @@ class ProportionBar(QWidget):
         w = self.width() * self._fraction
         if w > 1:
             painter.setBrush(QColor(self._color))
-            # Rounded right (data) end; square left end at the baseline.
-            path = QPainterPath()
-            path.addRoundedRect(QRectF(0, 0, w, 8), 4, 4)
-            path.addRect(QRectF(0, 0, min(4.0, w / 2), 8))
-            painter.drawPath(path.simplified())
+            painter.drawRoundedRect(QRectF(0, 0, w, 8), 4, 4)
         painter.end()
 
 
@@ -424,6 +420,8 @@ class RankedBarList(QWidget):
             self._layout.addWidget(hint)
             return
 
+        label_font = QFont(self.font())
+        label_font.setPointSizeF(float(t.size_body))
         top = max(value for _, value in items) or 1.0
         for name, value in items:
             row = QWidget()
@@ -432,10 +430,11 @@ class RankedBarList(QWidget):
             row_layout.setContentsMargins(0, 0, 0, 0)
             row_layout.setSpacing(10)
 
-            name_lbl = QLabel(name)
+            name_lbl = QLabel(QFontMetrics(label_font).elidedText(name, Qt.ElideRight, 130))
+            name_lbl.setToolTip(name)
             name_lbl.setFixedWidth(130)
             name_lbl.setStyleSheet(
-                f"color: {p.text_primary}; font-size: {t.size_body}pt; border: none;"
+                f"QLabel {{ color: {p.text_primary}; font-size: {t.size_body}pt; border: none; }}"
             )
             row_layout.addWidget(name_lbl)
 
