@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from budgie.ledger.diff import diff
 from budgie.ledger.grouping import (
-    add_to_group, create_group_with, groups_of, hidden_transactions, members_of, remove_from_group,
+    add_to_group, create_group_with, groups_of, members_of, remove_from_group,
 )
 from budgie.session.history import describe_diff
 from budgie.ledger.records.account import AccountRecord, AccountType
@@ -134,28 +134,6 @@ class TestChanges(GroupCase):
         self.assertEqual(0, len(session.state.memberships))
         session.redo()
         self.assertEqual(4, len(session.state.memberships))
-
-
-class TestHiddenFromTotals(GroupCase):
-    def test_only_groups_with_the_flag_hide_their_transactions(self):
-        hidden_group = replace(self.condo, hide_from_totals=True)
-        state = (self.state.with_groups([hidden_group])
-                 .with_memberships([MembershipRecord(self.condo.id, self.txns[0].id), MembershipRecord(self.renos.id, self.txns[1].id)]))
-        self.assertEqual({self.txns[0].id}, set(hidden_transactions(state)))
-
-    def test_a_transaction_in_one_hidden_group_and_one_visible_group_is_hidden(self):
-        state = (self.state.with_groups([replace(self.condo, hide_from_totals=True)])
-                 .with_memberships([MembershipRecord(g.id, self.txns[0].id) for g in (self.condo, self.renos)]))
-        self.assertEqual({self.txns[0].id}, set(hidden_transactions(state)))
-
-    def test_turning_the_flag_off_shows_them_again(self):
-        state = (self.state.with_groups([replace(self.condo, hide_from_totals=True)])
-                 .with_memberships([MembershipRecord(self.condo.id, self.txns[0].id)]))
-        self.assertEqual(1, len(hidden_transactions(state)))
-        self.assertEqual(0, len(hidden_transactions(state.with_groups([replace(self.condo, hide_from_totals=False)]))))
-
-    def test_no_groups_hides_nothing(self):
-        self.assertEqual(frozenset(), hidden_transactions(self.state))
 
 
 class TestDiffAndHistory(GroupCase):

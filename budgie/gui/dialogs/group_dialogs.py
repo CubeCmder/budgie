@@ -8,7 +8,6 @@ from __future__ import annotations
 from typing import Optional
 
 from PyQt5.QtWidgets import (
-    QCheckBox,
     QDialog,
     QFormLayout,
     QHBoxLayout,
@@ -53,7 +52,7 @@ def name_taken(name: str, groups: list[GroupRecord], keep: Optional[GroupRecord]
 
 
 class GroupDialog(QDialog):
-    """Name, note and the "hide from dashboard totals" switch of a group.
+    """Name and note of a group.
 
     Parameters
     ----------
@@ -81,10 +80,6 @@ class GroupDialog(QDialog):
         self._note.setPlaceholderText("What this group is for (optional)")
         form.addRow("Note", self._note)
         layout.addLayout(form)
-        self._hide = QCheckBox("Leave these transactions out of the dashboard totals")
-        self._hide.setToolTip("They stay in their accounts and categories, and in the Transactions page.")
-        self._hide.setChecked(bool(group.hide_from_totals) if group is not None else False)
-        layout.addWidget(self._hide)
 
         footer = QHBoxLayout()
         footer.addStretch()
@@ -105,6 +100,6 @@ class GroupDialog(QDialog):
             return
         super().accept()
 
-    def values(self) -> tuple[str, str, bool]:
-        """``(name, note, hide_from_totals)`` as typed (name and note trimmed)."""
-        return self._name.text().strip(), self._note.toPlainText().strip(), self._hide.isChecked()
+    def values(self) -> tuple[str, str]:
+        """``(name, note)`` as typed (both trimmed)."""
+        return self._name.text().strip(), self._note.toPlainText().strip()

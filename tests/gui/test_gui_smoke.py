@@ -1154,13 +1154,13 @@ class TestGroupsUi(GuiCase):
         wanted = {t.id for t in txns}
         return [r for r in build_entries(self.projects.state) if r.id in wanted]
 
-    def make_group(self, name="Condo", *txns, hide=False):
-        group = GroupRecord(uuid4(), name, "#7F77DD", "", hide)
+    def make_group(self, name="Condo", *txns):
+        group = GroupRecord(uuid4(), name, "#7F77DD", "")
         self.projects.apply(create_group_with(group, [t.id for t in txns]), f"New group {name}")
         flush()
         return group
 
-    def answer_group_dialog(self, name, hide=False, note=""):
+    def answer_group_dialog(self, name, note=""):
         """Make the next GroupDialog 'typed' with these values and accepted; returns the restore function."""
         from budgie.gui.dialogs import group_dialogs
         original = group_dialogs.GroupDialog.exec_
@@ -1168,7 +1168,6 @@ class TestGroupsUi(GuiCase):
         def run(dialog):
             dialog._name.setText(name)
             dialog._note.setPlainText(note)
-            dialog._hide.setChecked(hide)
             return QDialog.Accepted
         group_dialogs.GroupDialog.exec_ = run
         self.addCleanup(setattr, group_dialogs.GroupDialog, "exec_", original)
@@ -1279,33 +1278,18 @@ class TestGroupsUi(GuiCase):
         self.assertEqual((0, 0, 4), (len(state.groups), len(state.memberships), len(state.transactions)))
         self.assertNotIn(group.id, state.groups)
 
-    def test_edit_renames_and_sets_the_hide_flag(self):
+    def test_edit_renames_and_sets_the_note(self):
         group = self.make_group("Condo", self.tim)
-        self.answer_group_dialog("Condo 2026", hide=True, note="closing costs")
+        self.answer_group_dialog("Condo 2026", note="closing costs")
         self.groups_page._edit_group()
         saved = self.projects.state.groups[group.id]
-        self.assertEqual(("Condo 2026", True, "closing costs"), (saved.name, saved.hide_from_totals, saved.note))
+        self.assertEqual(("Condo 2026", "closing costs"), (saved.name, saved.note))
 
     def test_the_new_group_button_adds_an_empty_group(self):
         self.answer_group_dialog("Trip")
         self.groups_page._new_group()
         self.assertEqual(["Trip"], [g.name for g in self.projects.state.groups.values()])
         self.assertEqual(0, self.groups_page._summary.count)
-
-    def test_a_hidden_group_is_left_out_of_the_dashboard_figures_and_says_so(self):
-        dashboard = self.page("Dashboard")
-        before = len(dashboard._visible)
-        self.make_group("Condo", self.tim, self.iga, hide=True)
-        self.assertEqual(before - 2, len(dashboard._visible))
-        self.assertIn("2 in hidden groups left out", dashboard._subtitle.text())
-        self.projects.apply(lambda s: s.with_groups([dataclasses.replace(next(iter(s.groups.values())), hide_from_totals=False)]), "Show")
-        flush()
-        self.assertEqual(before, len(dashboard._visible))
-        self.assertNotIn("hidden groups", dashboard._subtitle.text())
-
-    def test_a_hidden_group_still_shows_on_the_transactions_page(self):
-        self.make_group("Condo", self.tim, hide=True)
-        self.assertIn(self.tim.id, {r.id for r in self.transactions._visible})
 
     def test_the_picker_lists_what_is_not_in_the_group_and_returns_the_checked(self):
         from PyQt5.QtCore import Qt

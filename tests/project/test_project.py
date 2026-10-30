@@ -57,7 +57,7 @@ def rich_state() -> LedgerState:
     state = (LedgerState().with_persons([pat, sam]).with_accounts([main, card])
              .with_categories([expense, food, groceries, income]).with_rules([detached, r_regex, r_nested, r_limited])
              .with_transactions([t1, t2, t3]))
-    condo = GroupRecord(uuid4(), "Condo – été", "#7F77DD", "closing & furniture", True)
+    condo = GroupRecord(uuid4(), "Condo – été", "#7F77DD", "closing & furniture")
     renos = GroupRecord(uuid4(), "Renos")
     state = state.with_groups([condo, renos]).with_memberships([
         MembershipRecord(condo.id, t1.id), MembershipRecord(condo.id, t3.id), MembershipRecord(renos.id, t1.id, MembershipSource.RULE)])
@@ -547,6 +547,11 @@ def put_rules_back_to_version_three(connection: sqlite3.Connection) -> None:
     connection.execute("DROP TABLE rules_now")
 
 
+def put_groups_back_to_version_four(connection: sqlite3.Connection) -> None:
+    """Give the groups table of a file made by the current code the flag column it had until version 4."""
+    connection.execute("ALTER TABLE groups ADD COLUMN hide_from_totals INTEGER NOT NULL DEFAULT 0")
+
+
 class TestVersionOneToTwo(ProjectCase):
     """The real first migration: an account can carry its own sign convention."""
 
@@ -622,7 +627,7 @@ class TestVersionTwoToThree(ProjectCase):
         txn = TransactionRecord(uuid4(), account.id, datetime(2026, 1, 1, tzinfo=timezone.utc), Decimal("-5"), "X")
         self.make_version_two(LedgerState().with_accounts([account]).with_transactions([txn]))
         project, state = ProjectFile.open(self.path)
-        group = GroupRecord(uuid4(), "Condo", "#7F77DD", "closing costs", True)
+        group = GroupRecord(uuid4(), "Condo", "#7F77DD", "closing costs")
         project.save(state.with_groups([group]).with_memberships([MembershipRecord(group.id, txn.id)]))
         reopened = self.reopen()
         self.assertEqual(group, reopened.groups[group.id])
@@ -637,6 +642,7 @@ class TestVersionThreeToFour(ProjectCase):
         ProjectFile.create(self.path, state)
         with closing(sqlite3.connect(self.path)) as connection:
             put_rules_back_to_version_three(connection)
+            put_groups_back_to_version_four(connection)
             connection.execute("PRAGMA user_version = 3")
             connection.commit()
 
@@ -660,6 +666,30 @@ class TestVersionThreeToFour(ProjectCase):
         limited = replace(rule, constraints=(AmountConstraint(Decimal("788.42"), Decimal("788.42")),))
         project.save(state.with_rules([limited]))
         self.assertEqual(limited, self.reopen().rules[rule.id])
+
+
+class TestVersionFourToFive(ProjectCase):
+    """The fourth migration: a group no longer has the flag that hid it from the totals."""
+
+    def make_version_four(self, state):
+        """A genuine version 4 file: made by the current code, then the flag column put back on the groups."""
+        ProjectFile.create(self.path, state)
+        with closing(sqlite3.connect(self.path)) as connection:
+            put_groups_back_to_version_four(connection)
+            connection.execute("UPDATE groups SET hide_from_totals = 1")
+            connection.execute("PRAGMA user_version = 4")
+            connection.commit()
+
+    def test_a_version_four_file_keeps_its_groups_and_loses_the_flag(self):
+        group = GroupRecord(uuid4(), "Condo", "#7F77DD", "closing costs")
+        self.make_version_four(LedgerState().with_groups([group]))
+        project, state = ProjectFile.open(self.path)
+        self.assertEqual(group, state.groups[group.id])
+        self.assertTrue(self.path.with_name(self.path.name + ".v4.bak").exists())
+        with closing(sqlite3.connect(self.path)) as connection:
+            columns = [row[1] for row in connection.execute("PRAGMA table_info(groups)")]
+            self.assertNotIn("hide_from_totals", columns)
+            self.assertEqual(SCHEMA_VERSION, connection.execute("PRAGMA user_version").fetchone()[0])
 
 
 class TestLimitsInTheFile(ProjectCase):
@@ -697,10 +727,10 @@ class TestGroupsInTheFile(ProjectCase):
         self.assertEqual(MembershipSource.MANUAL, next(iter(loaded.memberships.values())).source)
 
     def test_an_edit_to_a_group_writes_only_that_row(self):
-        renamed = replace(self.group, name="Condo 2026", hide_from_totals=True)
+        renamed = replace(self.group, name="Condo 2026")
         result = self.project.save(self.state.with_groups([renamed]))
         self.assertEqual((0, 1, 0), (result.inserted, result.updated, result.deleted))
-        self.assertTrue(self.reopen().groups[self.group.id].hide_from_totals)
+        self.assertEqual("Condo 2026", self.reopen().groups[self.group.id].name)
 
     def test_taking_a_transaction_out_deletes_one_row(self):
         membership = MembershipRecord(self.group.id, self.txns[0].id)

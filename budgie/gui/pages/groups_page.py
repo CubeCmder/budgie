@@ -87,7 +87,7 @@ class _GroupItem(QFrame):
         name = QLabel(line.group.name)
         name.setStyleSheet(f"color: {p.text_primary}; font-weight: {600 if selected else 500}; background: transparent;")
         count = f"{line.count} transaction{'s' * (line.count != 1)}"
-        detail = QLabel(count + (" · hidden from totals" if line.group.hide_from_totals else ""))
+        detail = QLabel(count)
         detail.setStyleSheet(f"color: {p.text_hint}; font-size: {app.typo.size_sm}pt; background: transparent;")
         texts.addWidget(name)
         texts.addWidget(detail)
@@ -245,12 +245,6 @@ class GroupsPage(ReloadingPage):
         name = QLabel(group.name)
         name.setStyleSheet(f"color: {p.text_primary}; font-size: {app.typo.size_h1}pt; font-weight: {app.typo.weight_bold};")
         header.addWidget(name)
-        if group.hide_from_totals:
-            badge = QLabel("hidden from dashboard totals")
-            badge.setStyleSheet(
-                f"color: {p.amber}; border: 1px solid {p.amber}; border-radius: 9px; padding: 1px 8px;"
-                f" font-size: {app.typo.size_sm}pt;")
-            header.addWidget(badge)
         header.addStretch()
         for text, handler, danger in (("Edit", self._edit_group, False), ("Delete", self._delete_group, True)):
             button = QPushButton(text)
@@ -378,12 +372,12 @@ class GroupsPage(ReloadingPage):
         dialog = GroupDialog(parent=self.window())
         if dialog.exec_() != QDialog.Accepted:
             return
-        name, note, hide = dialog.values()
+        name, note = dialog.values()
         groups = list(state.groups.values())
         if name_taken(name, groups):
             QMessageBox.warning(self, "Cannot add group", f"A group named “{name}” already exists.")
             return
-        group = GroupRecord(uuid4(), name, next_group_color(len(groups)), note, hide)
+        group = GroupRecord(uuid4(), name, next_group_color(len(groups)), note)
         self._selected = group.id
         self._edit(lambda s: s.with_groups([group]), f"New group {name}")
 
@@ -394,11 +388,11 @@ class GroupsPage(ReloadingPage):
         dialog = GroupDialog(group, parent=self.window())
         if dialog.exec_() != QDialog.Accepted:
             return
-        name, note, hide = dialog.values()
+        name, note = dialog.values()
         if name_taken(name, list(state.groups.values()), keep=group):
             QMessageBox.warning(self, "Cannot rename", f"A group named “{name}” already exists.")
             return
-        edited = replace(group, name=name, note=note, hide_from_totals=hide)
+        edited = replace(group, name=name, note=note)
         self._edit(lambda s: s.with_groups([edited]), f"Edit group {name}")
 
     def _delete_group(self) -> None:

@@ -27,17 +27,12 @@ class GroupRecord:
         A hex colour for the dot beside the name; ``None`` for the default.
     note : str
         Free text.
-    hide_from_totals : bool
-        When true the dashboard leaves the transactions of this group out of its totals (Income, Expenses,
-        Net, the charts). Nothing else changes: the transactions stay in their accounts and categories, and the
-        Transactions page still lists them.
     """
 
     id: GroupId
     name: str
     color: Optional[str] = None
     note: str = ""
-    hide_from_totals: bool = False
 
 
 class MembershipSource(str, Enum):

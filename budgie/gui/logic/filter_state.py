@@ -11,9 +11,11 @@ from datetime import date
 from decimal import Decimal
 from typing import Optional
 
+from budgie.ledger.ids import GroupId
+
 from budgie.analysis.entries import Status
 from budgie.analysis.scope import (
-    AmountBetween, Criterion, DateRange, HasStatus, InAccounts, InCategories, Scope, TextContains,
+    AmountBetween, Criterion, DateRange, HasStatus, InAccounts, InCategories, InGroups, Scope, TextContains,
 )
 
 
@@ -35,6 +37,10 @@ class FilterState:
         Lowest and highest signed amount, as the slider reports them.
     categories : set or None
         Category bucket keys (``Entry.filter_key``).
+    groups : frozenset[GroupId] or None
+        The groups that are shown (a transaction in one of them passes); ``None`` for every group.
+    ungrouped : bool
+        Whether the transactions that are in no group are shown.
     """
 
     search: str = ""
@@ -44,6 +50,8 @@ class FilterState:
     statuses: Optional[set] = None
     amount: Optional[tuple[float, float]] = None
     categories: Optional[set] = None
+    groups: Optional[frozenset[GroupId]] = None
+    ungrouped: bool = True
 
 
 def scope_of(state: FilterState) -> Scope:
@@ -73,4 +81,6 @@ def scope_of(state: FilterState) -> Scope:
         criteria.append(AmountBetween(Decimal(repr(state.amount[0])), Decimal(repr(state.amount[1]))))
     if state.categories is not None:
         criteria.append(InCategories(frozenset(state.categories)))
+    if state.groups is not None or not state.ungrouped:
+        criteria.append(InGroups(state.groups, state.ungrouped))
     return Scope(tuple(criteria))

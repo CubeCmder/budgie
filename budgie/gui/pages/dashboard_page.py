@@ -41,10 +41,10 @@ from PyQt5.QtCore import (
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 
 from budgie.analysis import measures
-from budgie.analysis.scope import NotHidden, Scope
 from budgie.gui.logic import dashboard_data as data
 from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.menus import ShadowLessQMenu
+from budgie.gui.widgets.set_line import SetLine
 from budgie.gui.logic.filter_state import scope_of
 from budgie.gui.logic.presentation import pill_text
 from budgie.analysis.entries import CategoryView, Entry, build_entries
@@ -1136,7 +1136,6 @@ class DashboardPage(ReloadingPage):
         self._view: Optional[CategoryView] = None
         self._all_rows: list[Entry] = []
         self._visible: list[Entry] = []
-        self._left_out = 0              # transactions in hidden groups, left out of the figures
         self._period_mode = "monthly"
         self._top_n = 5
 
@@ -1147,6 +1146,7 @@ class DashboardPage(ReloadingPage):
         # ── Filter panel (same dimensions as Transactions) ───────────────────
         self._panel = FilterPanel()
         self._panel.changed.connect(self._apply)
+        self._panel.applied.connect(self._request_reload)      # another page changed the shared filter
         root.addWidget(self._panel)
         panel_fx = QGraphicsOpacityEffect(self._panel)
         panel_fx.setOpacity(1.0)
@@ -1203,6 +1203,9 @@ class DashboardPage(ReloadingPage):
         topbar.addWidget(rerun_btn, alignment=Qt.AlignTop)
 
         column.addLayout(topbar)
+
+        self._set_line = SetLine()      # what the filter lets through, and what it adds up to
+        column.addWidget(self._set_line)
 
         # Scrollable body: stat row + card grid
         scroll = QScrollArea()
@@ -1364,7 +1367,8 @@ class DashboardPage(ReloadingPage):
         persons = sorted(self._state.persons.values(), key=lambda person: person.name.lower()) if self._state else []
         groups = self._view.groups() if self._view else []
         self._panel.blockSignals(True)
-        self._panel.set_data(self._all_rows, persons, groups, list(self._state.accounts.values()) if self._state else [])
+        self._panel.set_data(self._all_rows, persons, groups, list(self._state.accounts.values()) if self._state else [],
+                              list(self._state.groups.values()) if self._state else [])
         self._panel.blockSignals(False)
         self._apply()
 
@@ -1375,12 +1379,8 @@ class DashboardPage(ReloadingPage):
     def _apply(self) -> None:
         """Re-filter and recompute every stat card and grid card."""
         scope = scope_of(self._panel.state())
-        in_scope = [
-            r for r in self._all_rows if scope.matches(r)
-        ]
-        # Transactions of a group marked "hide from totals" are left out of every figure and chart on this page.
-        self._visible = Scope((NotHidden(),)).select(in_scope)
-        self._left_out = len(in_scope) - len(self._visible)
+        self._visible = scope.select(self._all_rows)
+        self._set_line.set_entries(self._visible, len(self._all_rows))
         self._update_subtitle()
         self._update_stats()
         self._chart.set_data(data.periodize(self._visible, self._period_mode))
@@ -1396,8 +1396,6 @@ class DashboardPage(ReloadingPage):
             return
         total, pct = measures.categorized_share(self._visible)
         text = f"{total} transactions · {pct:.0f}% categorized"
-        if self._left_out:
-            text += f" · {self._left_out} in hidden groups left out"
         self._subtitle.setText(text)
 
     def _update_stats(self) -> None:

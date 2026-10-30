@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 from uuid import uuid4
 
 from PyQt5.QtWidgets import (
@@ -70,6 +70,9 @@ from budgie.utils.timeutil import as_utc
 from budgie.gui.widgets.dialog_buttons import make_default
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.account_filter import AccountFilter
+from budgie.gui.logic.group_filter import build_group_lines
+from budgie.gui.widgets.group_filter import GroupFilter
+from budgie.gui.widgets.set_line import SetLine
 
 
 _TYPE_LETTER = {
@@ -439,11 +442,19 @@ class _RangeSlider(QWidget):
         self._drag: Optional[int] = None   # 0 = low handle, 1 = high handle
 
     def set_bounds(self, lo: float, hi: float) -> None:
-        """Reset bounds and snap both handles to the extremes."""
+        """Change the bounds. A handle at an extreme follows it; a handle the user moved stays, within the bounds."""
         if hi <= lo:
             hi = lo + 1.0
+        at_lo, at_hi = self._lo == self._lo_bound, self._hi == self._hi_bound
         self._lo_bound, self._hi_bound = lo, hi
-        self._lo, self._hi = lo, hi
+        self._lo = lo if at_lo else min(max(self._lo, lo), hi)
+        self._hi = hi if at_hi else min(max(self._hi, lo), hi)
+        self.update()
+
+    def set_values(self, lo: float, hi: float) -> None:
+        """Move the handles (within the bounds) without reporting a change."""
+        self._lo = min(max(lo, self._lo_bound), self._hi_bound)
+        self._hi = min(max(hi, self._lo_bound), self._hi_bound)
         self.update()
 
     def values(self) -> tuple[float, float]:
@@ -526,6 +537,7 @@ class FilterPanel(QFrame):
     """
 
     changed = pyqtSignal()
+    applied = pyqtSignal()      # another panel gave this one its state (see ``apply_state``)
 
     WIDTH = 280
 
@@ -592,6 +604,15 @@ class FilterPanel(QFrame):
         self._owners.changed.connect(self.changed)
         layout.addWidget(self._owners)
 
+        # Groups: the union of the checked ones, and the transactions that are in none
+        self._groups_title = QLabel("GROUPS")
+        self._groups_title.setProperty("role", "filter-section")
+        layout.addWidget(self._groups_title)
+        self._groups = GroupFilter()
+        self._groups.changed.connect(self.changed)
+        layout.addWidget(self._groups)
+        self._set_groups_visible(False)
+
         # Status
         section("Status")
         self._status = _CheckList()
@@ -642,13 +663,25 @@ class FilterPanel(QFrame):
         layout.addStretch()
 
         self._date_span: Optional[tuple[QDate, QDate]] = None
+        app.filters.attach(self)            # the other panels follow this one
+        self.changed.connect(self._publish)
 
     # =========================================================================
     # Data / state
     # =========================================================================
 
+    @pyqtSlot()
+    def _publish(self) -> None:
+        """The user changed the filter: the panels of the other pages take the same state."""
+        BudgieApp.instance().filters.publish(self)
+
+    def _set_groups_visible(self, visible: bool) -> None:
+        """Show the Groups section only when the ledger has groups."""
+        self._groups_title.setVisible(visible)
+        self._groups.setVisible(visible)
+
     def set_data(self, rows: list[Entry], persons: list[PersonRecord], categories: list[CategoryGroup],
-                 accounts: list[AccountRecord]) -> None:
+                 accounts: list[AccountRecord], groups: Sequence[GroupRecord] = ()) -> None:
         """
         Rebuild data-driven sections (accounts under their persons, categories, spans) from the loaded rows.
         Check states are preserved by key.
@@ -663,6 +696,8 @@ class FilterPanel(QFrame):
             The categories with their subcategories.
         accounts : list[AccountRecord]
             Every account, also the ones with no transaction.
+        groups : Sequence[GroupRecord]
+            Every group, also the ones with no transaction.
         """
         # Date and amount spans
         if rows:
@@ -677,11 +712,15 @@ class FilterPanel(QFrame):
             today = QDate.currentDate()
             span = (today, today)
             self._amount.set_bounds(0.0, 1.0)
+        # A date at the end of the old span follows the new span; one the user picked stays.
+        old = self._date_span
         self._date_span = span
-        for edit, date in ((self._date_from, span[0]), (self._date_to, span[1])):
-            edit.blockSignals(True)
-            edit.setDate(date)
-            edit.blockSignals(False)
+        for edit, date, was in ((self._date_from, span[0], old[0] if old else None),
+                                (self._date_to, span[1], old[1] if old else None)):
+            if old is None or edit.date() == was:
+                edit.blockSignals(True)
+                edit.setDate(date)
+                edit.blockSignals(False)
         self._update_amount_label()
 
         # Accounts under their owners: counted by id, so two accounts with one name stay apart
@@ -689,6 +728,11 @@ class FilterPanel(QFrame):
         for entry in rows:
             account_counts[entry.account.id] = account_counts.get(entry.account.id, 0) + 1
         self._owners.set_groups(build_groups(persons, accounts, account_counts))
+
+        # Groups
+        lines, ungrouped = build_group_lines(groups, rows)
+        self._groups.set_groups(lines, ungrouped)
+        self._set_groups_visible(bool(lines))
 
         # Categories: a tree of type > category > subcategory, with the transactions filed at each
         counts: dict = {}
@@ -703,6 +747,7 @@ class FilterPanel(QFrame):
         """Return the current filter snapshot for the page's matcher."""
         date_from = self._date_from.date()
         date_to = self._date_to.date()
+        groups, ungrouped = self._groups.selection()
         return FilterState(
             search=self._search.text().strip().lower(),
             date_from=date_from.toPyDate(),
@@ -712,7 +757,41 @@ class FilterPanel(QFrame):
             amount=self._amount.values(),
             categories=None if not self._cat_unchecked
                        else all_leaf_keys(self._cat_roots) - self._cat_unchecked,
+            groups=groups,
+            ungrouped=ungrouped,
         )
+
+    def apply_state(self, state: FilterState) -> None:
+        """Take the state of another panel. Nothing is reported as a change; ``applied`` says it happened.
+
+        Parameters
+        ----------
+        state : FilterState
+            What the other panel holds.
+        """
+        self.blockSignals(True)
+        self._search.blockSignals(True)
+        self._search.setText(state.search)
+        self._search.blockSignals(False)
+        for edit, date in ((self._date_from, state.date_from), (self._date_to, state.date_to)):
+            if date is not None:
+                edit.blockSignals(True)
+                edit.setDate(QDate(date.year, date.month, date.day))
+                edit.blockSignals(False)
+        self._owners.apply(None if state.accounts is None else set(state.accounts))
+        for key, box in self._status._rows:
+            box.blockSignals(True)
+            box.setChecked(state.statuses is None or key in state.statuses)
+            box.blockSignals(False)
+        if state.amount is not None:
+            self._amount.set_values(*state.amount)
+        self._update_amount_label()
+        self._cat_unchecked = (set() if state.categories is None
+                               else set(all_leaf_keys(self._cat_roots) - set(state.categories)))
+        self._refresh_categories_button()
+        self._groups.apply(state.groups, state.ungrouped)
+        self.blockSignals(False)
+        self.applied.emit()
 
     def reset(self) -> None:
         """Restore every control to its pass-everything default."""
@@ -727,6 +806,7 @@ class FilterPanel(QFrame):
         self._cat_unchecked.clear()
         self._refresh_categories_button()
         self._owners.check_all(emit=False)
+        self._groups.check_all(emit=False)
         for _, cb in self._status._rows:
             cb.blockSignals(True)
             cb.setChecked(True)
@@ -940,6 +1020,7 @@ class TransactionsPage(ReloadingPage):
         # ── Filter panel (animated slide + fade) ─────────────────────────────
         self._panel = FilterPanel()
         self._panel.changed.connect(self._apply)
+        self._panel.applied.connect(self._request_reload)      # another page changed the shared filter
         root.addWidget(self._panel)
         panel_fx = QGraphicsOpacityEffect(self._panel)
         panel_fx.setOpacity(1.0)
@@ -1003,6 +1084,9 @@ class TransactionsPage(ReloadingPage):
         topbar.addWidget(import_btn, alignment=Qt.AlignTop)
 
         column.addLayout(topbar)
+
+        self._set_line = SetLine()      # what the filter lets through, and what it adds up to
+        column.addWidget(self._set_line)
 
         # Subheader: live count + sort/density toggles
         subheader = QHBoxLayout()
@@ -1090,7 +1174,8 @@ class TransactionsPage(ReloadingPage):
         persons = sorted(self._state.persons.values(), key=lambda person: person.name.lower()) if self._state else []
         groups = CategoryView(self._state).groups() if self._state else []
         self._panel.blockSignals(True)
-        self._panel.set_data(self._all_rows, persons, groups, list(self._state.accounts.values()) if self._state else [])
+        self._panel.set_data(self._all_rows, persons, groups, list(self._state.accounts.values()) if self._state else [],
+                              list(self._state.groups.values()) if self._state else [])
         self._panel.blockSignals(False)
         self._apply()
 
@@ -1123,6 +1208,7 @@ class TransactionsPage(ReloadingPage):
         state = self._panel.state()
         visible = scope_of(state).select(self._all_rows)
         self._visible = self._sorted(visible)
+        self._set_line.set_entries(visible, len(self._all_rows))
 
         # Drop selections that fell out of view.
         visible_ids = {r.id for r in self._visible}
@@ -1332,12 +1418,12 @@ class TransactionsPage(ReloadingPage):
         dialog = GroupDialog(parent=self.window())
         if dialog.exec_() != QDialog.Accepted:
             return
-        name, note, hide = dialog.values()
+        name, note = dialog.values()
         existing = list(state.groups.values())
         if name_taken(name, existing):
             QMessageBox.warning(self, "Cannot add group", f"A group named “{name}” already exists.")
             return
-        group = GroupRecord(uuid4(), name, next_group_color(len(existing)), note, hide)
+        group = GroupRecord(uuid4(), name, next_group_color(len(existing)), note)
         self._edit(create_group_with(group, transaction_ids), f"New group {name} with {len(transaction_ids)} transaction(s)")
 
     def _select_solo(self, card: TransactionCard) -> None:

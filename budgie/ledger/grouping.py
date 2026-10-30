@@ -103,18 +103,3 @@ def groups_of(state: LedgerState, transaction_id: TransactionId) -> tuple[GroupR
     """The groups a transaction is in, by name."""
     groups = (state.groups[state.memberships[mid].group_id] for mid in state.index.memberships_for_txn(transaction_id))
     return tuple(sorted(groups, key=lambda g: g.name.lower()))
-
-
-def hidden_transactions(state: LedgerState) -> frozenset[TransactionId]:
-    """The transactions the dashboard leaves out of its totals.
-
-    Returns
-    -------
-    frozenset[TransactionId]
-        Every transaction that is in at least one group with ``hide_from_totals``.
-    """
-    hidden: set[TransactionId] = set()
-    for group in state.groups.values():
-        if group.hide_from_totals:
-            hidden |= members_of(state, group.id)
-    return frozenset(hidden)

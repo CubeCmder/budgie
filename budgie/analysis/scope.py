@@ -112,11 +112,26 @@ class InGroup:
 
 
 @dataclass(frozen=True)
-class NotHidden:
-    """The transaction is in no group that is hidden from totals."""
+class InGroups:
+    """The union of some groups: the transaction is in at least one of them, or in none and ``ungrouped`` is set.
+
+    A transaction in several chosen groups still counts once, because the scope selects entries, not memberships.
+
+    Attributes
+    ----------
+    group_ids : frozenset[GroupId] or None
+        The groups that are shown; ``None`` for every group.
+    ungrouped : bool
+        Whether the transactions that are in no group are shown.
+    """
+
+    group_ids: Optional[frozenset[GroupId]]
+    ungrouped: bool = True
 
     def matches(self, entry: Entry) -> bool:
-        return not any(group.hide_from_totals for group in entry.groups)
+        if not entry.groups:
+            return self.ungrouped
+        return self.group_ids is None or any(group.id in self.group_ids for group in entry.groups)
 
 
 @dataclass(frozen=True)
@@ -165,6 +180,6 @@ class Scope:
 
 
 __all__ = [
-    "AmountBetween", "Criterion", "DateRange", "HasStatus", "InAccounts", "InCategories", "InFlow", "InGroup", "NotHidden",
+    "AmountBetween", "Criterion", "DateRange", "HasStatus", "InAccounts", "InCategories", "InFlow", "InGroup", "InGroups",
     "OwnedBy", "Scope", "TextContains", "UnderCategory",
 ]

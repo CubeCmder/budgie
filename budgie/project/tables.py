@@ -146,11 +146,11 @@ def _categorization_back(r: Row) -> tuple[Any, Any]:
 
 
 def _group(key: Any, g: GroupRecord) -> Row:
-    return (str(g.id), g.name, g.color, g.note, int(g.hide_from_totals))
+    return (str(g.id), g.name, g.color, g.note)
 
 
 def _group_back(r: Row) -> tuple[Any, Any]:
-    record = GroupRecord(UUID(r[0]), r[1], r[2], r[3], bool(r[4]))
+    record = GroupRecord(UUID(r[0]), r[1], r[2], r[3])
     return record.id, record
 
 
@@ -195,9 +195,8 @@ TABLES: tuple[Table, ...] = (
           "CREATE TABLE categorizations (transaction_id TEXT PRIMARY KEY, target_id TEXT NOT NULL, source TEXT NOT NULL, "
           "confidence REAL NOT NULL, matched_pattern TEXT, matched_rule_id TEXT)",
           _categorization, _categorization_back),
-    Table("groups", "groups", ("id", "name", "color", "note", "hide_from_totals"),
-          "CREATE TABLE groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT, note TEXT NOT NULL, "
-          "hide_from_totals INTEGER NOT NULL)",
+    Table("groups", "groups", ("id", "name", "color", "note"),
+          "CREATE TABLE groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT, note TEXT NOT NULL)",
           _group, _group_back),
     Table("memberships", "memberships", ("id", "group_id", "transaction_id", "source"),
           "CREATE TABLE memberships (id TEXT PRIMARY KEY, group_id TEXT NOT NULL, transaction_id TEXT NOT NULL, "

@@ -28,6 +28,7 @@ from PyQt5.QtWidgets import (
 
 from budgie.gui.logic.history_rows import step_note
 from budgie.gui.views import _TOOLS, _VIEWS
+from budgie.gui.filter_hub import FilterHub
 from budgie.gui.project_manager import ProjectManager
 from budgie.gui.tasks import TaskManager
 from budgie.gui.widgets.busy import OpeningFeedback
@@ -91,6 +92,8 @@ class BudgieApp(QApplication):
         self.sizing   = Sizing()
         self.projects = ProjectManager(self)
         self.tasks    = TaskManager(self.projects, self)
+        self.filters  = FilterHub()      # the filter the Dashboard and Transactions pages share
+        self.filters  = FilterHub()      # the filter the Dashboard and Transactions pages share
         self.aboutToQuit.connect(self.tasks.shutdown)
 
         _icons_dir = Path(__file__).parent / "icons"

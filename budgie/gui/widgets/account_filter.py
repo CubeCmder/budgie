@@ -183,6 +183,22 @@ class AccountFilter(QWidget):
         if emit:
             self.changed.emit()
 
+    def apply(self, accounts: Optional[set[AccountId]]) -> None:
+        """Check what a filter state says, without reporting a change.
+
+        Parameters
+        ----------
+        accounts : set[AccountId] or None
+            The accounts to check; ``None`` checks every account.
+        """
+        shown = {line.id for group in self._groups for line in group.accounts}
+        self._unchecked = set() if accounts is None else shown - set(accounts)
+        for account_id, box in self._boxes.items():
+            box.blockSignals(True)
+            box.setChecked(account_id not in self._unchecked)
+            box.blockSignals(False)
+        self._refresh_headers()
+
     def check_header_state(self, owner_id: Optional[PersonId]) -> Check:
         """How much of one person's accounts is checked (``ALL`` for a person that is not shown)."""
         group = next((g for g in self._groups if g.owner_id == owner_id), None)

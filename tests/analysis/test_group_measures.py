@@ -8,7 +8,7 @@ from uuid import uuid4
 from budgie.analysis.aggregate import by_groups, group_by_each
 from budgie.analysis.entries import build_entries
 from budgie.analysis.groups import group_lines, summarize
-from budgie.analysis.scope import InGroup, NotHidden, Scope
+from budgie.analysis.scope import InGroup, InGroups, Scope
 from budgie.ledger.grouping import add_to_group
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType as T
@@ -107,17 +107,28 @@ class TestScopes(DataCase):
         self.assertEqual(5, len(Scope((InGroup(self.condo.id),)).select(self.entries)))
         self.assertEqual([], Scope((InGroup(uuid4()),)).select(self.entries))
 
-    def test_nothing_changes_when_no_group_is_hidden(self):
-        self.assertEqual(6, len(Scope((NotHidden(),)).select(self.entries)))
+    def test_every_group_and_the_ungrouped_let_everything_through(self):
+        everything = InGroups(frozenset(self.state.groups), ungrouped=True)
+        self.assertEqual(6, len(Scope((everything,)).select(self.entries)))
 
-    def test_a_hidden_group_takes_its_transactions_out(self):
-        state = self.state.with_groups([replace(self.condo, hide_from_totals=True)])
-        kept = Scope((NotHidden(),)).select(build_entries(state))
-        self.assertEqual(["COFFEE"], [e.txn.description for e in kept])
+    def test_leaving_a_group_out_removes_the_transactions_only_it_holds(self):
+        scope = Scope((InGroups(frozenset(), ungrouped=True),))
+        self.assertEqual(["COFFEE"], [e.txn.description for e in scope.select(self.entries)])
 
-    def test_a_transaction_in_one_hidden_group_and_one_shown_group_is_hidden(self):
-        shown = GroupRecord(uuid4(), "Shown")
-        state = self.state.with_groups([shown, replace(self.condo, hide_from_totals=True)])
-        state = add_to_group(shown.id, [self.coffee.id, self.move.id])(state)
-        kept = Scope((NotHidden(),)).select(build_entries(state))
-        self.assertEqual(["COFFEE"], [e.txn.description for e in kept])
+    def test_only_a_group_isolates_it(self):
+        scope = Scope((InGroups(frozenset({self.condo.id}), ungrouped=False),))
+        self.assertEqual(5, len(scope.select(self.entries)))
+
+    def test_several_groups_are_a_union_and_a_transaction_in_two_counts_once(self):
+        other = GroupRecord(uuid4(), "Other")
+        state = add_to_group(other.id, [self.coffee.id, self.move.id])(self.state.with_groups([other]))
+        scope = Scope((InGroups(frozenset({self.condo.id, other.id}), ungrouped=False),))
+        kept = scope.select(build_entries(state))
+        self.assertEqual(6, len(kept))
+        self.assertEqual(len(kept), len({e.id for e in kept}))
+
+    def test_a_transaction_in_a_shown_and_a_left_out_group_is_still_shown(self):
+        other = GroupRecord(uuid4(), "Other")
+        state = add_to_group(other.id, [self.move.id])(self.state.with_groups([other]))
+        scope = Scope((InGroups(frozenset({other.id}), ungrouped=False),))
+        self.assertEqual([self.move.id], [e.id for e in scope.select(build_entries(state))])

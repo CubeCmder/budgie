@@ -18,7 +18,7 @@ from collections.abc import Callable
 from budgie.project.tables import TABLES
 
 #: The version this code writes and reads natively.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 #: Stored in the file header to tell a Budgie project from any other SQLite file ("BUDG").
 APPLICATION_ID = 0x42554447
@@ -47,8 +47,13 @@ def _v3_to_v4(connection: sqlite3.Connection) -> None:
     connection.execute("ALTER TABLE rules ADD COLUMN constraints TEXT NOT NULL DEFAULT '[]'")
 
 
+def _v4_to_v5(connection: sqlite3.Connection) -> None:
+    """Version 5: a group no longer hides its transactions from totals (the filter panel chooses the groups)."""
+    connection.execute("ALTER TABLE groups DROP COLUMN hide_from_totals")
+
+
 #: ``MIGRATIONS[n]`` upgrades a version ``n`` database to ``n + 1``.
-MIGRATIONS: dict[int, Migration] = {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4}
+MIGRATIONS: dict[int, Migration] = {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4, 4: _v4_to_v5}
 
 #: The ``meta`` table holds facts about the file itself, not about the ledger.
 META_DDL = "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
