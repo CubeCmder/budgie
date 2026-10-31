@@ -4,7 +4,7 @@ budgie/gui/pages/accounts_page.py
 Accounts & Persons combined view (§5 of the design spec).
 
 Accounts group under their owning person: person section headers with a
-colored avatar and net position, single-row account cards beneath, dashed
+colored avatar and balance change, single-row account cards beneath, dashed
 "add another" placeholders throughout, and an amber "Unassigned" bucket at
 the bottom for accounts without an owner.
 """
@@ -84,6 +84,13 @@ _SIGN_OPTIONS: list[tuple[str, Optional[SignConvention]]] = [
 def _rgba(hex_color: str, alpha: float) -> str:
     color = QColor(hex_color)
     return f"rgba({color.red()}, {color.green()}, {color.blue()}, {alpha})"
+
+
+#: What the total of this page means. It is not the Dashboard's Net, which leaves out transfers and savings and follows the filter.
+BALANCE_CHANGE_TIP = (
+    "Balance change: the sum of every transaction of the accounts, transfers and savings included, whatever the filter.\n"
+    "The Dashboard's Net is income minus expenses only, so the two differ by the transfers."
+)
 
 
 def _money(amount: float) -> str:
@@ -530,8 +537,9 @@ class AccountsPage(ReloadingPage):
         accounts = self._accounts()
         net = sum(self._balance(account) for account in accounts)
         self._subtitle.setText(
-            f"{len(persons)} persons · {len(accounts)} accounts · net {_money(net)}"
+            f"{len(persons)} persons · {len(accounts)} accounts · balance change {_money(net)}"
         )
+        self._subtitle.setToolTip(BALANCE_CHANGE_TIP)
 
         searching = bool(self._search.text().strip())
         by_owner: dict[Optional[PersonId], list[AccountRecord]] = {}
@@ -592,9 +600,10 @@ class AccountsPage(ReloadingPage):
 
         net = sum(self._balance(account) for account in owned)
         net_lbl = QLabel(_money(net))
+        net_lbl.setToolTip(BALANCE_CHANGE_TIP)
         net_lbl.setStyleSheet(
-            f"color: {p.signed_amount_color(net)}; font-weight: 700;"
-            f" font-size: {app.typo.size_md}pt;"
+            f"QLabel {{ color: {p.signed_amount_color(net)}; font-weight: 700;"
+            f" font-size: {app.typo.size_md}pt; }}"
         )
         layout.addWidget(net_lbl)
 
