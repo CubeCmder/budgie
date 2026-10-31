@@ -13,11 +13,9 @@ from PyQt5.QtWidgets import (
     QAbstractItemView,
     QDialog,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -25,7 +23,7 @@ from PyQt5.QtWidgets import (
 
 from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.dialog_buttons import make_default
-from budgie.gui.widgets.padded_table import pad_columns
+from budgie.gui.widgets.transaction_table import EntryTable
 from budgie.analysis.entries import Entry
 from budgie.ledger.ids import TransactionId
 
@@ -99,17 +97,7 @@ class AddTransactionsDialog(QDialog):
         tools.addStretch()
         layout.addLayout(tools)
 
-        self._table = QTableWidget(0, 4)
-        self._table.setHorizontalHeaderLabels(["Date", "Description", "Account", "Amount"])
-        self._table.verticalHeader().hide()
-        pad_columns(self._table)
-        self._table.setSelectionMode(QAbstractItemView.NoSelection)
-        self._table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        header = self._table.horizontalHeader()
-        header.setSectionResizeMode(1, QHeaderView.Stretch)
-        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self._table = EntryTable(("date", "description", "account", "amount"), QAbstractItemView.NoSelection)
         self._table.itemChanged.connect(self._on_item_changed)
         layout.addWidget(self._table, stretch=1)
 
@@ -138,20 +126,7 @@ class AddTransactionsDialog(QDialog):
         """Draw the rows that match the search."""
         self._shown, total = matching_rows(self._rows, self._search.text())
         self._loading = True
-        self._table.setRowCount(len(self._shown))
-        for index, entry in enumerate(self._shown):
-            amount = float(entry.txn.amount)
-            cells = [entry.txn.date.strftime("%Y-%m-%d"), entry.txn.description, entry.account_label, f"{amount:,.2f}"]
-            for column, text in enumerate(cells):
-                item = QTableWidgetItem(text)
-                flags = Qt.ItemIsEnabled
-                if column == 0:
-                    flags |= Qt.ItemIsUserCheckable
-                    item.setCheckState(Qt.Checked if entry.id in self._checked else Qt.Unchecked)
-                if column == 3:
-                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                item.setFlags(flags)
-                self._table.setItem(index, column, item)
+        self._table.set_entries(self._shown, checked=self._checked)
         self._loading = False
         more = f" (the newest {len(self._shown)} of {total:,} are shown; search to narrow)" if total > len(self._shown) else ""
         self._more = more

@@ -11,19 +11,15 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 from PyQt5.QtCore import Qt, pyqtSlot
-from PyQt5.QtGui import QBrush, QColor
 from PyQt5.QtWidgets import (
-    QAbstractItemView,
     QComboBox,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QTableWidget,
-    QTableWidgetItem,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -38,14 +34,13 @@ from budgie.analysis.audit import (
     remove_copies,
     remove_surplus,
 )
-from budgie.analysis.entries import Entry, build_entries
+from budgie.analysis.entries import build_entries
 from budgie.ledger.accounts import account_labels
 from budgie.gui.app import BudgieApp
-from budgie.gui.logic.money import fmt_money
-from budgie.gui.logic.presentation import pill_text
+from budgie.gui.logic.money import fmt_cents, fmt_money
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.lazy import ReloadingPage
-from budgie.gui.widgets.padded_table import pad_columns
+from budgie.gui.widgets.transaction_table import EntryTable, TransactionTable
 from budgie.ledger.ids import AccountId
 from budgie.ledger.state import LedgerState
 
@@ -77,12 +72,6 @@ class _Check:
     summary: str
     count: int
     fixable: bool
-
-
-def _cents(amount: object) -> str:
-    """An amount for a list: sign, dollar sign and cents (``-$2.50``)."""
-    value = float(amount)  # type: ignore[arg-type]
-    return f"{'-' if value < 0 else '+'}${abs(value):,.2f}"
 
 
 def _plural(count: int, word: str, many: str = "") -> str:
@@ -284,29 +273,6 @@ class AuditPage(ReloadingPage):
         note.setStyleSheet(f"color: {self._p.text_muted};")
         self._detail.addWidget(note)
 
-    def _table(self, headers: list[str], rows: list[list[str]], amounts: list[float], column: int) -> QTableWidget:
-        """A read-only table whose ``column`` holds amounts (green when positive, red when negative)."""
-        p = self._p
-        table = QTableWidget(len(rows), len(headers))
-        table.setHorizontalHeaderLabels(headers)
-        table.verticalHeader().hide()
-        table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        table.setShowGrid(False)
-        pad_columns(table)
-        header = table.horizontalHeader()
-        for index in range(len(headers)):
-            header.setSectionResizeMode(index, QHeaderView.Stretch if headers[index] in ("Description", "In") else QHeaderView.ResizeToContents)
-        for r, cells in enumerate(rows):
-            for c, text in enumerate(cells):
-                item = QTableWidgetItem(text)
-                if c == column:
-                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                    item.setForeground(QBrush(QColor(p.income if amounts[r] >= 0 else p.expense)))
-                table.setItem(r, c, item)
-        table.setMinimumHeight(min(38 + 30 * max(len(rows), 1), 420))      # the header, and a row each
-        return table
-
     def _name_accounts(self, state: LedgerState) -> dict[AccountId, str]:
         """Every account with its owner, ``Name (Owner)``, so the user can tell whose accounts these are. The label of
         ``account_labels`` has the owner already when two accounts share a name; an account with no owner keeps its name."""
@@ -339,6 +305,7 @@ class AuditPage(ReloadingPage):
             keep = pair.suggested_keep
         card = QFrame()
         card.setObjectName("auditCard")
+        card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)       # as tall as its content, not stretched
         card.setStyleSheet(f"#auditCard {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 10px; }}")
         box = QVBoxLayout(card)
         box.setContentsMargins(14, 12, 14, 12)
@@ -370,9 +337,11 @@ class AuditPage(ReloadingPage):
         effect.setStyleSheet(f"color: {p.text_hint}; background: transparent;")
         box.addWidget(effect)
 
-        rows = [[line.day.isoformat(), line.description, ", ".join(self._names[c.account.id] for c in line.copies), _cents(line.amount)]
-                for line in pair.lines]
-        box.addWidget(self._table(["Date", "Description", "In", "Amount"], rows, [float(l.amount) for l in pair.lines], 3))
+        table = TransactionTable(["Date", "Description", "In", "Amount"])
+        table.set_rows([[line.day.isoformat(), line.description, ", ".join(self._names[c.account.id] for c in line.copies),
+                         fmt_cents(line.amount)] for line in pair.lines], [float(l.amount) for l in pair.lines])
+        table.fit_height()
+        box.addWidget(table)
 
         def refresh() -> None:
             kept = combo.currentData()
@@ -445,6 +414,7 @@ class AuditPage(ReloadingPage):
         p = self._p
         card = QFrame()
         card.setObjectName("auditCard")
+        card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)       # as tall as its content, not stretched
         card.setStyleSheet(f"#auditCard {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 10px; }}")
         box = QVBoxLayout(card)
         box.setContentsMargins(14, 12, 14, 12)
@@ -464,10 +434,11 @@ class AuditPage(ReloadingPage):
         button.clicked.connect(lambda _c=False, r=run: self._confirm_remove_surplus(r))
         head.addWidget(button)
         box.addLayout(head)
-        rows = [[line.day.isoformat(), line.description, f"{len(line.copies)}×", f"{line.keep}×", _cents(line.amount)]
-                for line in run.lines]
-        box.addWidget(self._table(["Date", "Description", "Seen", "Probably", "Amount"], rows,
-                                  [float(l.amount) for l in run.lines], 4))
+        table = TransactionTable(["Date", "Description", "Seen", "Probably", "Amount"])
+        table.set_rows([[line.day.isoformat(), line.description, f"{len(line.copies)}×", f"{line.keep}×", fmt_cents(line.amount)]
+                        for line in run.lines], [float(l.amount) for l in run.lines])
+        table.fit_height()
+        box.addWidget(table)
         return card
 
     def _confirm_remove_surplus(self, run: RepeatedRun) -> None:
@@ -522,8 +493,7 @@ class AuditPage(ReloadingPage):
         if not match.unmatched:
             self._hint("Every transfer has its other half.")
             return
-        entries: list[Entry] = list(match.unmatched)
-        rows = [[e.txn.date.strftime("%Y-%m-%d"), e.txn.description, self._names[e.account.id], pill_text(e), _cents(e.txn.amount)]
-                for e in entries]
-        self._detail.addWidget(self._table(["Date", "Description", "Account", "Category", "Amount"], rows,
-                                           [float(e.txn.amount) for e in entries], 4))
+        table = EntryTable()
+        table.set_entries(match.unmatched, name=lambda e: self._names[e.account.id])
+        table.fit_height()
+        self._detail.addWidget(table)

@@ -16,20 +16,17 @@ from typing import Callable, Optional
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
     QAbstractItemView,
-    QApplication,
     QDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from budgie.gui.tasks import Task, TaskContext, TaskSpec
-from budgie.gui.widgets.padded_table import pad_columns
+from budgie.gui.widgets.transaction_table import TransactionTable
 from budgie.matching.categorizer import CategorizationReport, Outcome, categorize
 from budgie.ledger.records.categorization import Categorization
 from budgie.gui.app import BudgieApp
@@ -184,30 +181,14 @@ class CategorizePreviewDialog(QDialog):
             layout.addWidget(note)
 
         # Proposed-changes table
-        table = QTableWidget(len(self._changes), len(self._COLUMNS))
-        table.setHorizontalHeaderLabels(self._COLUMNS)
-        pad_columns(table)
-        table.verticalHeader().setVisible(False)
-        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        table.setSelectionMode(QAbstractItemView.SingleSelection)
-        table.setShowGrid(False)
-        table.setAlternatingRowColors(False)
-
-        header = table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.Stretch)
-        # A category path is long: give it a fixed share so the description column keeps room.
-        header.setSectionResizeMode(3, QHeaderView.Interactive)
-        table.setColumnWidth(3, 300)
-
+        table = TransactionTable(self._COLUMNS, QAbstractItemView.SingleSelection)
+        table.set_rows([[c.date, c.description, c.current, c.proposed, c.confidence, c.via] for c in self._changes])
         for row, change in enumerate(self._changes):
-            cells = (change.date, change.description, change.current, change.proposed, change.confidence, change.via)
-            for col, text in enumerate(cells):
-                item = QTableWidgetItem(text)
-                if col == 2 and change.current == "Uncategorized":
-                    item.setForeground(Qt.gray)
-                table.setItem(row, col, item)
+            if change.current == "Uncategorized":
+                table.item(row, 2).setForeground(Qt.gray)
+        # A category path is long: give it a fixed share so the description column keeps room.
+        table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Interactive)
+        table.setColumnWidth(3, 300)
 
         if not self._changes:
             empty = QLabel("Nothing to change — every transaction is either "

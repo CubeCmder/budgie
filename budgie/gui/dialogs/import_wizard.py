@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Optional
 
 from PyQt5.QtCore import Qt, pyqtSlot
-from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -25,19 +25,16 @@ from PyQt5.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QMessageBox,
     QPushButton,
     QStackedWidget,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from budgie.gui.app import BudgieApp
-from budgie.gui.widgets.padded_table import pad_columns
+from budgie.gui.widgets.transaction_table import TransactionTable
 from budgie.gui.logic.import_flow import HELD, KNOWN, NEW, PROBLEM, DraftPreview, build_preview, read_headers
 from budgie.gui.settings import app_settings
 from budgie.ledger.accounts import account_labels
@@ -208,16 +205,7 @@ class ImportWizard(QDialog):
         grid.setColumnStretch(3, 1)
         layout.addLayout(grid)
 
-        self._table = QTableWidget()
-        self._table.setColumnCount(5)
-        pad_columns(self._table)
-        self._table.setHorizontalHeaderLabels(
-            ["Date", "Description", "Merchant", "Amount", "Status"]
-        )
-        self._table.verticalHeader().setVisible(False)
-        self._table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self._table.setSelectionMode(QTableWidget.NoSelection)
-        self._table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self._table = TransactionTable(["Date", "Description", "Merchant", "Amount", "Status"], QAbstractItemView.NoSelection)
         layout.addWidget(self._table, stretch=1)
 
         self._status = QLabel("")
@@ -460,22 +448,12 @@ class ImportWizard(QDialog):
 
     def _fill_table(self, preview: DraftPreview) -> None:
         shown = preview.rows[:_PREVIEW_ROWS]
-        self._table.setRowCount(len(shown))
-        for i, row in enumerate(shown):
-            amount_text = f"{row.amount:,.2f}" if row.status != PROBLEM else ""
-            status_text = row.detail if row.status == PROBLEM else _STATUS_TEXT[row.status]
-            values = [row.date, row.description, row.merchant, amount_text, status_text]
-            for col, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                if row.status in (PROBLEM, HELD):
-                    item.setForeground(QColor(self._p.amber))
-                elif row.status == KNOWN:
-                    item.setForeground(QColor(self._p.text_hint))
-                elif col == 3:
-                    item.setForeground(QColor(self._p.signed_amount_color(row.amount)))
-                if col == 3:
-                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                self._table.setItem(i, col, item)
+        # a row that needs attention is amber and one that is already known is faint; the others show their amount's colour
+        colors = [self._p.amber if row.status in (PROBLEM, HELD) else self._p.text_hint if row.status == KNOWN else None for row in shown]
+        self._table.set_rows(
+            [[row.date, row.description, row.merchant, f"{row.amount:,.2f}" if row.status != PROBLEM else "",
+              row.detail if row.status == PROBLEM else _STATUS_TEXT[row.status]] for row in shown],
+            [float(row.amount or 0) for row in shown], colors)
 
     @staticmethod
     def _status_line(preview: DraftPreview) -> str:

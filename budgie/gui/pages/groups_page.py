@@ -12,20 +12,15 @@ from typing import Callable, Optional
 from uuid import uuid4
 
 from PyQt5.QtCore import Qt, pyqtSignal, pyqtSlot
-from PyQt5.QtGui import QBrush, QColor
 from PyQt5.QtWidgets import (
-    QAbstractItemView,
     QDialog,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLayout,
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -36,19 +31,13 @@ from budgie.analysis.groups import GroupLine, GroupSummary, group_lines, summari
 from budgie.gui.dialogs.group_dialogs import GroupDialog, name_taken, next_group_color
 from budgie.gui.dialogs.group_pick import AddTransactionsDialog
 from budgie.analysis.entries import build_entries
-from budgie.gui.logic.presentation import pill_text
 from budgie.gui.style import painted_icon
 from budgie.gui.widgets.lazy import ReloadingPage
-from budgie.gui.widgets.padded_table import pad_columns
+from budgie.gui.widgets.transaction_table import EntryTable
 from budgie.ledger.grouping import add_to_group, members_of, remove_from_group
 from budgie.ledger.ids import GroupId
 from budgie.ledger.records.groups import GroupRecord
 from budgie.ledger.state import LedgerState
-
-
-def _cents(amount: float) -> str:
-    """An amount for a transaction list: sign, dollar sign and cents (``-$2.50``), unlike the rounded headline figures."""
-    return f"{'-' if amount < 0 else '+'}${abs(amount):,.2f}"
 
 
 def _dot(color: str, size: int = 10) -> QLabel:
@@ -316,31 +305,10 @@ class GroupsPage(ReloadingPage):
         bar.addWidget(add)
         section.addLayout(bar)
 
-        table = QTableWidget(len(summary.entries), 5)
+        table = EntryTable()
         self._table = table
-        table.setHorizontalHeaderLabels(["Date", "Description", "Account", "Category", "Amount"])
-        table.verticalHeader().hide()
-        table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        table.setShowGrid(False)
-        pad_columns(table)
-        header = table.horizontalHeader()
-        header.setSectionResizeMode(1, QHeaderView.Stretch)
-        for column in (0, 2, 3, 4):
-            header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
-        for index, entry in enumerate(summary.entries):
-            amount = float(entry.txn.amount)
-            cells = [entry.txn.date.strftime("%Y-%m-%d"), entry.txn.description, entry.account_label, pill_text(entry), _cents(amount)]
-            for column, text in enumerate(cells):
-                item = QTableWidgetItem(text)
-                if column == 4:
-                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                    item.setForeground(QBrush(QColor(p.income if amount >= 0 else p.expense)))
-                if column == 3 and not entry.is_categorized:
-                    item.setForeground(QBrush(QColor(p.text_hint)))
-                table.setItem(index, column, item)
-        table.setMinimumHeight(min(60 + 30 * max(len(summary.entries), 1), 420))
+        table.set_entries(summary.entries)
+        table.fit_height()
         table.itemSelectionChanged.connect(lambda: self._remove_button.setEnabled(bool(table.selectionModel().selectedRows())))
         section.addWidget(table)
         return section
