@@ -36,6 +36,7 @@ from budgie.gui.widgets.transaction_table import EntryTable
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.dots import dot_label
 from budgie.gui.logic.text import plural
+from budgie.gui.widgets.edits import apply_or_warn
 from budgie.ledger.grouping import add_to_group, members_of, remove_from_group
 from budgie.ledger.ids import GroupId
 from budgie.ledger.records.groups import GroupRecord
@@ -301,12 +302,7 @@ class GroupsPage(ReloadingPage):
     # =========================================================================
 
     def _edit(self, change, label: str) -> bool:
-        try:
-            BudgieApp.instance().projects.apply(change, label)
-        except Exception as exc:   # the ledger refuses what would break a reference
-            QMessageBox.warning(self, "Cannot apply change", str(exc))
-            return False
-        return True
+        return apply_or_warn(self, change, label)
 
     def _new_group(self) -> None:
         state = self._state

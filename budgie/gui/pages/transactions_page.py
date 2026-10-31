@@ -81,6 +81,7 @@ from budgie.gui.widgets.set_line import SetLine
 from budgie.gui.widgets.view_tabs import ViewTabs
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.logic.drill import Drill, drill_criteria, period_text
+from budgie.gui.widgets.edits import apply_or_warn
 
 
 _TYPE_LETTER = {
@@ -2044,12 +2045,9 @@ class TransactionsPage(ReloadingPage):
             self._refresh_subtitle()
         auto_categorize(self.window(), applied)
 
-    def _edit(self, change: Callable[[LedgerState], LedgerState], label: str) -> None:
+    def _edit(self, change: Callable[[LedgerState], LedgerState], label: str) -> bool:
         """Apply a change to the project: it is saved, can be undone, and every page redraws."""
-        try:
-            BudgieApp.instance().projects.apply(change, label)
-        except Exception as exc:   # the ledger refuses what would break a reference
-            QMessageBox.warning(self, "Cannot apply change", str(exc))
+        return apply_or_warn(self, change, label)
 
     # =========================================================================
     # Cross-page entry point

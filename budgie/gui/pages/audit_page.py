@@ -42,6 +42,7 @@ from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.transaction_table import EntryTable, TransactionTable
 from budgie.gui.logic.text import plural
+from budgie.gui.widgets.edits import apply_or_warn
 from budgie.ledger.ids import AccountId
 from budgie.ledger.state import LedgerState
 
@@ -385,12 +386,7 @@ class AuditPage(ReloadingPage):
         if not gone:
             return False
         names = ", ".join(self._names[a] for a in pair.accounts if a != keep)
-        try:
-            BudgieApp.instance().projects.apply(remove_copies(gone), f"Remove {len(gone)} duplicate line(s) from {names}")
-        except Exception as exc:     # the ledger refuses what would break a reference
-            QMessageBox.warning(self, "Cannot apply change", str(exc))
-            return False
-        return True
+        return apply_or_warn(self, remove_copies(gone), f"Remove {len(gone)} duplicate line(s) from {names}")
 
     # ── Repeated lines ───────────────────────────────────────────────────────
 
@@ -463,13 +459,8 @@ class AuditPage(ReloadingPage):
         """
         if not run.surplus:
             return False
-        try:
-            BudgieApp.instance().projects.apply(
-                remove_surplus([run]), f"Remove {len(run.surplus)} repeated line(s) from {self._names[run.account]}")
-        except Exception as exc:
-            QMessageBox.warning(self, "Cannot apply change", str(exc))
-            return False
-        return True
+        return apply_or_warn(
+            self, remove_surplus([run]), f"Remove {len(run.surplus)} repeated line(s) from {self._names[run.account]}")
 
     # ── Unmatched transfers ──────────────────────────────────────────────────
 

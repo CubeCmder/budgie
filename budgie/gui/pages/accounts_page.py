@@ -46,6 +46,7 @@ from budgie.gui.widgets.dialog_buttons import make_default
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.dots import dot_icon
+from budgie.gui.widgets.edits import apply_or_warn
 
 # Rotation used when creating persons, so avatars land on palette colors
 # instead of Person's random default.
@@ -854,9 +855,6 @@ class AccountsPage(ReloadingPage):
         from budgie.gui.dialogs.import_wizard import ImportWizard
         ImportWizard(parent=self.window()).exec_()   # commits its own changes to the project
 
-    def _edit(self, change: Callable[[LedgerState], LedgerState], label: str) -> None:
+    def _edit(self, change: Callable[[LedgerState], LedgerState], label: str) -> bool:
         """Apply a change to the project. The project saves it; every page redraws from ``stateChanged``."""
-        try:
-            BudgieApp.instance().projects.apply(change, label)
-        except Exception as exc:   # the ledger refuses what would break a reference
-            QMessageBox.warning(self, "Cannot apply change", str(exc))
+        return apply_or_warn(self, change, label)

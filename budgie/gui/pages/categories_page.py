@@ -58,6 +58,7 @@ from budgie.gui.widgets.dialog_buttons import make_default
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.dots import dot_icon, dot_pixmap
+from budgie.gui.widgets.edits import apply_or_warn
 
 _MONO = "Consolas"
 
@@ -647,12 +648,7 @@ class CategoriesPage(ReloadingPage):
         bool
             ``False`` when the ledger refused the change (it is reported to the user).
         """
-        try:
-            BudgieApp.instance().projects.apply(change, label)
-        except Exception as exc:
-            QMessageBox.warning(self, "Cannot apply change", str(exc))
-            return False
-        return True
+        return apply_or_warn(self, change, label)
 
     # =========================================================================
     # Tree build
