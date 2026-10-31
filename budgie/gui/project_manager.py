@@ -16,6 +16,7 @@ their constructors:
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
@@ -53,6 +54,8 @@ class ProjectManager(QObject):
         Emitted with the new value of ``is_dirty`` whenever it flips.
     autosaveChanged : pyqtSignal(bool)
         Emitted with the new value of ``autosave_enabled`` when the user turns auto-save on or off.
+    filtersChanged : pyqtSignal()
+        Emitted when a named filter was kept or forgotten.
     openStarted : pyqtSignal(str)
         Emitted with the project's name when a background open begins.
     openFinished : pyqtSignal()
@@ -66,6 +69,7 @@ class ProjectManager(QObject):
     saveFailed = pyqtSignal(str)
     dirtyChanged = pyqtSignal(bool)
     autosaveChanged = pyqtSignal(bool)
+    filtersChanged = pyqtSignal()
     openStarted = pyqtSignal(str)
     openFinished = pyqtSignal()
     openFailed = pyqtSignal(str)
@@ -301,6 +305,76 @@ class ProjectManager(QObject):
             return
         self._release()
         self.projectChanged.emit(None)
+
+    # ── Filters the user keeps ───────────────────────────────────────────────
+    #
+    # They belong to the project file, but not to the ledger: no undo step, no change of the state.
+
+    @property
+    def remember_filter(self) -> bool:
+        """Whether a project opens with the filter it was closed with. A per-machine setting, off by default."""
+        return bool(self._settings.value("remember_filter", False, type=bool))
+
+    def set_remember_filter(self, enabled: bool) -> None:
+        """Turn on or off the return to the last filter when a project opens.
+
+        Parameters
+        ----------
+        enabled : bool
+            The new setting.
+        """
+        self._settings.setValue("remember_filter", enabled)
+
+    def saved_filters(self) -> dict[str, str]:
+        """The filters the user named, name to text (empty with no project open)."""
+        if self._project is None:
+            return {}
+        try:
+            return self._project.saved_filters()
+        except ProjectError as error:
+            self.saveFailed.emit(str(error))
+            return {}
+
+    def save_filter(self, name: str, body: str) -> bool:
+        """Keep a filter under a name and tell ``filtersChanged``.
+
+        Returns
+        -------
+        bool
+            ``False`` when no project is open or the file could not be written (``saveFailed`` says why).
+        """
+        return self._keep_in_file(lambda project: project.save_filter(name, body))
+
+    def delete_filter(self, name: str) -> bool:
+        """Forget a named filter and tell ``filtersChanged`` (``False`` as for ``save_filter``)."""
+        return self._keep_in_file(lambda project: project.delete_filter(name))
+
+    def last_filter(self) -> Optional[str]:
+        """The filter in use when the project was last closed, or ``None``."""
+        if self._project is None:
+            return None
+        try:
+            return self._project.last_filter()
+        except ProjectError as error:
+            self.saveFailed.emit(str(error))
+            return None
+
+    def set_last_filter(self, body: Optional[str]) -> bool:
+        """Keep the filter in use for the next time the project opens (``None`` forgets it)."""
+        return self._keep_in_file(lambda project: project.set_last_filter(body), announce=False)
+
+    def _keep_in_file(self, write: Callable[[ProjectFile], None], announce: bool = True) -> bool:
+        """Run a write on the project file; report a failure through ``saveFailed``."""
+        if self._project is None:
+            return False
+        try:
+            write(self._project)
+        except ProjectError as error:
+            self.saveFailed.emit(str(error))
+            return False
+        if announce:
+            self.filtersChanged.emit()
+        return True
 
     # ── Changes ──────────────────────────────────────────────────────────────
 

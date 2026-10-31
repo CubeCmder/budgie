@@ -162,6 +162,10 @@ class AccountFilter(QWidget):
         """The accounts that are checked."""
         return {line.id for group in self._groups for line in group.accounts} - self._unchecked
 
+    def all_ids(self) -> set[AccountId]:
+        """Every account shown, checked or not."""
+        return {line.id for group in self._groups for line in group.accounts}
+
     def all_checked(self) -> bool:
         """Whether every account is checked (the filter lets everything through)."""
         return not self._unchecked

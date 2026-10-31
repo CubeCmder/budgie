@@ -11,6 +11,7 @@ sort/density icon toggles), and the scrollable card list.
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Callable, Optional, Sequence
@@ -36,6 +37,7 @@ from PyQt5.QtWidgets import (
     QMenu,
     QActionGroup,
     QMessageBox,
+    QInputDialog,
     QGraphicsOpacityEffect,
     QApplication,
 )
@@ -60,6 +62,7 @@ from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.account import AccountRecord
 from budgie.gui.logic.account_filter import build_groups
 from budgie.gui.logic.filter_state import FilterState, scope_of
+from budgie.gui.logic import saved_filter
 from budgie.gui.logic.presentation import pill_text, source_badge
 from budgie.gui.logic.category_filter import CategoryNode, all_leaf_keys, build_tree, expand_keys, selection_summary
 from budgie.gui.dialogs.category_filter_dialog import CategoryFilterDialog
@@ -396,6 +399,10 @@ class _CheckList(QWidget):
     def checked_keys(self) -> set:
         return {key for key, cb in self._rows if cb.isChecked()}
 
+    def keys(self) -> set:
+        """Every key of the list, checked or not."""
+        return {key for key, _ in self._rows}
+
     def check_only(self, key) -> None:
         """Check exactly the row matching ``key``, unchecking every other."""
         self.check_keys({key})
@@ -460,6 +467,10 @@ class _RangeSlider(QWidget):
 
     def values(self) -> tuple[float, float]:
         return self._lo, self._hi
+
+    def bounds(self) -> tuple[float, float]:
+        """The lowest and the highest value the handles can take."""
+        return self._lo_bound, self._hi_bound
 
     def reset(self) -> None:
         self._lo, self._hi = self._lo_bound, self._hi_bound
@@ -572,6 +583,17 @@ class FilterPanel(QFrame):
             lbl = QLabel(title.upper())
             lbl.setProperty("role", "filter-section")
             layout.addWidget(lbl)
+
+        # Saved filters
+        self._saved_button = QToolButton()
+        self._saved_button.setText("Saved filters")
+        self._saved_button.setPopupMode(QToolButton.InstantPopup)
+        self._saved_button.setCursor(Qt.PointingHandCursor)
+        self._saved_button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._saved_menu = ShadowLessQMenu(self._saved_button)
+        self._saved_menu.aboutToShow.connect(self._fill_saved_menu)
+        self._saved_button.setMenu(self._saved_menu)
+        layout.addWidget(self._saved_button)
 
         # Search
         section("Search")
@@ -744,6 +766,10 @@ class FilterPanel(QFrame):
         self._cat_unchecked &= all_leaf_keys(self._cat_roots)
         self._refresh_categories_button()
 
+        waiting = BudgieApp.instance().filters.take_pending(self)
+        if waiting is not None and not (waiting and self.apply_saved_text(waiting)):
+            self._reset_controls()          # an empty text, or one this program cannot read: no filter
+
     def state(self) -> FilterState:
         """Return the current filter snapshot for the page's matcher."""
         date_from = self._date_from.date()
@@ -793,6 +819,109 @@ class FilterPanel(QFrame):
         self._groups.apply(state.groups, state.ungrouped)
         self.blockSignals(False)
         self.applied.emit()
+
+    # ── Kept filters ─────────────────────────────────────────────────────────
+
+    def universe(self) -> saved_filter.Universe:
+        """What this panel can pick from, as the ledger is now (see ``saved_filter``)."""
+        span = self._date_span
+        return saved_filter.Universe(
+            accounts=frozenset(self._owners.all_ids()),
+            statuses=frozenset(self._status.keys()),
+            categories=frozenset(all_leaf_keys(self._cat_roots)),
+            groups=frozenset(self._groups.all_ids()),
+            dates=None if span is None else (span[0].toPyDate(), span[1].toPyDate()),
+            amounts=self._amount.bounds(),
+        )
+
+    def saved_text(self) -> str:
+        """The filter in use, as the text that keeps it."""
+        return saved_filter.encode(self.state(), self.universe())
+
+    def apply_saved_text(self, text: str) -> bool:
+        """Take a filter that was kept as text, without reporting a change.
+
+        Parameters
+        ----------
+        text : str
+            What ``saved_text`` made.
+
+        Returns
+        -------
+        bool
+            ``False`` when the text is not a filter this program can read (nothing changes).
+        """
+        state = saved_filter.decode(text, self.universe())
+        if state is None:
+            return False
+        self.apply_state(state)
+        return True
+
+    def _fill_saved_menu(self) -> None:
+        """Build the menu of the kept filters just before it opens."""
+        menu = self._saved_menu
+        menu.clear()
+        app = BudgieApp.instance()
+        if app.projects.path is None:
+            menu.addAction("Open a project to keep filters").setEnabled(False)
+            return
+        names = list(app.projects.saved_filters())
+        current = app.filters.current_name
+        for name in names:
+            action = menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(name == current)
+            action.triggered.connect(partial(self._use_saved, name))
+        if not names:
+            menu.addAction("No saved filters yet").setEnabled(False)
+        menu.addSeparator()
+        menu.addAction("Save current filter…").triggered.connect(self._save_current)
+        if current in names:
+            menu.addAction(f"Update “{current}”").triggered.connect(partial(self._keep, current))
+        if names:
+            remove = menu.addMenu("Delete")
+            for name in names:
+                remove.addAction(name).triggered.connect(partial(self._delete_saved, name))
+        menu.addSeparator()
+        remember = menu.addAction("Open projects with the last filter")
+        remember.setCheckable(True)
+        remember.setChecked(app.projects.remember_filter)
+        remember.setToolTip("Off: a project opens with every transaction in view")
+        remember.toggled.connect(app.projects.set_remember_filter)
+
+    def _use_saved(self, name: str, _checked: bool = False) -> None:
+        """Apply a kept filter to every panel."""
+        text = BudgieApp.instance().projects.saved_filters().get(name)
+        if text is None or not self.apply_saved_text(text):
+            QMessageBox.warning(self.window(), "Saved filters", f"The filter “{name}” cannot be read.")
+            return
+        self.changed.emit()
+        BudgieApp.instance().filters.current_name = name
+
+    def _save_current(self, _checked: bool = False) -> None:
+        """Ask for a name and keep the filter in use under it."""
+        name, ok = QInputDialog.getText(self.window(), "Save filter", "Name of the filter:")
+        name = name.strip()
+        if not ok or not name:
+            return
+        if name in BudgieApp.instance().projects.saved_filters():
+            answer = QMessageBox.question(self.window(), "Save filter", f"Replace the filter “{name}”?")
+            if answer != QMessageBox.Yes:
+                return
+        self._keep(name)
+
+    def _keep(self, name: str, _checked: bool = False) -> None:
+        """Keep the filter in use under ``name``."""
+        app = BudgieApp.instance()
+        app.projects.save_filter(name, self.saved_text())
+        app.filters.current_name = name
+
+    def _delete_saved(self, name: str, _checked: bool = False) -> None:
+        """Forget a kept filter."""
+        app = BudgieApp.instance()
+        app.projects.delete_filter(name)
+        if app.filters.current_name == name:
+            app.filters.current_name = None
 
     def reset(self) -> None:
         """Restore every control to its pass-everything default."""

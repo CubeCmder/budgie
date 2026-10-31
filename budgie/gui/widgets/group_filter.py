@@ -130,6 +130,10 @@ class GroupFilter(QWidget):
             return None, self._ungrouped_on
         return frozenset(line.id for line in self._lines if line.id not in self._unchecked), self._ungrouped_on
 
+    def all_ids(self) -> set[GroupId]:
+        """Every group shown, checked or not."""
+        return {line.id for line in self._lines}
+
     def all_checked(self) -> bool:
         """Whether every box is checked (the filter lets everything through)."""
         return not self._unchecked and self._ungrouped_on

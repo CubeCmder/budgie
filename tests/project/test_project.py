@@ -541,6 +541,7 @@ V3_RULES = ("CREATE TABLE rules (id TEXT PRIMARY KEY, category_id TEXT NOT NULL,
 
 def put_rules_back_to_version_three(connection: sqlite3.Connection) -> None:
     """Take the limits column off the rules table of a file made by the current code (the rows stay)."""
+    connection.execute("DROP TABLE IF EXISTS saved_filters")     # version 6 added it
     connection.execute("ALTER TABLE rules RENAME TO rules_now")
     connection.execute(V3_RULES)
     connection.execute("INSERT INTO rules SELECT id, category_id, spec, confidence, priority, enabled FROM rules_now")
@@ -549,6 +550,7 @@ def put_rules_back_to_version_three(connection: sqlite3.Connection) -> None:
 
 def put_groups_back_to_version_four(connection: sqlite3.Connection) -> None:
     """Give the groups table of a file made by the current code the flag column it had until version 4."""
+    connection.execute("DROP TABLE IF EXISTS saved_filters")     # version 6 added it
     connection.execute("ALTER TABLE groups ADD COLUMN hide_from_totals INTEGER NOT NULL DEFAULT 0")
 
 
@@ -690,6 +692,69 @@ class TestVersionFourToFive(ProjectCase):
             columns = [row[1] for row in connection.execute("PRAGMA table_info(groups)")]
             self.assertNotIn("hide_from_totals", columns)
             self.assertEqual(SCHEMA_VERSION, connection.execute("PRAGMA user_version").fetchone()[0])
+
+
+class TestVersionFiveToSix(ProjectCase):
+    """The fifth migration: filters the user named."""
+
+    def make_version_five(self, state):
+        """A genuine version 5 file: made by the current code, then the filters table taken away."""
+        ProjectFile.create(self.path, state)
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute("DROP TABLE saved_filters")
+            connection.execute("PRAGMA user_version = 5")
+            connection.commit()
+
+    def test_a_version_five_file_opens_with_no_filters_and_can_keep_some(self):
+        group = GroupRecord(uuid4(), "Condo", "#7F77DD", "")
+        self.make_version_five(LedgerState().with_groups([group]))
+        project, state = ProjectFile.open(self.path)
+        self.assertEqual(group, state.groups[group.id])
+        self.assertEqual({}, project.saved_filters())
+        self.assertTrue(self.path.with_name(self.path.name + ".v5.bak").exists())
+        project.save_filter("Trip", "{}")
+        self.assertEqual({"Trip": "{}"}, ProjectFile.open(self.path)[0].saved_filters())
+
+
+class TestSavedFilters(ProjectCase):
+    """Named filters and the last filter live in the file but are no part of the ledger."""
+
+    def setUp(self):
+        super().setUp()
+        self.project = ProjectFile.create(self.path)
+
+    def test_a_filter_survives_a_reopen_and_keeps_its_place_when_updated(self):
+        self.project.save_filter("B", "one")
+        self.project.save_filter("A", "two")
+        self.project.save_filter("B", "three")
+        reopened, _ = ProjectFile.open(self.path)
+        self.assertEqual([("B", "three"), ("A", "two")], list(reopened.saved_filters().items()))
+
+    def test_a_filter_can_be_deleted(self):
+        self.project.save_filter("A", "x")
+        self.project.delete_filter("A")
+        self.project.delete_filter("nothing")           # no error
+        self.assertEqual({}, self.project.saved_filters())
+
+    def test_saving_a_filter_is_no_change_of_the_ledger(self):
+        before = ProjectFile.info(self.path).revision
+        self.project.save_filter("A", "x")
+        self.project.set_last_filter("y")
+        self.assertEqual(before, ProjectFile.info(self.path).revision)
+        self.project.save(LedgerState())                # and the next ledger save still works
+
+    def test_the_last_filter_can_be_set_and_forgotten(self):
+        self.assertIsNone(self.project.last_filter())
+        self.project.set_last_filter("body")
+        self.assertEqual("body", ProjectFile.open(self.path)[0].last_filter())
+        self.project.set_last_filter(None)
+        self.assertIsNone(self.project.last_filter())
+
+    def test_save_as_takes_the_filters_along(self):
+        self.project.save_filter("A", "x")
+        self.project.set_last_filter("y")
+        copy = self.project.save_as(self.path.with_name("copy.budgie"), LedgerState())
+        self.assertEqual(({"A": "x"}, "y"), (copy.saved_filters(), copy.last_filter()))
 
 
 class TestLimitsInTheFile(ProjectCase):

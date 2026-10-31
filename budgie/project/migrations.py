@@ -18,7 +18,7 @@ from collections.abc import Callable
 from budgie.project.tables import TABLES
 
 #: The version this code writes and reads natively.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 #: Stored in the file header to tell a Budgie project from any other SQLite file ("BUDG").
 APPLICATION_ID = 0x42554447
@@ -52,8 +52,16 @@ def _v4_to_v5(connection: sqlite3.Connection) -> None:
     connection.execute("ALTER TABLE groups DROP COLUMN hide_from_totals")
 
 
+def _v5_to_v6(connection: sqlite3.Connection) -> None:
+    """Version 6: filters the user named, kept beside the ledger (they are not part of it, so not in the undo history)."""
+    connection.execute(FILTERS_DDL)
+
+
 #: ``MIGRATIONS[n]`` upgrades a version ``n`` database to ``n + 1``.
-MIGRATIONS: dict[int, Migration] = {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4, 4: _v4_to_v5}
+MIGRATIONS: dict[int, Migration] = {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4, 4: _v4_to_v5, 5: _v5_to_v6}
+
+#: Named filters: the name and the filter as text. The project file does not read the text; the interface does.
+FILTERS_DDL = "CREATE TABLE saved_filters (name TEXT PRIMARY KEY, body TEXT NOT NULL)"
 
 #: The ``meta`` table holds facts about the file itself, not about the ledger.
 META_DDL = "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
@@ -68,6 +76,7 @@ def create_schema(connection: sqlite3.Connection) -> None:
         An open connection to an empty database, inside a transaction.
     """
     connection.execute(META_DDL)
+    connection.execute(FILTERS_DDL)
     for table in TABLES:
         connection.execute(table.ddl)
 

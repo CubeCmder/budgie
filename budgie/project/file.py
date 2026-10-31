@@ -443,7 +443,70 @@ class ProjectFile:
         ProjectFile
             The project for the new file; this one is left as it was.
         """
-        return ProjectFile.create(path, state, overwrite=overwrite)
+        other = ProjectFile.create(path, state, overwrite=overwrite)
+        for name, body in self.saved_filters().items():
+            other.save_filter(name, body)
+        last = self.last_filter()
+        if last is not None:
+            other.set_last_filter(last)
+        return other
+
+    # --- views of the ledger (not part of it: no undo, no revision) ---
+
+    @contextmanager
+    def _views(self) -> Iterator[sqlite3.Connection]:
+        """A connection for the parts of the file that are no ledger; a database error becomes a ``ProjectError``."""
+        try:
+            with _connect(self._path) as connection:
+                yield connection
+        except sqlite3.Error as error:
+            raise ProjectError(f"could not use {self._path}: {error}") from error
+
+    def saved_filters(self) -> dict[str, str]:
+        """The filters the user named.
+
+        Returns
+        -------
+        dict[str, str]
+            Name to the text that was stored with it, in the order they were first saved.
+        """
+        with self._views() as connection:
+            return {str(n): str(b) for n, b in connection.execute("SELECT name, body FROM saved_filters ORDER BY rowid")}
+
+    def save_filter(self, name: str, body: str) -> None:
+        """Keep a filter under a name, replacing the one with that name.
+
+        Parameters
+        ----------
+        name : str
+            The name the user gave.
+        body : str
+            What to keep, as text.
+        """
+        with self._views() as connection:
+            exists = connection.execute("SELECT 1 FROM saved_filters WHERE name = ?", (name,)).fetchone()
+            if exists:     # an update keeps the place of the filter in the list
+                connection.execute("UPDATE saved_filters SET body = ? WHERE name = ?", (body, name))
+            else:
+                connection.execute("INSERT INTO saved_filters (name, body) VALUES (?, ?)", (name, body))
+
+    def delete_filter(self, name: str) -> None:
+        """Forget a named filter (nothing happens when there is none with that name)."""
+        with self._views() as connection:
+            connection.execute("DELETE FROM saved_filters WHERE name = ?", (name,))
+
+    def last_filter(self) -> Optional[str]:
+        """The filter the user had when the project was last closed, as text, or ``None``."""
+        with self._views() as connection:
+            return _meta(connection, "last_filter")
+
+    def set_last_filter(self, body: Optional[str]) -> None:
+        """Keep the filter in use, or forget it (``None``)."""
+        with self._views() as connection:
+            if body is None:
+                connection.execute("DELETE FROM meta WHERE key = 'last_filter'")
+            else:
+                _set_meta(connection, "last_filter", body)
 
     def backup(self, destination: Path | str) -> Path:
         """Copy the project file as it is on disk (not including unsaved changes).
