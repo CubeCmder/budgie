@@ -241,11 +241,13 @@ def _primes_up_to(limit: int) -> list[int]:
 def find_repeated_runs(entries: Iterable[Entry], min_descriptions: int = MIN_RUN_DESCRIPTIONS) -> list[RepeatedRun]:
     """Find the stretches of an account where lines repeat together.
 
-    A line that is seen twice is normal (two coffees). A line seen twice among others that are also seen twice, day
-    after day, is not: it is what a statement imported twice looks like. For each prime ``p`` the account's days
-    are walked in order, and a day counts when it has a repeated line whose count ``p`` divides. A run of such days
-    with at least ``min_descriptions`` different descriptions is reported; the days with no such line end it, and
-    so does a line that ``p`` does not divide (``3 4 2 2`` gives the run ``4 2 2``, for 2). Inside a day the order of
+    A line that is seen twice is normal (two coffees), and a habit (the same coffee twice a day) is too, even when
+    other expenses come between. What is not normal is several *different* lines seen twice, day after day, with no
+    ordinary expense among them: that is what a statement imported twice looks like. For each prime ``p`` the
+    account's days are walked in order. A day is part of a run when every line of it is seen a multiple of ``p``
+    times; a day with a line that is not (one seen once, or ``3`` for ``p = 2``) ends the run, so counts ``3 4 2 2``
+    give the run ``4 2 2`` for 2. A run is reported when it has at least ``min_descriptions`` different
+    descriptions: a habit repeats one description, so it never counts as a run by itself. Inside a day the order of
     the lines is not known, so a day is taken whole.
 
     The factor of a run is the gcd of the counts: each line should be seen ``count / factor`` times. The first
@@ -277,10 +279,13 @@ def find_repeated_runs(entries: Iterable[Entry], min_descriptions: int = MIN_RUN
         for prime in _primes_up_to(biggest):
             current: list[tuple[date, Decimal, str]] = []
             for when in [*sorted(days), None]:                    # ``None`` closes the last run
-                fits = [] if when is None else sorted(
-                    (when, amount, text) for amount, text in days[when]
-                    if (when, amount, text) not in claimed and len(lines[(when, amount, text)]) > 1
-                    and len(lines[(when, amount, text)]) % prime == 0)
+                fits = []
+                if when is not None:
+                    todo = [(when, amount, text) for amount, text in days[when] if (when, amount, text) not in claimed]
+                    # the day is part of the run only when every line of it repeats by this factor: a line seen once
+                    # (an ordinary expense) shows the day was not doubled
+                    if todo and all(len(lines[key]) > 1 and len(lines[key]) % prime == 0 for key in todo):
+                        fits = sorted(todo)
                 if fits:
                     current.extend(fits)
                     continue

@@ -195,3 +195,23 @@ class TestRepeatedRuns(AuditCase):
         state = self.state(transactions).with_categorizations({filed.id: Categorization(TRANSFER.id)})
         run = find_repeated_runs(build_entries(state), min_descriptions=4)[0]
         self.assertNotIn(filed.id, {e.id for e in run.surplus})
+
+    def test_a_habit_with_other_expenses_between_is_not_a_run(self):
+        """Two coffees a day, each day with an ordinary expense seen once: nothing is doubled."""
+        habit = [txn(self.big, d, "-4", "COFFEE") for d in range(1, 8) for _ in range(2)]
+        others = [txn(self.big, d, "-9", f"SHOP {d}") for d in range(1, 8)]
+        self.assertEqual([], self.runs(habit + others))
+
+    def test_a_habit_is_a_run_when_other_expenses_share_its_pattern(self):
+        """The same coffee twice a day, and on the first days three other lines seen twice too: that looks doubled."""
+        habit = [txn(self.big, d, "-4", "COFFEE") for d in range(1, 6) for _ in range(2)]
+        others = [txn(self.big, d, "-9", f"SHOP {d}") for d in range(1, 4) for _ in range(2)]
+        (run,) = self.runs(habit + others)
+        self.assertEqual(5, len({line.day for line in run.lines}))
+        self.assertEqual({"COFFEE", "SHOP 1", "SHOP 2", "SHOP 3"}, {line.description for line in run.lines})
+
+    def test_one_ordinary_expense_on_a_day_keeps_that_day_out_of_the_run(self):
+        doubled = self.lines([2, 2, 2, 2, 2])                                  # five days, all doubled
+        single = txn(self.big, 3, "-1", "ONCE")                                # day 3 has a line seen once too
+        runs = self.runs(doubled + [single])
+        self.assertEqual([], [r for r in runs if any(l.day.day == 3 for l in r.lines)])
