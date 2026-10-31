@@ -24,6 +24,7 @@ from PyQt5.QtWidgets import (
 from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.dialog_buttons import make_default
 from budgie.gui.widgets.transaction_table import EntryTable
+from budgie.gui.logic.text import plural
 from budgie.analysis.entries import Entry
 from budgie.ledger.ids import TransactionId
 
@@ -153,6 +154,6 @@ class AddTransactionsDialog(QDialog):
 
     def _update_summary(self) -> None:
         count = len(self._checked)
-        self._summary.setText(f"{count} transaction{'s' * (count != 1)} checked{self._more}")
+        self._summary.setText(f"{plural(count, 'transaction')} checked{self._more}")
         self._add.setEnabled(bool(count))
         self._add.setText(f"Add {count}" if count else "Add")

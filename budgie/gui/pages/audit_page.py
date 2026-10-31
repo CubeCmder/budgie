@@ -41,6 +41,7 @@ from budgie.gui.logic.money import fmt_cents, fmt_money
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.transaction_table import EntryTable, TransactionTable
+from budgie.gui.logic.text import plural
 from budgie.ledger.ids import AccountId
 from budgie.ledger.state import LedgerState
 
@@ -72,11 +73,6 @@ class _Check:
     summary: str
     count: int
     fixable: bool
-
-
-def _plural(count: int, word: str, many: str = "") -> str:
-    """``1 line``, ``2 lines``; ``many`` is the plural when it is not the word with an s (``copy``, ``copies``)."""
-    return f"{count} {word if count == 1 else many or word + 's'}"
 
 
 class _CheckItem(QFrame):
@@ -211,7 +207,7 @@ class AuditPage(ReloadingPage):
             self._transfers = match_transfers(entries)
             self._checks = self._make_checks()
             problems = sum(1 for c in self._checks if c.count)
-            self._subtitle.setText(f"{_plural(len(self._checks), 'check')} · "
+            self._subtitle.setText(f"{plural(len(self._checks), 'check')} · "
                                    + (f"{problems} found something" if problems else "all clear"))
         self._draw_list()
         self._draw_detail()
@@ -223,12 +219,12 @@ class AuditPage(ReloadingPage):
         loose = len(self._transfers.unmatched) if self._transfers is not None else 0
         return [
             _Check(DUPLICATES, "Duplicate lines",
-                   f"{_plural(lines, 'line')} in more than one account" if lines else "All clear", lines, True),
+                   f"{plural(lines, 'line')} in more than one account" if lines else "All clear", lines, True),
             _Check(REPEATS, "Repeated lines",
-                   f"{_plural(extra, 'extra copy', 'extra copies')} in {_plural(len(self._runs), 'stretch', 'stretches')}"
+                   f"{plural(extra, 'extra copy', 'extra copies')} in {plural(len(self._runs), 'stretch', 'stretches')}"
                    if extra else "All clear", extra, True),
             _Check(TRANSFERS, "Unmatched transfers",
-                   f"{_plural(loose, 'transfer')} with no other half" if loose else "All clear", loose, False),
+                   f"{plural(loose, 'transfer')} with no other half" if loose else "All clear", loose, False),
         ]
 
     def _draw_list(self) -> None:
@@ -312,7 +308,7 @@ class AuditPage(ReloadingPage):
         box.setSpacing(8)
 
         names = " + ".join(self._names[a] for a in pair.accounts)
-        title = QLabel(f"{names} · {_plural(len(pair.lines), 'line')}")
+        title = QLabel(f"{names} · {plural(len(pair.lines), 'line')}")
         title.setStyleSheet(f"color: {p.text_primary}; font-weight: 600; background: transparent;")
         box.addWidget(title)
 
@@ -323,7 +319,7 @@ class AuditPage(ReloadingPage):
         choice.addWidget(label)
         combo = QComboBox()
         for account in pair.accounts:
-            combo.addItem(f"{self._names[account]} ({_plural(pair.sizes[account], 'transaction')})", account)
+            combo.addItem(f"{self._names[account]} ({plural(pair.sizes[account], 'transaction')})", account)
         combo.setCurrentIndex(pair.accounts.index(keep))
         choice.addWidget(combo)
         choice.addStretch()
@@ -363,7 +359,7 @@ class AuditPage(ReloadingPage):
         count = len(pair.copies_to_remove(keep))
         answer = QMessageBox.question(
             self, "Remove copies",
-            f"Remove {count} transaction{'s' * (count != 1)} from "
+            f"Remove {plural(count, 'transaction')} from "
             f"{', '.join(self._names[a] for a in pair.accounts if a != keep)}?\n\n"
             f"The same lines stay in {self._names[keep]}. You can undo this.",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
@@ -421,7 +417,7 @@ class AuditPage(ReloadingPage):
         box.setSpacing(8)
         head = QHBoxLayout()
         span = f"{run.first:%b %d}" + (f" – {run.last:%b %d}" if run.last != run.first else "")
-        title = QLabel(f"{self._names[run.lines[0].copies[0].account.id]} · {span} · {_plural(len(run.lines), 'line')}, "
+        title = QLabel(f"{self._names[run.lines[0].copies[0].account.id]} · {span} · {plural(len(run.lines), 'line')}, "
                        f"each seen {run.factor} times too often")
         title.setStyleSheet(f"color: {p.text_primary}; font-weight: 600; background: transparent;")
         head.addWidget(title, stretch=1)
@@ -486,7 +482,7 @@ class AuditPage(ReloadingPage):
         match = self._transfers
         if match is None:
             return
-        facts = QLabel(f"{_plural(len(match.pairs), 'pair')} matched · {_plural(len(match.unmatched), 'transfer')} "
+        facts = QLabel(f"{plural(len(match.pairs), 'pair')} matched · {plural(len(match.unmatched), 'transfer')} "
                        f"with no other half · together {fmt_money(match.unmatched_total, signed=True)}")
         facts.setStyleSheet(f"color: {self._p.text_muted};")
         self._detail.addWidget(facts)

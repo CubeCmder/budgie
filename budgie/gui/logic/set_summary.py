@@ -10,6 +10,7 @@ from decimal import Decimal
 
 from budgie.analysis import measures
 from budgie.analysis.entries import Entry
+from budgie.gui.logic.text import plural
 from budgie.ledger.records.categories import CategoryType
 
 
@@ -85,7 +86,7 @@ def set_text(summary: SetSummary) -> str:
         shown without a sign, as on the Dashboard. Savings show only when there are some.
     """
     count = f"{summary.shown:,} of {summary.total:,}" if summary.filtered else f"{summary.shown:,}"
-    parts = [f"{count} transaction{'s' * (summary.shown != 1)}",
+    parts = [plural(summary.shown, "transaction", text=count),
              f"Income {money(summary.income)}", f"Expenses {money(summary.expenses)}"]
     if summary.savings:
         parts.append(f"Savings {money(summary.savings)}")

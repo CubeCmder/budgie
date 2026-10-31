@@ -35,6 +35,7 @@ from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.transaction_table import EntryTable
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.dots import dot_label
+from budgie.gui.logic.text import plural
 from budgie.ledger.grouping import add_to_group, members_of, remove_from_group
 from budgie.ledger.ids import GroupId
 from budgie.ledger.records.groups import GroupRecord
@@ -67,7 +68,7 @@ class _GroupItem(QFrame):
         texts.setSpacing(1)
         name = QLabel(line.group.name)
         name.setStyleSheet(f"color: {p.text_primary}; font-weight: {600 if selected else 500}; background: transparent;")
-        count = f"{line.count} transaction{'s' * (line.count != 1)}"
+        count = f"{plural(line.count, 'transaction')}"
         detail = QLabel(count)
         detail.setStyleSheet(f"color: {p.text_hint}; font-size: {app.typo.size_sm}pt; background: transparent;")
         texts.addWidget(name)
@@ -180,7 +181,7 @@ class GroupsPage(ReloadingPage):
         if self._selected not in {line.group.id for line in lines}:
             self._selected = lines[0].group.id if lines else None
         self._lines = lines
-        self._subtitle.setText("No project open" if state is None else f"{len(lines)} group{'s' * (len(lines) != 1)}")
+        self._subtitle.setText("No project open" if state is None else f"{plural(len(lines), 'group')}")
         self._draw_list()
         self._draw_detail()
 
@@ -245,7 +246,7 @@ class GroupsPage(ReloadingPage):
         span = ""
         if summary.first is not None and summary.last is not None:
             span = f" · {summary.first:%b %d, %Y}" + (f" – {summary.last:%b %d, %Y}" if summary.last != summary.first else "")
-        facts = QLabel(f"{summary.count} transaction{'s' * (summary.count != 1)}{span} · total {fmt_money(summary.total, signed=True)}")
+        facts = QLabel(f"{plural(summary.count, 'transaction')}{span} · total {fmt_money(summary.total, signed=True)}")
         facts.setStyleSheet(f"color: {p.text_muted};")
         self._detail.addWidget(facts)
 
@@ -343,7 +344,7 @@ class GroupsPage(ReloadingPage):
             return
         count = self._summary.count
         answer = QMessageBox.question(
-            self, "Delete group", f"Delete “{group.name}”?\n\nIts {count} transaction{'s' * (count != 1)} "
+            self, "Delete group", f"Delete “{group.name}”?\n\nIts {plural(count, 'transaction')} "
             "stay where they are; only the group is removed.", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer == QMessageBox.Yes:
             self._edit(lambda s: s.without_groups([group.id]), f"Delete group {group.name}")
