@@ -396,3 +396,22 @@ class TestNoStrayWindows(GuiCase):
         self.ledger.leave_drill()
         flush()
         self.assertEqual([], self.strays)
+
+
+@pytest.mark.integration
+class TestAPageDoesNotPauseItself(GuiCase):
+    """A page reloads inside its own show event. Pausing the updates of the page around that (``setUpdatesEnabled``)
+    left the Transactions tab black and blank on Windows: the repaint that follows the show never came. (The offscreen
+    platform does not show it, so the rule is checked directly.)"""
+
+    def test_reloading_a_page_never_switches_its_updates_off(self):
+        self.seed()
+        calls = []
+        pages = (self.page("Dashboard"), self.page("Transactions"))
+        for page in pages:
+            original = page.setUpdatesEnabled
+            page.setUpdatesEnabled = lambda enabled, original=original, page=page: (calls.append(type(page).__name__),
+                                                                                    original(enabled))
+        for page in pages:
+            page._reload()
+        self.assertEqual([], calls)

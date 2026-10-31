@@ -48,7 +48,7 @@ from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.gui.widgets.set_line import SetLine
 from budgie.gui.widgets.view_tabs import ViewTabs
-from budgie.gui.widgets.layouts import clear_layout, updates_paused
+from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.logic.filter_state import scope_of
 from budgie.gui.logic.money import fmt_money, fmt_money_short
 from budgie.gui.logic.presentation import pill_text
@@ -1373,10 +1373,6 @@ class DashboardPage(ReloadingPage):
     @pyqtSlot()
     def _reload(self) -> None:
         """Rebuild the row model and filter-panel data from the project's current ledger."""
-        with updates_paused(self):
-            self._redraw()
-
-    def _redraw(self) -> None:
         self._state = BudgieApp.instance().projects.state
         if self._state is None:
             self._all_rows, self._view = [], None

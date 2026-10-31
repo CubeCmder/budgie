@@ -78,7 +78,7 @@ from budgie.gui.logic.group_filter import build_group_lines
 from budgie.gui.widgets.group_filter import GroupFilter
 from budgie.gui.widgets.set_line import SetLine
 from budgie.gui.widgets.view_tabs import ViewTabs
-from budgie.gui.widgets.layouts import clear_layout, updates_paused
+from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.logic.drill import Drill, drill_criteria, period_text
 
 
@@ -1331,10 +1331,6 @@ class TransactionsPage(ReloadingPage):
     @pyqtSlot()
     def _reload(self) -> None:
         """Rebuild the row model and filter-panel data from the project's current ledger."""
-        with updates_paused(self):
-            self._redraw()
-
-    def _redraw(self) -> None:
         self._state = BudgieApp.instance().projects.state
         self._all_rows = [] if self._state is None else build_entries(self._state)
         self._note = ""
