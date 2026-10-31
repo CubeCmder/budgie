@@ -223,23 +223,23 @@ def drilled_slices(entries: list[Entry], root_type: CategoryType, category_id: C
     -------
     list[SliceData]
         One per subcategory with a net that is not negligible, plus ``"Directly assigned"`` for transactions
-        filed under the category itself. Empty when no entry of this type is filed under the category. A click
-        on any of them shows the whole category.
+        filed under the category itself. Empty when no entry of this type is filed under the category. The filter
+        keys of a wedge are its own: a subcategory, or ``("direct", category_id)`` for the transactions filed at
+        the category itself.
     """
     group = next((g for g in view.groups() if g.id == category_id), None)
     if group is None:
         return []
     tone_index = {sub_id: i for i, (sub_id, _) in enumerate(group.subs)}
-    keys = frozenset({("cat", category_id)})
     wedges = []
     for s in drill(entries, root_type, category_id, view):
         value = abs(float(s.total.amount))
         if value < _NEGLIGIBLE:
             continue
         if s.kind is SliceKind.DIRECT:
-            wedges.append(SliceData(s.key, _name(s), value, s.total.count, False, keys))
+            wedges.append(SliceData(s.key, _name(s), value, s.total.count, False, frozenset({("direct", category_id)})))
         else:
-            wedges.append(SliceData(s.key, _name(s), value, s.total.count, False, keys,
+            wedges.append(SliceData(s.key, _name(s), value, s.total.count, False, frozenset({("sub", s.key[1])}),
                                     tone_index.get(s.key[1], 0), len(group.subs)))  # type: ignore[index]
     return wedges
 

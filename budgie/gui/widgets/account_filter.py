@@ -15,6 +15,7 @@ from PyQt5.QtCore import QSize, Qt, pyqtSignal
 from PyQt5.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
 
 from budgie.gui.app import BudgieApp
+from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.logic.account_filter import Check, OwnerGroup, check_state
 from budgie.ledger.ids import AccountId, PersonId
 
@@ -75,10 +76,7 @@ class AccountFilter(QWidget):
         groups : list[OwnerGroup]
             The persons with their accounts (see ``build_groups``), in the order to show.
         """
-        while self._layout.count():
-            item = self._layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        clear_layout(self._layout)
         self._groups = groups
         self._headers, self._chevrons, self._bodies, self._boxes = {}, {}, {}, {}
         shown = {line.id for group in groups for line in group.accounts}
@@ -94,9 +92,10 @@ class AccountFilter(QWidget):
             lines.setSpacing(2)
             for line in group.accounts:
                 lines.addWidget(self._build_account(line, app))
-            body.setVisible(group.owner_id not in self._collapsed)
             self._bodies[group.owner_id] = body
             self._layout.addWidget(body)
+            body.setVisible(group.owner_id not in self._collapsed)      # after it has a parent: a widget with none
+                                                                         # that is shown is a window of its own
         self._refresh_headers()
 
     def _build_header(self, group: OwnerGroup, app: BudgieApp) -> QWidget:

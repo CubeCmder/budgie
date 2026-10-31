@@ -48,7 +48,7 @@ from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.gui.widgets.set_line import SetLine
 from budgie.gui.widgets.view_tabs import ViewTabs
-from budgie.gui.widgets.layouts import clear_layout
+from budgie.gui.widgets.layouts import clear_layout, updates_paused
 from budgie.gui.logic.filter_state import scope_of
 from budgie.gui.logic.money import fmt_money, fmt_money_short
 from budgie.gui.logic.presentation import pill_text
@@ -967,8 +967,8 @@ class CategoryPieCard(DashboardCard):
     by default; the gear menu switches it) across its non-zero categories.
     Clicking a category slice drills into its subcategory breakdown, where
     every slice is a tone of the parent's color; a back button walks up.
-    Leaf clicks and the header's "View transactions" link jump to the
-    Transactions page scoped to the slice / current view.
+    A click on a slice that cannot be opened (a subcategory, "Directly assigned") shows what that slice is, and the
+    header's "View transactions" link shows everything on screen, the whole category when drilled.
 
     Signals
     -------
@@ -1105,8 +1105,9 @@ class CategoryPieCard(DashboardCard):
 
     def _view_transactions(self) -> None:
         """Header link: open Transactions scoped to everything on screen."""
-        keys = set().union(*(s.filter_keys for s in self._slices)) \
-            if self._slices else set()
+        keys = set().union(*(s.filter_keys for s in self._slices)) if self._slices else set()
+        if self._drilled:
+            keys = {("cat", self._drilled[0])}       # the whole category, also the part that is too small to be a slice
         if keys:
             self.showTransactions.emit(keys)
 
@@ -1372,6 +1373,10 @@ class DashboardPage(ReloadingPage):
     @pyqtSlot()
     def _reload(self) -> None:
         """Rebuild the row model and filter-panel data from the project's current ledger."""
+        with updates_paused(self):
+            self._redraw()
+
+    def _redraw(self) -> None:
         self._state = BudgieApp.instance().projects.state
         if self._state is None:
             self._all_rows, self._view = [], None

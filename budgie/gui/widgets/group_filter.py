@@ -14,6 +14,7 @@ from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
 
 from budgie.gui.app import BudgieApp
+from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.logic.group_filter import GroupLine
 from budgie.ledger.ids import GroupId
 
@@ -95,10 +96,7 @@ class GroupFilter(QWidget):
         ungrouped_count : int
             Transactions that are in no group, for the "No group" row.
         """
-        while self._layout.count():
-            item = self._layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        clear_layout(self._layout)
         self._lines = lines
         self._unchecked &= {line.id for line in lines}
         self._boxes, self._onlys = {}, {}

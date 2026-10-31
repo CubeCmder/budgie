@@ -1,9 +1,14 @@
 """The Ledger page: the Overview and the Transactions as two tabs of one page, on one filter."""
 import unittest
+from datetime import date, datetime
+from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 
 from budgie.ledger.records.categorization import Categorization
+from budgie.ledger.records.transaction import TransactionRecord
+from budgie.utils.timeutil import as_utc
 
 from tests.gui.test_gui_smoke import HAVE_QT, GuiCase, flush
 
@@ -237,6 +242,28 @@ class TestClickThrough(GuiCase):
         self.ledger.drill_into_categories({("cat", self.food.id)})
         self.assertFalse(self.transactions.is_stale)
 
+    def test_a_click_on_a_pie_slice_shows_that_slice_and_the_link_shows_the_category(self):
+        by_text = {t.description: t for t in self.projects.state.transactions.values()}
+        self.projects.apply(lambda s: s.with_categorizations({
+            by_text["TIM HORTONS #1"].id: Categorization(self.coffee.id),      # a subcategory of Food
+            by_text["IGA EXTRA"].id: Categorization(self.food.id)}), "Food")   # filed at Food itself
+        flush()
+        card = self.dashboard._pie_card
+        card._on_slice(0)                                                      # opens Food
+        slices = {s.label: i for i, s in enumerate(card._slices)}
+        self.assertEqual({"Coffee", "Directly assigned"}, set(slices))
+        before = self.dashboard._panel.state()
+        card._on_slice(slices["Coffee"])
+        self.assertEqual(["TIM HORTONS #1"], [e.txn.description for e in self.transactions._visible])
+        self.assertEqual(before, self.transactions._panel.state())
+        self.assertIn("Coffee", self.transactions._subtitle.text())
+        self.transactions._back.click()
+        card._on_slice(slices["Directly assigned"])
+        self.assertEqual(["IGA EXTRA"], [e.txn.description for e in self.transactions._visible])
+        self.transactions._back.click()
+        card._view_transactions()                                              # the link: the whole category
+        self.assertEqual(["IGA EXTRA", "TIM HORTONS #1"], sorted(e.txn.description for e in self.transactions._visible))
+
     def test_the_ranked_list_reports_the_keys_of_the_row_that_was_clicked(self):
         from budgie.gui.pages.dashboard_page import RankedBarList, _ClickableRow
         lst = RankedBarList("#D85A30")
@@ -325,3 +352,47 @@ class TestNoRepeatedCounts(GuiCase):
         self.projects.apply(lambda s: s.with_categorizations(everything), "All coffee")
         flush()
         self.assertEqual("", label.text())
+
+
+@pytest.mark.integration
+class TestNoStrayWindows(GuiCase):
+    """A widget with no parent that is shown is a window of its own: it flashes on screen. Redrawing must never do it."""
+
+    def setUp(self):
+        super().setUp()
+        from PyQt5.QtCore import QEvent, QObject
+        from PyQt5.QtWidgets import QWidget
+        self.seed()
+        self.ledger = self.page("Ledger")
+        self.window.show()
+        flush()
+        self.strays = []
+        outer = self
+
+        class Watch(QObject):
+            def eventFilter(self, obj, event):
+                if event.type() == QEvent.Show and isinstance(obj, QWidget) and obj.isWindow() and obj is not outer.window:
+                    outer.strays.append(f"{type(obj).__name__} {obj.geometry().getRect()}")
+                return False
+
+        self.watch = Watch()
+        self.app.installEventFilter(self.watch)
+        self.addCleanup(self.app.removeEventFilter, self.watch)
+
+    def test_nothing_redrawn_shows_a_window_of_its_own(self):
+        panel = self.ledger.dashboard._panel
+        self.ledger.dashboard._reload()                                    # the Re-run button
+        self.ledger.transactions._reload()
+        panel._search.setText("a")                                         # a change of the filter
+        self.ledger.show_view("transactions")                              # the tabs
+        flush()
+        self.ledger.show_view("overview")
+        flush()
+        extra = TransactionRecord(uuid4(), self.account.id, as_utc(datetime(2026, 2, 3)), Decimal("-7"), "NEW")
+        self.projects.apply(lambda s: s.with_transactions([extra]), "Add")   # an edit
+        flush()
+        self.ledger.drill_into_period(date(2026, 1, 1), date(2026, 1, 31))   # a drill and the way back
+        flush()
+        self.ledger.leave_drill()
+        flush()
+        self.assertEqual([], self.strays)

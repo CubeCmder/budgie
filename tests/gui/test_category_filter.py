@@ -104,6 +104,9 @@ class TestExpandKeys(TestCase):
     def test_a_category_without_subcategories_stays_itself(self):
         self.assertEqual({("cat", TRAVEL.id)}, set(expand_keys({("cat", TRAVEL.id)}, self.roots)))
 
+    def test_a_direct_key_is_only_the_bucket_of_the_category_itself(self):
+        self.assertEqual({("cat", FOOD.id)}, set(expand_keys({("direct", FOOD.id)}, self.roots)))
+
     def test_a_subcategory_key_stays_itself(self):
         self.assertEqual({("sub", CAFES.id)}, set(expand_keys({("sub", CAFES.id)}, self.roots)))
 

@@ -97,7 +97,10 @@ class TestPie(TestCase):
         self.assertEqual({"Groceries", "Coffee", "Directly assigned"}, set(slices))
         self.assertEqual((0, 1, 2), (slices["Coffee"].tone_index, slices["Groceries"].tone_index, slices["Coffee"].tone_count))
         self.assertEqual(10.0, slices["Directly assigned"].value)
-        self.assertTrue(all(s.filter_keys == frozenset({("cat", FOOD.id)}) for s in slices.values()))
+        # a click on a wedge shows that wedge, not the whole category
+        self.assertEqual(frozenset({("sub", COFFEE.id)}), slices["Coffee"].filter_keys)
+        self.assertEqual(frozenset({("sub", GROCERIES.id)}), slices["Groceries"].filter_keys)
+        self.assertEqual(frozenset({("direct", FOOD.id)}), slices["Directly assigned"].filter_keys)
 
     def test_drilling_into_an_unknown_category_gives_nothing(self):
         rows, view = rows_of((txn("-30"), GROCERIES))

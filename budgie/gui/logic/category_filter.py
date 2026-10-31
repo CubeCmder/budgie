@@ -134,22 +134,27 @@ def expand_keys(keys: Iterable[Hashable], roots: list[CategoryNode]) -> frozense
     """Turn keys in the *roll-up* vocabulary into leaf keys of the tree.
 
     Other pages say "the transactions of category X" with ``("cat", id)``, meaning X and everything below it.
-    In the tree that is X's own bucket plus every subcategory bucket.
+    In the tree that is X's own bucket plus every subcategory bucket. ``("direct", id)`` is the other way round: only
+    what is filed at the category itself, not at one of its subcategories.
 
     Parameters
     ----------
     keys : Iterable[Hashable]
-        ``"uncat"``, ``("type", name)``, ``("cat", id)`` or ``("sub", id)``.
+        ``"uncat"``, ``("type", name)``, ``("cat", id)``, ``("direct", id)`` or ``("sub", id)``.
     roots : list[CategoryNode]
         The tree from ``build_tree``.
 
     Returns
     -------
     frozenset[Hashable]
-        Leaf keys. A ``("cat", id)`` that is a container expands to all its leaves; any other key is kept as it is.
+        Leaf keys. A ``("cat", id)`` that is a container expands to all its leaves, a ``("direct", id)`` to the
+        category's own bucket; any other key is kept as it is.
     """
     result: set[Hashable] = set()
     for key in keys:
+        if isinstance(key, tuple) and key and key[0] == "direct":
+            result.add(("cat", key[1]))
+            continue
         if isinstance(key, tuple) and key and key[0] == "cat":
             node = _find_container(roots, key[1])
             if node is not None:

@@ -17,7 +17,8 @@ pytestmark = pytest.mark.integration
 class TestClearLayout(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.app = QApplication.instance() or QApplication([])
+        from budgie.gui.app import BudgieApp
+        cls.app = BudgieApp.instance() or BudgieApp([])
 
     def test_widgets_are_hidden_and_detached_at_once(self):
         host = QWidget()
@@ -49,3 +50,30 @@ class TestClearLayout(unittest.TestCase):
         self.assertEqual(0, inner.count())
         self.assertIsNone(label.parent())
         host.deleteLater()
+
+
+@pytest.mark.integration
+class TestNoGhostInThePanel(unittest.TestCase):
+    """The rows of the filter panel are replaced on every reload (Re-run): the old ones must be gone at once."""
+
+    @classmethod
+    def setUpClass(cls):
+        from budgie.gui.app import BudgieApp
+        cls.app = BudgieApp.instance() or BudgieApp([])
+
+    def test_the_old_rows_are_not_on_screen_after_a_reload(self):
+        from PyQt5.QtWidgets import QCheckBox
+        from budgie.gui.logic.group_filter import GroupLine
+        from budgie.gui.pages.transactions_page import FilterPanel
+        from uuid import uuid4
+        panel = FilterPanel()
+        panel.resize(300, 800)
+        panel.show()
+        panel._set_groups_visible(True)
+        panel._groups.set_groups([GroupLine(uuid4(), "Condo", "#7F77DD", 2)], 1)
+        QApplication.processEvents()
+        old = panel._groups.findChildren(QCheckBox)
+        self.assertTrue(old and all(box.isVisible() for box in old))
+        panel._groups.set_groups([GroupLine(uuid4(), "Trip", "#378ADD", 2)], 1)    # no event loop in between
+        self.assertFalse(any(box.isVisible() for box in old))
+        panel.deleteLater()
