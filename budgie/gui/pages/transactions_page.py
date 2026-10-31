@@ -43,7 +43,7 @@ from PyQt5.QtWidgets import (
     QApplication,
 )
 from PyQt5.QtCore import (
-    Qt, QSize, QDate, QPropertyAnimation, QEasingCurve,
+    Qt, QSize, QDate, QTimer, QPropertyAnimation, QEasingCurve,
     QParallelAnimationGroup, QVariantAnimation, QAbstractAnimation, pyqtSignal, pyqtSlot,
 )
 from PyQt5.QtGui import QPixmap, QPainter, QColor, QFont, QFontMetrics, QCursor
@@ -1138,12 +1138,15 @@ class TransactionsPage(ReloadingPage):
 
     # A card is a whole widget tree: about 1 ms to build, and more to lay out and paint, a cost that grows with the
     # number of cards in the list. So the list keeps a window of cards: the first ``_FIRST`` when it is built, a few
-    # (``_CHUNK``) more each time the scrollbar comes near the end of what is drawn, and the cards that are far above
-    # the viewport are dropped, their room kept by a blank of the exact height (``_heights``). Scrolling back up draws
-    # them again.
+    # (``_CHUNK``) more each time the view comes near an end of the window, and the cards that are far from the view
+    # are dropped. The rows without a card keep their room as a blank above and a blank below the window, of the
+    # measured height of each row (``_heights``) or, for a row that never had a card, the average. The scrollbar so
+    # stands for the whole list: its range and its handle do not change as the user scrolls, and dragging the handle
+    # anywhere moves the window to the rows there.
     _FIRST = 30
     _CHUNK = 6
     _MAX_DRAWN = 90
+    _SETTLE_MS = 60       # a drag of the handle moves the window once it has stopped for this long
 
     _SORTS = [
         ("date_desc",   "Date (newest first)"),
@@ -1165,11 +1168,18 @@ class TransactionsPage(ReloadingPage):
         self._state: Optional[LedgerState] = None
         self._all_rows: list[Entry] = []
         self._visible: list[Entry] = []
-        self._shown = 0               # the rows before this one have a card or had one (the window ends here)
+        self._shown = 0               # the window ends before this row; the rows from it on are the blank below
         self._lo = 0                  # the first row that has a card; the rows before it are the blank above
-        self._heights: dict[int, int] = {}      # the height of each row that had a card and lost it
+        self._heights: dict[int, int] = {}      # the measured height of each row that had a card
+        self._height_sum = 0
+        self._avg = 60.0              # a guess for the rows that never had a card, then the mean of the measured ones
         self._top = QWidget()         # the blank above the window (replaced with the list)
+        self._bottom = QWidget()      # the blank below it
         self._show_account = False
+        self._settle = QTimer(self)
+        self._settle.setSingleShot(True)
+        self._settle.setInterval(self._SETTLE_MS)
+        self._settle.timeout.connect(self._on_settled)
         self._cards: list[TransactionCard] = []
         self._selected_ids: set[TransactionId] = set()
         self._anchor_index: Optional[int] = None
@@ -1327,6 +1337,7 @@ class TransactionsPage(ReloadingPage):
         self._scroll = scroll
         scroll.verticalScrollBar().valueChanged.connect(self._on_scrolled)
         scroll.verticalScrollBar().rangeChanged.connect(self._on_scroll_range)     # the layout settles after a draw
+        scroll.verticalScrollBar().sliderReleased.connect(self._on_settled)
 
         app.projects.projectChanged.connect(self._on_project_changed)
         app.projects.stateChanged.connect(self._request_reload)
@@ -1407,11 +1418,17 @@ class TransactionsPage(ReloadingPage):
             host.setUpdatesEnabled(True)
 
     def _fill_cards(self) -> None:
-        """Replace the cards of the list by the first batch of the rows that are visible."""
+        """Replace the cards of the list by the first batch of the rows that are visible (from the top: the scrollbar
+        stands for the whole list, so the old position would still be valid and show rows from the middle)."""
+        bar = self._scroll.verticalScrollBar()
+        bar.blockSignals(True)
+        bar.setValue(0)
+        bar.blockSignals(False)
         clear_layout(self._list_layout)
         self._cards = []
         self._shown = self._lo = 0
         self._heights = {}
+        self._height_sum = 0
 
         self._show_account = len({r.account.id for r in self._all_rows}) > 1
         self._list_layout.setSpacing(3 if self._compact else 6)
@@ -1430,11 +1447,16 @@ class TransactionsPage(ReloadingPage):
             self._list_layout.addStretch()
             return
 
-        self._top = QWidget()                   # first in the list: the blank of the rows that lost their card
+        self._top = QWidget()                   # first: the room of the rows above the window
         self._top.setVisible(False)
         self._list_layout.addWidget(self._top)
-        self._list_layout.addStretch()          # last: the cards go in between
+        self._bottom = QWidget()                # then the room of the rows below it
+        self._bottom.setVisible(False)
+        self._list_layout.addWidget(self._bottom)
+        self._list_layout.addStretch()          # last: the cards go in between the blanks
         self._draw(self._FIRST)
+        self._avg = float(max(24, self._cards[0].sizeHint().height()))     # until the cards are laid out and measured
+        self._set_blanks()
 
     def _make_card(self, index: int) -> TransactionCard:
         """The card of one visible row."""
@@ -1450,17 +1472,11 @@ class TransactionsPage(ReloadingPage):
         return card
 
     def _draw(self, count: int) -> None:
-        """Draw the next ``count`` cards after the ones that are drawn (fewer when the rows run out).
-
-        Parameters
-        ----------
-        count : int
-            How many cards to add at the end of the window.
-        """
+        """Draw the next ``count`` cards after the ones that are drawn (fewer when the rows run out)."""
         stop = min(self._shown + count, len(self._visible))
         for index in range(self._shown, stop):
             card = self._make_card(index)
-            self._list_layout.insertWidget(self._list_layout.count() - 1, card)
+            self._list_layout.insertWidget(self._list_layout.count() - 2, card)      # before the lower blank and the stretch
             self._cards.append(card)
         self._shown = stop
 
@@ -1472,91 +1488,138 @@ class TransactionsPage(ReloadingPage):
             self._list_layout.insertWidget(1, card)
             self._cards.insert(0, card)
         self._lo = start
-        self._set_top()
 
-    def _set_top(self) -> None:
-        """Size the blank above the window so that every card is where it would be if all the rows above had a card."""
-        if self._lo <= 0:
-            self._top.setVisible(False)
-            return
+    # ── The blanks and the heights ───────────────────────────────────────────
+
+    def _record(self, row: int, height: int) -> None:
+        """Remember the measured height of a row, and with it the average that stands for the rows never measured."""
+        self._height_sum += height - self._heights.get(row, 0)
+        self._heights[row] = height
+        self._avg = self._height_sum / len(self._heights)
+
+    def _measure(self) -> None:
+        """Measure the cards. The hint is the height the layout gives a card, and it does not wait for the layout to run
+        (the geometry of a card that was just added is not up to date, so positions are worked out from the heights)."""
+        for card in self._cards:
+            self._record(card.index, card.sizeHint().height())
+
+    def _height_of(self, row: int) -> float:
+        """The height of a row: measured, or the average when it never had a card."""
+        return self._heights.get(row, self._avg)
+
+    def _room(self, first: int, stop: int) -> int:
+        """The height that the rows ``first`` to ``stop - 1`` take in the list when each is followed by the gap (the
+        first one is not preceded by it: the layout puts a gap before the blank)."""
+        if stop <= first:
+            return 0
         gap = self._list_layout.spacing()
-        self._top.setFixedHeight(sum(self._heights[i] for i in range(self._lo)) + gap * (self._lo - 1))
-        self._top.setVisible(True)
+        return int(round(sum(self._height_of(row) for row in range(first, stop)) + gap * (stop - first - 1)))
+
+    def _set_blanks(self) -> None:
+        """Size the two blanks so that every card is where it would be if every row had a card."""
+        self._top.setVisible(self._lo > 0)
+        if self._lo > 0:
+            self._top.setFixedHeight(self._room(0, self._lo))
+        rest = len(self._visible) > self._shown
+        self._bottom.setVisible(rest)
+        if rest:
+            self._bottom.setFixedHeight(self._room(self._shown, len(self._visible)))
+
+    def _row_at(self, y: int) -> int:
+        """The row that is at height ``y`` of the whole list, from the heights known and the average for the rest."""
+        gap = self._list_layout.spacing()
+        top = 0.0
+        for row in range(len(self._visible)):
+            top += self._height_of(row) + gap
+            if top > y:
+                return row
+        return len(self._visible) - 1
+
+    # ── The window ───────────────────────────────────────────────────────────
 
     def _drop(self, cards: list[TransactionCard]) -> None:
-        """Take cards out of the list for good (the rows keep their place by ``_heights`` or are drawn again)."""
+        """Take cards out of the list for good (their rows keep their room in a blank)."""
         for card in cards:
             self._list_layout.removeWidget(card)
             card.hide()
             card.setParent(None)
             card.deleteLater()
 
-    def _row_at(self, y: int) -> int:
-        """The row, among the ones above the window, that is at height ``y`` of the list (the first when ``y`` < 0)."""
-        gap = self._list_layout.spacing()
-        top = 0
-        for row in range(self._lo):
-            top += self._heights[row] + gap
-            if top > y:
-                return row
-        return max(0, self._lo - 1)
-
     def _rewindow(self, row: int) -> None:
-        """Put the window at ``row``: the cards of the window are dropped and the first batch from ``row`` is drawn."""
-        for card in self._cards:
-            self._heights[card.index] = card.height()
+        """Put the window at ``row``: the cards are dropped and the first batch from ``row`` is drawn."""
         self._drop(self._cards)
         self._cards = []
+        row = max(0, min(row, len(self._visible) - self._FIRST))
         self._lo = self._shown = row
-        self._set_top()
         self._draw(self._FIRST)
 
-    def _adjust_window(self) -> None:
-        """Keep cards where the user looks: more below when near the end, more above when near the top, a jump when the
-        view is in the blank, and none far from the view (so the list never grows heavy).
+    def _adjust_window(self, settled: bool = False) -> None:
+        """Keep cards where the user looks: more below or above when the view comes near an end of the window, none far
+        from the view (so the list never grows heavy), and a jump of the window when the view is in a blank.
 
-        One step is a few cards, and each step changes the scrollbar, which asks again: a long way is covered by many
-        short steps with the interface answering in between, not by one long freeze.
+        One step is a few cards, and each step changes the layout, which asks again: a long way is covered by many short
+        steps with the interface answering in between, not by one long freeze. While the handle is being dragged a
+        jump waits until it has stopped (``settled``), so a fast drag does not rebuild the window at every pixel.
+
+        Parameters
+        ----------
+        settled : bool
+            ``True`` when the drag has stopped (or there is none): a jump may happen now.
         """
-        if not self._cards:
+        host = self._list_layout.parentWidget()
+        if not self._cards or not host.isVisible():
             return
         bar = self._scroll.verticalScrollBar()
-        value, page = bar.value(), bar.pageStep()
+        self._measure()
+        view_top, page = bar.value(), bar.pageStep()
+        view_bottom = view_top + page
         ahead = max(600, int(page * 1.5))
-        blank = self._top.height() if self._lo > 0 else 0
-        host = self._list_layout.parentWidget()
+        gap = self._list_layout.spacing()
+        window_top = self._room(0, self._lo) + gap if self._lo > 0 else 0
+        window_bottom = window_top + self._room(self._lo, self._shown)
         host.setUpdatesEnabled(False)
         try:
-            if blank and value + page < blank:                     # the whole view is in the blank above the window
-                self._rewindow(self._row_at(max(0, value - ahead // 2)))
-            elif self._lo > 0 and value - blank <= ahead:          # near the top of the window, rows are above it
+            if view_bottom < window_top or view_top > window_bottom:           # the view is in a blank
+                if bar.isSliderDown() and not settled:
+                    self._settle.start()
+                    return
+                self._rewindow(self._row_at(max(0, view_top - ahead // 2)))
+            elif self._lo > 0 and view_top - ahead <= window_top:
                 self._draw_above(self._CHUNK)
-                self._trim_below(value + page + ahead)
-            elif self._shown < len(self._visible) and bar.maximum() - value <= ahead:
+                self._trim_below(view_bottom + ahead)
+            elif self._shown < len(self._visible) and view_bottom + ahead >= window_bottom:
                 self._draw(self._CHUNK)
-                self._trim_above(value - ahead)
+                self._trim_above(view_top - ahead)
+            self._set_blanks()
         finally:
             host.setUpdatesEnabled(True)
 
     def _trim_above(self, limit: int) -> None:
-        """Drop cards that end above ``limit`` while the window is bigger than ``_MAX_DRAWN`` (keeping their height)."""
+        """Drop cards that end above ``limit`` while the window is bigger than ``_MAX_DRAWN`` (their height is kept)."""
+        gap = self._list_layout.spacing()
+        bottom = self._room(0, self._lo) + gap if self._lo > 0 else 0       # the top of the window
         gone = 0
         while len(self._cards) - gone > self._MAX_DRAWN:
-            card = self._cards[gone]
-            if card.y() + card.height() >= limit:
+            bottom += self._height_of(self._cards[gone].index)
+            if bottom >= limit:
                 break
-            self._heights[card.index] = card.height()
+            bottom += gap
             gone += 1
         if gone:
             self._drop(self._cards[:gone])
             del self._cards[:gone]
             self._lo += gone
-            self._set_top()
 
     def _trim_below(self, limit: int) -> None:
         """Drop cards that start below ``limit`` while the window is bigger than ``_MAX_DRAWN`` (they are drawn again)."""
+        gap = self._list_layout.spacing()
+        top = (self._room(0, self._lo) + gap if self._lo > 0 else 0) + self._room(self._lo, self._shown)   # the window's end
         gone = 0
-        while len(self._cards) - gone > self._MAX_DRAWN and self._cards[-1 - gone].y() > limit:
+        while len(self._cards) - gone > self._MAX_DRAWN:
+            top -= self._height_of(self._cards[-1 - gone].index)
+            if top <= limit:
+                break
+            top -= gap
             gone += 1
         if gone:
             self._drop(self._cards[-gone:])
@@ -1570,6 +1633,11 @@ class TransactionsPage(ReloadingPage):
     @pyqtSlot(int, int)
     def _on_scroll_range(self, _low: int, _high: int) -> None:
         self._adjust_window()
+
+    @pyqtSlot()
+    def _on_settled(self) -> None:
+        """The drag of the handle stopped (or ended): the window may move to the view."""
+        self._adjust_window(settled=True)
 
     # =========================================================================
     # Selection

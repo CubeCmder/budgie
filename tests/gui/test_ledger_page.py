@@ -487,9 +487,10 @@ class TestTheListIsAWindow(GuiCase):
     def test_the_blank_above_has_the_height_of_the_rows_that_lost_their_card(self):
         self.to_the_end()
         gap = self.list._list_layout.spacing()
-        heights = self.list._heights
-        self.assertEqual(set(range(self.list._lo)), set(heights))                         # every dropped row was measured
-        self.assertEqual(sum(heights.values()) + gap * (self.list._lo - 1), self.list._top.height())
+        rows = range(self.list._lo)
+        self.assertEqual(round(sum(self.list._height_of(row) for row in rows) + gap * (self.list._lo - 1)),
+                         self.list._top.height())
+        self.assertGreater(self.list._top.height(), 0)
 
     def test_a_row_is_where_it_was_when_it_comes_back(self):
         row = 40
@@ -545,7 +546,7 @@ class TestTheListIsAWindow(GuiCase):
         self.settle()
         cards = self.list._cards
         self.assertEqual(0, self.list._lo)
-        self.assertEqual({}, self.list._heights)
+        self.assertLess(max(self.list._heights), self.list._FIRST + 3 * self.list._CHUNK)      # none left from the old list
         self.assertGreaterEqual(len(cards), self.list._FIRST)
         self.assertLess(len(cards), self.ROWS - 4)
         self.assertEqual(list(range(len(cards))), [card.index for card in cards])
@@ -561,3 +562,40 @@ class TestTheListIsAWindow(GuiCase):
         self.settle(20)
         self.assertGreater(len(self.list._cards), self.list._FIRST)
         self.assertViewCovered()
+
+    # ── The scrollbar stands for the whole list ──────────────────────────────
+
+    def handle(self):
+        """The size of the handle as a share of the track."""
+        return self.bar.pageStep() / (self.bar.maximum() + self.bar.pageStep())
+
+    def test_the_range_and_the_handle_do_not_change_as_the_user_scrolls(self):
+        start_range, start_handle = self.bar.maximum(), self.handle()
+        seen = []
+        for _ in range(60):
+            self.scroll_to(self.bar.value() + 250, 3)
+            seen.append((self.bar.maximum(), self.handle()))
+        for maximum, handle in seen:
+            self.assertAlmostEqual(start_range, maximum, delta=start_range * 0.03)
+            self.assertAlmostEqual(start_handle, handle, delta=start_handle * 0.05)
+
+    def test_dragging_the_handle_near_the_end_does_not_move_it(self):
+        start_range = self.bar.maximum()
+        for share in (0.5, 0.8, 0.9, 0.95, 0.99, 1.0, 0.97, 0.9):
+            wanted = int(start_range * share)
+            self.scroll_to(wanted, 40)
+            self.assertAlmostEqual(wanted, self.bar.value(), delta=3, msg=f"at {share}")
+            self.assertAlmostEqual(start_range, self.bar.maximum(), delta=start_range * 0.03, msg=f"at {share}")
+            self.assertViewCovered()
+
+    def test_a_fast_drag_waits_for_the_handle_to_stop_before_it_moves_the_window(self):
+        window = (self.list._lo, len(self.list._cards))
+        self.bar.setSliderDown(True)
+        for share in (0.2, 0.4, 0.6, 0.8, 0.95):                                          # a quick motion
+            self.bar.setValue(int(self.bar.maximum() * share))
+        self.assertEqual(window, (self.list._lo, len(self.list._cards)))                  # nothing was rebuilt on the way
+        self.bar.setSliderDown(False)                                                      # released
+        self.assertGreater(self.list._lo, 0)
+        self.settle(40)
+        self.assertViewCovered()
+        self.assertAlmostEqual(int(self.bar.maximum() * 0.95), self.bar.value(), delta=3)
