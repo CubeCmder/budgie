@@ -584,7 +584,7 @@ class FilterPanel(QFrame):
             lbl.setProperty("role", "filter-section")
             layout.addWidget(lbl)
 
-        # The menu of the kept filters; the page shows it on a button (see ``make_saved_button``)
+        # The menu of the kept filters, opened by the button at the bottom of the panel
         self._saved_menu = ShadowLessQMenu(self)
         self._saved_menu.aboutToShow.connect(self._fill_saved_menu)
 
@@ -676,6 +676,14 @@ class FilterPanel(QFrame):
         reset.setCursor(Qt.PointingHandCursor)
         reset.clicked.connect(self.reset)
         layout.addWidget(reset, alignment=Qt.AlignLeft)
+
+        self._saved_button = QToolButton()
+        self._saved_button.setText("Saved filters")
+        self._saved_button.setPopupMode(QToolButton.InstantPopup)
+        self._saved_button.setCursor(Qt.PointingHandCursor)
+        self._saved_button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._saved_button.setMenu(self._saved_menu)
+        layout.addWidget(self._saved_button)
         layout.addStretch()
 
         self._date_span: Optional[tuple[QDate, QDate]] = None
@@ -814,20 +822,6 @@ class FilterPanel(QFrame):
         self.applied.emit()
 
     # ── Kept filters ─────────────────────────────────────────────────────────
-
-    def make_saved_button(self) -> QToolButton:
-        """A button for the topbar of the page: a save icon and an arrow, and a click opens the menu of the kept filters."""
-        app = BudgieApp.instance()
-        button = QToolButton()
-        button.setProperty("role", "tool")
-        button.setProperty("dropdown", True)      # shows the arrow of the menu (see the stylesheet)
-        button.setIcon(painted_icon("save", app.palette.text_muted))
-        button.setIconSize(QSize(app.sizing.icon_sm, app.sizing.icon_sm))
-        button.setPopupMode(QToolButton.InstantPopup)
-        button.setMenu(self._saved_menu)
-        button.setCursor(Qt.PointingHandCursor)
-        button.setToolTip("Saved filters")
-        return button
 
     def universe(self) -> saved_filter.Universe:
         """What this panel can pick from, as the ledger is now (see ``saved_filter``)."""
@@ -1217,7 +1211,6 @@ class TransactionsPage(ReloadingPage):
         self._filter_toggle.setToolTip("Toggle filter panel")
         self._filter_toggle.toggled.connect(self._toggle_panel)
         topbar.addWidget(self._filter_toggle, alignment=Qt.AlignTop)
-        topbar.addWidget(self._panel.make_saved_button(), alignment=Qt.AlignTop)
 
         title_box = QVBoxLayout()
         title_box.setSpacing(2)

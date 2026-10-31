@@ -1203,7 +1203,6 @@ class DashboardPage(ReloadingPage):
         self._filter_toggle.setToolTip("Toggle filter panel")
         self._filter_toggle.toggled.connect(self._toggle_panel)
         topbar.addWidget(self._filter_toggle, alignment=Qt.AlignTop)
-        topbar.addWidget(self._panel.make_saved_button(), alignment=Qt.AlignTop)
 
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
