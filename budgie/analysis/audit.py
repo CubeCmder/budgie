@@ -276,10 +276,11 @@ def find_repeated_runs(entries: Iterable[Entry], min_descriptions: int = MIN_RUN
         biggest = max(len(copies) for copies in lines.values())
         for prime in _primes_up_to(biggest):
             current: list[tuple[date, Decimal, str]] = []
-            for day in [*sorted(days), None]:                     # ``None`` closes the last run
-                fits = [] if day is None else sorted(
-                    (day, amount, text) for amount, text in days[day]
-                    if (day, amount, text) not in claimed and len(lines[(day, amount, text)]) > 1 and len(lines[(day, amount, text)]) % prime == 0)
+            for when in [*sorted(days), None]:                    # ``None`` closes the last run
+                fits = [] if when is None else sorted(
+                    (when, amount, text) for amount, text in days[when]
+                    if (when, amount, text) not in claimed and len(lines[(when, amount, text)]) > 1
+                    and len(lines[(when, amount, text)]) % prime == 0)
                 if fits:
                     current.extend(fits)
                     continue
