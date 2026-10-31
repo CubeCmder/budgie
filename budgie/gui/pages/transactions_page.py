@@ -10,7 +10,7 @@ sort/density icon toggles), and the scrollable card list.
 """
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from datetime import date, datetime
 from decimal import Decimal
@@ -1126,6 +1126,28 @@ class TransactionEditor(QDialog):
 
 # ── Page ───────────────────────────────────────────────────────────────────────
 
+@dataclass
+class _Anchor:
+    """Where the user was in the list, so that a rebuild can bring the user back to the same transactions.
+
+    Attributes
+    ----------
+    ids : list
+        The ids of the rows, in the order the list had.
+    row : int
+        The row at the top of the view.
+    offset : int
+        How far into that row the view starts, in pixels.
+    heights : dict
+        The measured height of the rows that were measured, by row id (the rows keep their height after an edit).
+    """
+
+    ids: list
+    row: int
+    offset: int
+    heights: dict
+
+
 class TransactionsPage(ReloadingPage):
     """
     The transactions working view (§2 of the design spec).
@@ -1180,6 +1202,8 @@ class TransactionsPage(ReloadingPage):
         self._settle.setSingleShot(True)
         self._settle.setInterval(self._SETTLE_MS)
         self._settle.timeout.connect(self._on_settled)
+        self._pending_value: Optional[int] = None     # where to put the scrollbar once the layout has its new range
+        self._top_next = False                        # the next rebuild starts from the top (another project)
         self._cards: list[TransactionCard] = []
         self._selected_ids: set[TransactionId] = set()
         self._anchor_index: Optional[int] = None
@@ -1351,6 +1375,7 @@ class TransactionsPage(ReloadingPage):
     def _on_project_changed(self, session) -> None:
         self._selected_ids.clear()
         self._anchor_index = None
+        self._top_next = True
         self._request_reload()
 
     @pyqtSlot()
@@ -1366,7 +1391,8 @@ class TransactionsPage(ReloadingPage):
         self._panel.set_data(self._all_rows, persons, groups, list(self._state.accounts.values()) if self._state else [],
                               list(self._state.groups.values()) if self._state else [])
         self._panel.blockSignals(False)
-        self._apply()
+        keep, self._top_next = not self._top_next, False
+        self._apply(keep_position=keep)
 
     # =========================================================================
     # Filtering / sorting / list build
@@ -1392,8 +1418,16 @@ class TransactionsPage(ReloadingPage):
             ))
         return rows
 
-    def _apply(self) -> None:
-        """Re-filter, re-sort, and rebuild the visible card list."""
+    def _apply(self, keep_position: bool = True) -> None:
+        """Re-filter, re-sort, and rebuild the visible card list.
+
+        Parameters
+        ----------
+        keep_position : bool
+            ``True`` (default) brings the view back to the transactions it showed (an edit, a change of the filter);
+            ``False`` starts from the top (a new sort, a drill, another project).
+        """
+        anchor = self._anchor() if keep_position else None
         scope = scope_of(self._panel.state())
         if self._drill is not None:
             scope = scope.and_(*drill_criteria(self._drill, self._panel.leaf_keys))
@@ -1407,28 +1441,60 @@ class TransactionsPage(ReloadingPage):
 
         need_review = sum(1 for r in self._visible if r.needs_review)
         self._count_lbl.setText(f"{need_review} need review" if need_review else "")     # the set line has the count
-        self._rebuild_cards()
+        self._rebuild_cards(anchor)
 
-    def _rebuild_cards(self) -> None:
+    def _anchor(self) -> Optional[_Anchor]:
+        """Where the view is now, as the transaction at its top and how far into it (``None`` for an empty list)."""
+        if not self._visible or not self._cards:
+            return None
+        value = self._scroll.verticalScrollBar().value()
+        row = min(self._row_at(value), len(self._visible) - 1)
+        gap = self._list_layout.spacing()
+        top = self._room(0, row) + (gap if row > 0 else 0)
+        return _Anchor([r.id for r in self._visible], row, max(0, value - top),
+                       {self._visible[i].id: h for i, h in self._heights.items() if i < len(self._visible)})
+
+    def _rebuild_cards(self, anchor: Optional[_Anchor] = None, keep_heights: bool = True) -> None:
+        """Rebuild the cards from the rows that are visible.
+
+        Parameters
+        ----------
+        anchor : _Anchor, optional
+            Where the user was. The view comes back to the same transaction, or when it is gone to the next one that is
+            left (else the one before it). Without it the list starts from the top.
+        keep_heights : bool
+            Whether the measured heights of the rows that remain are still true (not after a change of density).
+        """
         host = self._list_layout.parentWidget()
         host.setUpdatesEnabled(False)       # no half-built list is painted
         try:
-            self._fill_cards()
+            self._fill_cards(anchor, keep_heights)
         finally:
             host.setUpdatesEnabled(True)
 
-    def _fill_cards(self) -> None:
-        """Replace the cards of the list by the first batch of the rows that are visible (from the top: the scrollbar
-        stands for the whole list, so the old position would still be valid and show rows from the middle)."""
+    @staticmethod
+    def _surviving_row(anchor: _Anchor, row_of: dict) -> Optional[int]:
+        """The new row of the anchor's transaction, else of the next one that is still listed, else of the one before."""
+        for ids in (anchor.ids[anchor.row:], reversed(anchor.ids[:anchor.row])):
+            for entry_id in ids:
+                if entry_id in row_of:
+                    return int(row_of[entry_id])
+        return None
+
+    def _fill_cards(self, anchor: Optional[_Anchor] = None, keep_heights: bool = True) -> None:
+        """Replace the cards of the list by the ones of the rows that are visible, around the anchor (else from the top)."""
         bar = self._scroll.verticalScrollBar()
-        bar.blockSignals(True)
-        bar.setValue(0)
-        bar.blockSignals(False)
         clear_layout(self._list_layout)
         self._cards = []
         self._shown = self._lo = 0
         self._heights = {}
         self._height_sum = 0
+        self._pending_value = None
+        row_of = {r.id: i for i, r in enumerate(self._visible)}
+        if anchor is not None and keep_heights:
+            for entry_id, height in anchor.heights.items():
+                if entry_id in row_of:
+                    self._record(row_of[entry_id], height)
 
         self._show_account = len({r.account.id for r in self._all_rows}) > 1
         self._list_layout.setSpacing(3 if self._compact else 6)
@@ -1454,9 +1520,36 @@ class TransactionsPage(ReloadingPage):
         self._bottom.setVisible(False)
         self._list_layout.addWidget(self._bottom)
         self._list_layout.addStretch()          # last: the cards go in between the blanks
+
+        if not self._heights:                   # nothing measured: guess from a card of this density
+            probe = self._make_card(0)
+            self._avg = float(max(24, probe.sizeHint().height()))
+            probe.deleteLater()
+
+        target = None                           # where the scrollbar goes: the anchor's row, or the top
+        row = None if anchor is None else self._surviving_row(anchor, row_of)
+        if row is not None:
+            gap = self._list_layout.spacing()
+            offset = anchor.offset if anchor.ids[anchor.row] in row_of else 0       # only if it is still the same row
+            target = self._room(0, row) + (gap if row > 0 else 0) + offset
+            start = self._row_at(max(0, target - max(600, int(bar.pageStep() * 1.5)) // 2))
+            self._lo = self._shown = max(0, min(start, len(self._visible) - self._FIRST))
         self._draw(self._FIRST)
-        self._avg = float(max(24, self._cards[0].sizeHint().height()))     # until the cards are laid out and measured
         self._set_blanks()
+        bar.blockSignals(True)
+        bar.setValue(0 if target is None else target)
+        bar.blockSignals(False)
+        if target is not None:
+            self._pending_value = target        # the layout has not run: the range may still be the old one
+            QTimer.singleShot(0, self._restore_scroll)
+
+    @pyqtSlot()
+    def _restore_scroll(self) -> None:
+        """Put the scrollbar where the rebuild wanted it, now that the layout has the range of the new list."""
+        if self._pending_value is not None:
+            bar = self._scroll.verticalScrollBar()
+            bar.setValue(min(self._pending_value, bar.maximum()))
+            self._pending_value = None
 
     def _make_card(self, index: int) -> TransactionCard:
         """The card of one visible row."""
@@ -1981,7 +2074,7 @@ class TransactionsPage(ReloadingPage):
     def _begin_drill(self, drill: Drill, label: str) -> None:
         self._drill, self._drill_label = drill, label
         self._show_drill_bar(True)
-        self._apply()
+        self._apply(keep_position=False)
 
     def end_drill(self) -> None:
         """Show the filter alone again (nothing happens when there is no drill)."""
@@ -1989,7 +2082,7 @@ class TransactionsPage(ReloadingPage):
             return
         self._drill, self._drill_label = None, ""
         self._show_drill_bar(False)
-        self._apply()
+        self._apply(keep_position=False)
 
     def _show_drill_bar(self, drilled: bool) -> None:
         """The way back and the drill's name instead of the tabs, or the other way round."""
@@ -2009,11 +2102,11 @@ class TransactionsPage(ReloadingPage):
 
     def _set_sort(self, key: str) -> None:
         self._sort_key = key
-        self._apply()
+        self._apply(keep_position=False)
 
     def _set_compact(self, compact: bool) -> None:
         self._compact = compact
-        self._rebuild_cards()
+        self._rebuild_cards(self._anchor(), keep_heights=False)      # the cards change height, the transaction stays
 
     def _toggle_panel(self, visible: bool) -> None:
         """Slide + fade the filter panel in or out."""

@@ -540,16 +540,91 @@ class TestTheListIsAWindow(GuiCase):
         self.assertTrue(shown)
         self.assertLess(shown[0].index, self.list._lo + 30)
 
-    def test_a_new_filter_starts_again_from_the_first_batch(self):
-        self.to_the_end()
-        self.list._panel._search.setText("shop")
-        self.settle()
-        cards = self.list._cards
-        self.assertEqual(0, self.list._lo)
-        self.assertLess(max(self.list._heights), self.list._FIRST + 3 * self.list._CHUNK)      # none left from the old list
-        self.assertGreaterEqual(len(cards), self.list._FIRST)
-        self.assertLess(len(cards), self.ROWS - 4)
-        self.assertEqual(list(range(len(cards))), [card.index for card in cards])
+    # ── The view stays where it was ──────────────────────────────────────────
+
+    def top_entry(self):
+        """The transaction at the top of the view, and how far into its card the view starts."""
+        value = self.bar.value()
+        card = next(card for card in self.list._cards if card.y() + card.height() > value)
+        return card.entry.id, value - card.y()
+
+    def scroll_into_the_list(self, rows=120):
+        """Scroll down, a little at a time, until the view is about ``rows`` rows from the top."""
+        for _ in range(200):
+            self.scroll_to(self.bar.value() + 250, 3)
+            if self.list._cards and self.list._cards[0].index + len(self.list._cards) // 2 >= rows:
+                break
+        self.settle(10)
+
+    def test_an_edit_keeps_the_view_where_it_was(self):
+        self.scroll_into_the_list()
+        before = self.top_entry()
+        value = self.bar.value()
+        far = self.list._visible[-1].txn                                                  # edit a row nowhere near the view
+        from dataclasses import replace
+        self.projects.apply(lambda s: s.with_transactions([replace(far, description="EDITED")]), "Edit")
+        self.settle(20)
+        self.assertEqual(before[0], self.top_entry()[0])
+        self.assertAlmostEqual(before[1], self.top_entry()[1], delta=3)
+        self.assertAlmostEqual(value, self.bar.value(), delta=3)
+
+    def test_editing_the_row_at_the_top_of_the_view_keeps_it_there_too(self):
+        self.scroll_into_the_list()
+        entry_id, offset = self.top_entry()
+        from dataclasses import replace
+        txn = self.projects.state.transactions[entry_id]
+        self.projects.apply(lambda s: s.with_transactions([replace(txn, description="EDITED TOP")]), "Edit")
+        self.settle(20)
+        self.assertEqual(entry_id, self.top_entry()[0])
+        self.assertAlmostEqual(offset, self.top_entry()[1], delta=3)
+
+    def test_a_change_of_the_filter_keeps_the_transaction_at_the_top_of_the_view(self):
+        self.scroll_into_the_list()
+        entry_id, offset = self.top_entry()
+        self.list._panel._search.setText("shop")                                          # the transaction still matches
+        self.settle(20)
+        self.assertEqual(entry_id, self.top_entry()[0])
+        self.assertAlmostEqual(offset, self.top_entry()[1], delta=3)
+
+    def test_when_the_transaction_is_filtered_out_the_view_goes_to_the_next_one_that_is_left(self):
+        self.scroll_into_the_list()
+        order = [e.id for e in self.list._visible]
+        entry_id, _ = self.top_entry()
+        anchor_text = self.list._visible[order.index(entry_id)].txn.description          # "SHOP 123"
+        text = next(t for t in ("shop 0", "shop 1", "shop 2") if not anchor_text.lower().startswith(t))
+        self.list._panel._search.setText(text)                                           # about a third of the rows, not the anchor
+        self.settle(20)
+        survivors = [e.id for e in self.list._visible]
+        self.assertNotIn(entry_id, survivors)
+        expected = next(i for i in order[order.index(entry_id):] if i in survivors)
+        self.assertGreater(survivors.index(expected), 5)                                  # so that the view is not just at the top
+        self.assertLess(survivors.index(expected), len(survivors) - 20)                   # nor clamped at the end
+        self.assertEqual(expected, self.top_entry()[0])
+
+    def test_a_filter_that_leaves_less_than_a_screen_shows_it_from_the_top(self):
+        self.scroll_into_the_list()
+        self.list._panel._search.setText("shop 001")
+        self.settle(20)
+        self.assertEqual(0, self.bar.value())
+        self.assertGreaterEqual(len(self.list._cards), 1)
+
+    def test_a_new_sort_a_drill_and_another_project_start_from_the_top(self):
+        for change in (lambda: self.list._set_sort("date_asc"),
+                       lambda: self.list._begin_drill(__import__('budgie.gui.logic.drill', fromlist=['Drill']).Drill(first=date(2026, 2, 1), last=date(2026, 2, 28)), "Feb"),
+                       lambda: (self.list.end_drill(), self.list._on_project_changed(None))):
+            self.scroll_into_the_list()
+            self.assertGreater(self.bar.value(), 0)
+            change()
+            self.settle(20)
+            self.assertEqual(0, self.bar.value())
+            self.assertEqual(0, self.list._lo)
+
+    def test_a_change_of_density_keeps_the_transaction_at_the_top_of_the_view(self):
+        self.scroll_into_the_list()
+        entry_id = self.top_entry()[0]
+        self.list._set_compact(True)
+        self.settle(20)
+        self.assertEqual(entry_id, self.top_entry()[0])
 
     def test_a_card_that_is_drawn_later_shows_that_it_is_selected(self):
         self.list._selected_ids = {e.id for e in self.list._visible}                      # "Select All"
