@@ -225,11 +225,10 @@ class TestTransactionsPage(GuiCase):
         self.assertIn(entry.id, self.projects.state.categorizations)
         self.assertEqual("IGA EXTRA FOODS", self.projects.state.transactions[entry.id].description)
 
-    def test_a_large_list_is_drawn_in_pages(self):
+    def test_a_short_list_is_drawn_whole(self):
         self.seed()
         page = self.page("Transactions")
         self.assertEqual(4, len(page._cards))
-        self.assertLess(page._PAGE, 10_000)
 
 
 class TestCategoriesPage(GuiCase):

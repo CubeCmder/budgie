@@ -1136,7 +1136,10 @@ class TransactionsPage(ReloadingPage):
 
     backRequested = pyqtSignal()      # the user left a drill (the Return button)
 
-    _PAGE = 300   # cards drawn at a time; the rest is behind "Show more" (a card is a whole widget tree)
+    # A card is a whole widget tree (about 2.5 ms to build and lay out), so the list draws a few at a time: the first
+    # batch when it is built, then one more each time the scrollbar comes near the end of what is drawn.
+    _FIRST = 30
+    _BATCH = 20
 
     _SORTS = [
         ("date_desc",   "Date (newest first)"),
@@ -1158,7 +1161,8 @@ class TransactionsPage(ReloadingPage):
         self._state: Optional[LedgerState] = None
         self._all_rows: list[Entry] = []
         self._visible: list[Entry] = []
-        self._shown = self._PAGE      # how many of the visible rows are drawn as cards
+        self._shown = 0               # how many of the visible rows are drawn as cards
+        self._show_account = False
         self._cards: list[TransactionCard] = []
         self._selected_ids: set[TransactionId] = set()
         self._anchor_index: Optional[int] = None
@@ -1313,6 +1317,9 @@ class TransactionsPage(ReloadingPage):
         self._list_layout.setSpacing(6)
         scroll.setWidget(list_widget)
         column.addWidget(scroll, stretch=1)
+        self._scroll = scroll
+        scroll.verticalScrollBar().valueChanged.connect(self._on_scrolled)
+        scroll.verticalScrollBar().rangeChanged.connect(self._on_scroll_range)     # the layout settles after a draw
 
         app.projects.projectChanged.connect(self._on_project_changed)
         app.projects.stateChanged.connect(self._request_reload)
@@ -1379,7 +1386,6 @@ class TransactionsPage(ReloadingPage):
         # Drop selections that fell out of view.
         visible_ids = {r.id for r in self._visible}
         self._selected_ids &= visible_ids
-        self._shown = self._PAGE
 
         need_review = sum(1 for r in self._visible if r.needs_review)
         self._count_lbl.setText(f"{need_review} need review" if need_review else "")     # the set line has the count
@@ -1394,11 +1400,12 @@ class TransactionsPage(ReloadingPage):
             host.setUpdatesEnabled(True)
 
     def _fill_cards(self) -> None:
-        """Replace the cards of the list by the ones of the rows that are visible."""
+        """Replace the cards of the list by the first batch of the rows that are visible."""
         clear_layout(self._list_layout)
         self._cards = []
+        self._shown = 0
 
-        show_account = len({r.account.id for r in self._all_rows}) > 1
+        self._show_account = len({r.account.id for r in self._all_rows}) > 1
         self._list_layout.setSpacing(3 if self._compact else 6)
 
         if not self._visible:
@@ -1415,7 +1422,21 @@ class TransactionsPage(ReloadingPage):
             self._list_layout.addStretch()
             return
 
-        for index, entry in enumerate(self._visible[:self._shown]):
+        self._list_layout.addStretch()          # always the last item: the cards go in before it
+        self._draw(self._FIRST)
+
+    def _draw(self, count: int) -> None:
+        """Draw the next ``count`` cards of the visible rows (fewer when the rows run out).
+
+        Parameters
+        ----------
+        count : int
+            How many cards to add after the ones that are drawn.
+        """
+        show_account = self._show_account
+        stop = min(self._shown + count, len(self._visible))
+        for index in range(self._shown, stop):
+            entry = self._visible[index]
             card = TransactionCard(entry, compact=self._compact, show_account=show_account)
             card.index = index
             card.pressed.connect(self._on_card_pressed)
@@ -1424,21 +1445,35 @@ class TransactionsPage(ReloadingPage):
             card.categorizeRequested.connect(self._on_card_categorize)
             if entry.id in self._selected_ids:
                 card.set_selected(True)
-            self._list_layout.addWidget(card)
+            self._list_layout.insertWidget(self._list_layout.count() - 1, card)
             self._cards.append(card)
-        if len(self._visible) > self._shown:
-            more = QPushButton(f"Show {min(self._PAGE, len(self._visible) - self._shown)} more"
-                               f"  ({len(self._visible) - self._shown} not shown)")
-            more.setProperty("role", "ghost")
-            more.setCursor(Qt.PointingHandCursor)
-            more.clicked.connect(self._show_more)
-            self._list_layout.addWidget(more, alignment=Qt.AlignHCenter)
-        self._list_layout.addStretch()
+        self._shown = stop
 
-    def _show_more(self) -> None:
-        """Draw the next page of cards."""
-        self._shown += self._PAGE
-        self._rebuild_cards()
+    def _near_the_end(self) -> bool:
+        """Whether there are rows left to draw and the scrollbar is within about a screen and a half of the last card."""
+        if self._shown >= len(self._visible):
+            return False
+        bar = self._scroll.verticalScrollBar()
+        return bar.maximum() - bar.value() <= max(600, int(bar.pageStep() * 1.5))
+
+    def _draw_more_if_needed(self) -> None:
+        """Add a batch when the user comes near the end. A page that is too short to scroll fills up batch by batch,
+        because each batch changes the range of the scrollbar, which asks again."""
+        if self._near_the_end():
+            host = self._list_layout.parentWidget()
+            host.setUpdatesEnabled(False)
+            try:
+                self._draw(self._BATCH)
+            finally:
+                host.setUpdatesEnabled(True)
+
+    @pyqtSlot(int)
+    def _on_scrolled(self, _value: int) -> None:
+        self._draw_more_if_needed()
+
+    @pyqtSlot(int, int)
+    def _on_scroll_range(self, _low: int, _high: int) -> None:
+        self._draw_more_if_needed()
 
     # =========================================================================
     # Selection

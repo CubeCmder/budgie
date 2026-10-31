@@ -415,3 +415,79 @@ class TestAPageDoesNotPauseItself(GuiCase):
         for page in pages:
             page._reload()
         self.assertEqual([], calls)
+
+
+@pytest.mark.integration
+class TestTheListIsDrawnInBatches(GuiCase):
+    """A card costs a few milliseconds, so the list draws the first batch, and one more each time the user nears the end."""
+
+    ROWS = 100
+
+    def setUp(self):
+        super().setUp()
+        from budgie.gui.widgets.lazy import ReloadingPage
+        ReloadingPage.lazy = True
+        self.seed()
+        account = self.account
+        extra = [TransactionRecord(uuid4(), account.id, as_utc(datetime(2026, 2, 1 + i % 27)), Decimal(f"-{i + 1}"), f"SHOP {i:03d}")
+                 for i in range(self.ROWS - 4)]
+        self.projects.apply(lambda s: s.with_transactions(extra), "Many")
+        self.ledger = self.page("Ledger")
+        self.page_ = self.ledger.transactions
+        self.window.resize(1200, 800)
+        self.window.show()
+        self.ledger.show_view("transactions")
+        flush()
+
+    def settle(self):
+        for _ in range(4):
+            flush()
+
+    def test_only_the_first_batch_is_drawn_at_first(self):
+        self.assertEqual(self.ROWS, len(self.page_._visible))
+        self.assertGreaterEqual(len(self.page_._cards), self.page_._FIRST)
+        self.assertLess(len(self.page_._cards), self.ROWS)
+
+    def test_scrolling_to_the_end_draws_more_until_everything_is_there(self):
+        bar = self.page_._scroll.verticalScrollBar()
+        drawn = [len(self.page_._cards)]
+        for _ in range(30):
+            bar.setValue(bar.maximum())
+            self.settle()
+            drawn.append(len(self.page_._cards))
+            if drawn[-1] == self.ROWS:
+                break
+        self.assertEqual(self.ROWS, drawn[-1])
+        self.assertTrue(all(b >= a for a, b in zip(drawn, drawn[1:])))
+        self.assertEqual(list(range(self.ROWS)), [card.index for card in self.page_._cards])      # in order, none twice
+        self.assertEqual([e.id for e in self.page_._visible], [card.entry.id for card in self.page_._cards])
+
+    def test_a_new_filter_starts_again_from_the_first_batch(self):
+        bar = self.page_._scroll.verticalScrollBar()
+        for _ in range(3):
+            bar.setValue(bar.maximum())
+            self.settle()
+        self.assertGreater(len(self.page_._cards), self.page_._FIRST + self.page_._BATCH)
+        self.page_._panel._search.setText("shop")
+        self.settle()
+        cards = self.page_._cards
+        self.assertGreaterEqual(len(cards), self.page_._FIRST)
+        self.assertLessEqual(len(cards), self.page_._FIRST + 2 * self.page_._BATCH)
+        self.assertLess(len(cards), self.ROWS - 4)
+        self.assertEqual(list(range(len(cards))), [card.index for card in cards])          # from the first row again
+
+    def test_a_card_that_is_drawn_later_shows_that_it_is_selected(self):
+        self.page_._selected_ids = {e.id for e in self.page_._visible}        # "Select All"
+        self.page_._sync_selection_visuals()
+        bar = self.page_._scroll.verticalScrollBar()
+        for _ in range(30):
+            bar.setValue(bar.maximum())
+            self.settle()
+            if len(self.page_._cards) == self.ROWS:
+                break
+        self.assertTrue(all(card.property("selected") == "true" for card in self.page_._cards))
+
+    def test_a_list_that_is_too_short_to_scroll_still_fills_the_screen(self):
+        self.window.resize(1200, 2400)                                          # more room than one batch fills
+        self.settle()
+        self.assertGreater(len(self.page_._cards), self.page_._FIRST)
