@@ -34,6 +34,15 @@ class TestPanelSlide(GuiCase):
         self.assertEqual(FilterPanel.WIDTH, panel.width() if panel.isVisible() else panel.maximumWidth())
         self.assertEqual(1.0, panel._fx.opacity())
 
+    def test_the_slide_runs_to_the_full_width_or_to_nothing(self):
+        panel = FilterPanel()
+        panel.slide_to(False)
+        self.assertEqual(0, panel._slide.animationAt(0).endValue())
+        self.wait_for_slide(panel)
+        panel.slide_to(True)
+        self.assertEqual(FilterPanel.WIDTH, panel._slide.animationAt(0).endValue())
+        self.assertEqual(1.0, panel._slide.animationAt(1).endValue())
+
     def test_a_second_toggle_during_the_slide_stops_the_first(self):
         panel = FilterPanel()
         panel.slide_to(False)
