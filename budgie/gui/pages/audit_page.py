@@ -30,10 +30,13 @@ from PyQt5.QtWidgets import (
 
 from budgie.analysis.audit import (
     DuplicatePair,
+    RepeatedRun,
     TransferMatch,
     find_duplicate_pairs,
+    find_repeated_runs,
     match_transfers,
     remove_copies,
+    remove_surplus,
 )
 from budgie.analysis.entries import Entry, build_entries
 from budgie.ledger.accounts import account_labels
@@ -46,6 +49,7 @@ from budgie.ledger.ids import AccountId
 from budgie.ledger.state import LedgerState
 
 DUPLICATES = "duplicates"
+REPEATS = "repeats"
 TRANSFERS = "transfers"
 
 
@@ -80,9 +84,9 @@ def _cents(amount: object) -> str:
     return f"{'-' if value < 0 else '+'}${abs(value):,.2f}"
 
 
-def _plural(count: int, word: str) -> str:
-    """``1 line``, ``2 lines``."""
-    return f"{count} {word}{'s' * (count != 1)}"
+def _plural(count: int, word: str, many: str = "") -> str:
+    """``1 line``, ``2 lines``; ``many`` is the plural when it is not the word with an s (``copy``, ``copies``)."""
+    return f"{count} {word if count == 1 else many or word + 's'}"
 
 
 class _CheckItem(QFrame):
@@ -142,6 +146,7 @@ class AuditPage(ReloadingPage):
         self._state: Optional[LedgerState] = None
         self._selected = DUPLICATES
         self._pairs: list[DuplicatePair] = []
+        self._runs: list[RepeatedRun] = []
         self._transfers: Optional[TransferMatch] = None
         self._keep: dict[frozenset[AccountId], AccountId] = {}      # the account the user keeps, by set of accounts
         self._checks: list[_Check] = []
@@ -206,12 +211,13 @@ class AuditPage(ReloadingPage):
         """Run the checks on the open project's ledger and redraw the list and the detail."""
         self._state = BudgieApp.instance().projects.state
         if self._state is None:
-            self._pairs, self._transfers, self._checks = [], None, []
+            self._pairs, self._runs, self._transfers, self._checks = [], [], None, []
             self._subtitle.setText("No project open")
         else:
             entries = build_entries(self._state)
             self._names = self._name_accounts(self._state)
             self._pairs = find_duplicate_pairs(entries)
+            self._runs = find_repeated_runs(entries)
             self._transfers = match_transfers(entries)
             self._checks = self._make_checks()
             problems = sum(1 for c in self._checks if c.count)
@@ -223,10 +229,14 @@ class AuditPage(ReloadingPage):
     def _make_checks(self) -> list[_Check]:
         """The list of checks with what each found."""
         lines = sum(len(pair.lines) for pair in self._pairs)
+        extra = sum(len(run.surplus) for run in self._runs)
         loose = len(self._transfers.unmatched) if self._transfers is not None else 0
         return [
             _Check(DUPLICATES, "Duplicate lines",
                    f"{_plural(lines, 'line')} in more than one account" if lines else "All clear", lines, True),
+            _Check(REPEATS, "Repeated lines",
+                   f"{_plural(extra, 'extra copy', 'extra copies')} in {_plural(len(self._runs), 'stretch', 'stretches')}"
+                   if extra else "All clear", extra, True),
             _Check(TRANSFERS, "Unmatched transfers",
                    f"{_plural(loose, 'transfer')} with no other half" if loose else "All clear", loose, False),
         ]
@@ -249,6 +259,8 @@ class AuditPage(ReloadingPage):
             return
         if self._selected == DUPLICATES:
             self._draw_duplicates()
+        elif self._selected == REPEATS:
+            self._draw_repeats()
         else:
             self._draw_transfers()
         self._detail.addStretch()
@@ -282,7 +294,7 @@ class AuditPage(ReloadingPage):
         table.setShowGrid(False)
         header = table.horizontalHeader()
         for index in range(len(headers)):
-            header.setSectionResizeMode(index, QHeaderView.Stretch if headers[index] == "Description" else QHeaderView.ResizeToContents)
+            header.setSectionResizeMode(index, QHeaderView.Stretch if headers[index] in ("Description", "In") else QHeaderView.ResizeToContents)
         for r, cells in enumerate(rows):
             for c, text in enumerate(cells):
                 item = QTableWidgetItem(text)
@@ -351,6 +363,10 @@ class AuditPage(ReloadingPage):
         button.setCursor(Qt.PointingHandCursor)
         choice.addWidget(button)
         box.addLayout(choice)
+        effect = QLabel()
+        effect.setWordWrap(True)
+        effect.setStyleSheet(f"color: {p.text_hint}; background: transparent;")
+        box.addWidget(effect)
 
         rows = [[line.day.isoformat(), line.description, ", ".join(self._names[c.account.id] for c in line.copies), _cents(line.amount)]
                 for line in pair.lines]
@@ -361,7 +377,8 @@ class AuditPage(ReloadingPage):
             self._keep[group] = kept
             gone = pair.copies_to_remove(kept)
             others = ", ".join(self._names[a] for a in pair.accounts if a != kept)
-            button.setText(f"Remove {len(gone)} {'copy' if len(gone) == 1 else 'copies'} from {others}")
+            button.setText(f"Remove {len(gone)} {'copy' if len(gone) == 1 else 'copies'}")
+            effect.setText(f"Removes the copies in {others}. The lines in {self._names[kept]} stay.")
             button.setToolTip("Delete these transactions; the ones in the chosen account stay. This can be undone.")
 
         combo.currentIndexChanged.connect(lambda _i: refresh())
@@ -404,6 +421,83 @@ class AuditPage(ReloadingPage):
         try:
             BudgieApp.instance().projects.apply(remove_copies(gone), f"Remove {len(gone)} duplicate line(s) from {names}")
         except Exception as exc:     # the ledger refuses what would break a reference
+            QMessageBox.warning(self, "Cannot apply change", str(exc))
+            return False
+        return True
+
+    # ── Repeated lines ───────────────────────────────────────────────────────
+
+    def _draw_repeats(self) -> None:
+        self._heading("Repeated lines",
+                      "A line seen twice is normal (two coffees). Several different lines seen twice, day after day, is "
+                      "not: it is what a statement imported twice looks like. Each stretch below shows how often every "
+                      "line is seen and how often it probably happened. Removing the extra copies can be undone.")
+        if not self._runs:
+            self._hint("No stretch of repeated lines.")
+            return
+        for run in self._runs:
+            self._detail.addWidget(self._run_card(run))
+
+    def _run_card(self, run: RepeatedRun) -> QWidget:
+        """One stretch of repeated lines with the button that removes its extra copies."""
+        p = self._p
+        card = QFrame()
+        card.setObjectName("auditCard")
+        card.setStyleSheet(f"#auditCard {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 10px; }}")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(14, 12, 14, 12)
+        box.setSpacing(8)
+        head = QHBoxLayout()
+        span = f"{run.first:%b %d}" + (f" – {run.last:%b %d}" if run.last != run.first else "")
+        title = QLabel(f"{self._names[run.lines[0].copies[0].account.id]} · {span} · {_plural(len(run.lines), 'line')}, "
+                       f"each seen {run.factor} times too often")
+        title.setStyleSheet(f"color: {p.text_primary}; font-weight: 600; background: transparent;")
+        head.addWidget(title, stretch=1)
+        count = len(run.surplus)
+        button = QPushButton(f"Remove {count} extra {'copy' if count == 1 else 'copies'}")
+        button.setProperty("role", "primary")
+        button.setCursor(Qt.PointingHandCursor)
+        button.setToolTip("Delete the extra copies; one copy of each line stays (more when it was bought more than once). "
+                          "This can be undone.")
+        button.clicked.connect(lambda _c=False, r=run: self._confirm_remove_surplus(r))
+        head.addWidget(button)
+        box.addLayout(head)
+        rows = [[line.day.isoformat(), line.description, f"{len(line.copies)}×", f"{line.keep}×", _cents(line.amount)]
+                for line in run.lines]
+        box.addWidget(self._table(["Date", "Description", "Seen", "Probably", "Amount"], rows,
+                                  [float(l.amount) for l in run.lines], 4))
+        return card
+
+    def _confirm_remove_surplus(self, run: RepeatedRun) -> None:
+        """Ask, then remove the extra copies of one stretch."""
+        count = len(run.surplus)
+        answer = QMessageBox.question(
+            self, "Remove extra copies",
+            f"Remove {count} extra cop{'y' if count == 1 else 'ies'} from {self._names[run.account]}?\n\n"
+            "One copy of each line stays, more where it was probably bought more than once. You can undo this.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer == QMessageBox.Yes:
+            self.remove_surplus(run)
+
+    def remove_surplus(self, run: RepeatedRun) -> bool:
+        """Delete the extra copies of a stretch (one undoable step).
+
+        Parameters
+        ----------
+        run : RepeatedRun
+            The stretch to put right.
+
+        Returns
+        -------
+        bool
+            ``True`` when the project was changed.
+        """
+        if not run.surplus:
+            return False
+        try:
+            BudgieApp.instance().projects.apply(
+                remove_surplus([run]), f"Remove {len(run.surplus)} repeated line(s) from {self._names[run.account]}")
+        except Exception as exc:
             QMessageBox.warning(self, "Cannot apply change", str(exc))
             return False
         return True

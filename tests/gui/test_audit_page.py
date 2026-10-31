@@ -40,10 +40,10 @@ class TestAuditPage(GuiCase):
     def titles(self):
         return [check.title for check in self.audit._checks]
 
-    def test_the_page_is_under_tools_and_lists_the_two_checks(self):
+    def test_the_page_is_under_tools_and_lists_the_checks(self):
         self.assertIn("Audit", self.window._pages)
-        self.assertEqual(["Duplicate lines", "Unmatched transfers"], self.titles())
-        self.assertEqual([1, 1], [c.count for c in self.audit._checks])
+        self.assertEqual(["Duplicate lines", "Repeated lines", "Unmatched transfers"], self.titles())
+        self.assertEqual([1, 0, 1], [c.count for c in self.audit._checks])
 
     def test_the_page_shows_without_a_project(self):
         self.projects.close_project()
@@ -72,7 +72,7 @@ class TestAuditPage(GuiCase):
         self.assertIn(self.copy.id, self.projects.state.transactions)
 
     def test_the_unmatched_transfers_have_no_fix(self):
-        self.assertFalse(self.audit._checks[1].fixable)
+        self.assertFalse(self.audit._checks[2].fixable)
         self.audit._choose("transfers")
         flush()
         self.assertEqual([self.loose.id], [e.id for e in self.audit._transfers.unmatched])
@@ -130,3 +130,37 @@ class TestAuditPageDetails(GuiCase):
         flush()
         self.assertEqual("Card (Alex)", self.audit._names[self.card.id])
         self.assertEqual("Card (Sam)", self.audit._names[twin.id])
+
+
+class TestRepeatedLinesPage(GuiCase):
+    def setUp(self):
+        super().setUp()
+        self.open_project()
+        self.card = AccountRecord(uuid4(), "Card", AccountType.CREDIT_CARD)
+        # the statement of five days was imported twice: every line is there two times
+        self.doubled = [txn(self.card, d, "-10", f"SHOP {d}") for d in range(1, 6) for _ in range(2)]
+        self.single = txn(self.card, 20, "-3", "ONE")
+        self.projects.apply(lambda s: s.with_accounts([self.card]).with_transactions([*self.doubled, self.single]), "Seed")
+        flush()
+        self.audit = self.page("Audit")
+
+    def test_the_check_counts_the_extra_copies(self):
+        check = next(c for c in self.audit._checks if c.key == "repeats")
+        self.assertEqual(5, check.count)
+        self.assertIn("5 extra copies in 1 stretch", check.summary)
+
+    def test_removing_the_extra_copies_leaves_one_of_each_and_can_be_undone(self):
+        (run,) = self.audit._runs
+        self.assertTrue(self.audit.remove_surplus(run))
+        flush()
+        self.assertEqual(6, len(self.projects.state.transactions))
+        self.assertEqual([], self.audit._runs)
+        self.window._undo()
+        flush()
+        self.assertEqual(11, len(self.projects.state.transactions))
+
+    def test_the_stretch_is_drawn_as_a_card_with_its_button(self):
+        self.audit._choose("repeats")
+        flush()
+        texts = [b.text() for b in self.audit.findChildren(QPushButton)]
+        self.assertIn("Remove 5 extra copies", texts)

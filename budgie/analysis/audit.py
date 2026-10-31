@@ -4,10 +4,12 @@ budgie/analysis/audit.py
 Checks on the ledger as a whole: things that are probably wrong, found by reading the entries. A check only reads;
 the fix of a check, when it has one, is a *change* that the caller applies (so it is saved and can be undone).
 
-Two checks exist now:
+Three checks exist now:
 
 * ``find_duplicate_pairs``: the same line in more than one account (a file imported into two accounts). Fix:
   ``remove_copies``.
+* ``find_repeated_runs``: a stretch of lines that all repeat inside one account (a statement imported twice, or
+  overlapping). Fix: ``remove_surplus``.
 * ``match_transfers``: the transfers that have no other half in another account. No fix: the other half is an
   account that is not in the project, or a line the user has to file.
 """
@@ -16,10 +18,12 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
+from math import gcd
+from functools import reduce
 from decimal import Decimal
 from typing import Callable, Iterable
 
-from budgie.analysis.entries import Entry
+from budgie.analysis.entries import Entry, Origin
 from budgie.ledger.ids import AccountId, TransactionId
 from budgie.ledger.records.categories import CategoryType
 from budgie.ledger.state import LedgerState
@@ -158,6 +162,159 @@ def remove_copies(copies: Iterable[Entry]) -> Change:
     return lambda state: state.without_transactions(ids)
 
 
+# ── Repeated lines in a stretch ──────────────────────────────────────────────
+
+#: A stretch needs at least this many different descriptions to be called a doubled statement: a habit (the same coffee,
+#: twice a day, every day) repeats one description many times and is not a sign of a copy.
+MIN_RUN_DESCRIPTIONS = 4
+
+
+@dataclass(frozen=True)
+class RepeatedLine:
+    """One line (day, amount, description) that an account holds several times.
+
+    Attributes
+    ----------
+    day : date
+        The date of the line.
+    amount : Decimal
+        Its amount.
+    description : str
+        Its description, as the first copy has it.
+    copies : tuple[Entry, ...]
+        Every copy in the account; the ones filed by hand come first.
+    keep : int
+        How many copies are probably real: ``len(copies)`` divided by the factor of the stretch.
+    """
+
+    day: date
+    amount: Decimal
+    description: str
+    copies: tuple[Entry, ...]
+    keep: int
+
+    @property
+    def surplus(self) -> tuple[Entry, ...]:
+        """The copies that are probably not real (the last ones, so hand-filed copies stay)."""
+        return self.copies[self.keep:]
+
+
+@dataclass(frozen=True)
+class RepeatedRun:
+    """A stretch of days in one account where lines repeat by a common factor, as a statement imported twice does.
+
+    Attributes
+    ----------
+    account : AccountId
+        The account that holds the lines.
+    factor : int
+        The greatest common divisor of how many times each line is seen (2 for a statement imported twice).
+    lines : tuple[RepeatedLine, ...]
+        The lines of the stretch, oldest first.
+    """
+
+    account: AccountId
+    factor: int
+    lines: tuple[RepeatedLine, ...]
+
+    @property
+    def first(self) -> date:
+        """The first day of the stretch."""
+        return self.lines[0].day
+
+    @property
+    def last(self) -> date:
+        """The last day of the stretch."""
+        return self.lines[-1].day
+
+    @property
+    def surplus(self) -> list[Entry]:
+        """Every copy that is probably not real."""
+        return [copy for line in self.lines for copy in line.surplus]
+
+
+def _primes_up_to(limit: int) -> list[int]:
+    """The primes from 2 to ``limit``."""
+    return [n for n in range(2, limit + 1) if all(n % d for d in range(2, int(n ** 0.5) + 1))]
+
+
+def find_repeated_runs(entries: Iterable[Entry], min_descriptions: int = MIN_RUN_DESCRIPTIONS) -> list[RepeatedRun]:
+    """Find the stretches of an account where lines repeat together.
+
+    A line that is seen twice is normal (two coffees). A line seen twice among others that are also seen twice, day
+    after day, is not: it is what a statement imported twice looks like. For each prime ``p`` the account's days
+    are walked in order, and a day counts when it has a repeated line whose count ``p`` divides. A run of such days
+    with at least ``min_descriptions`` different descriptions is reported; the days with no such line end it, and
+    so does a line that ``p`` does not divide (``3 4 2 2`` gives the run ``4 2 2``, for 2). Inside a day the order of
+    the lines is not known, so a day is taken whole.
+
+    The factor of a run is the gcd of the counts: each line should be seen ``count / factor`` times. The first
+    lines found claim their copies; a later prime does not reuse them.
+
+    Parameters
+    ----------
+    entries : Iterable[Entry]
+        Every entry of the ledger.
+    min_descriptions : int
+        The fewest different descriptions in a run (see ``MIN_RUN_DESCRIPTIONS``).
+
+    Returns
+    -------
+    list[RepeatedRun]
+        The runs found, by account label and first day.
+    """
+    by_account: dict[AccountId, dict[tuple[date, Decimal, str], list[Entry]]] = defaultdict(lambda: defaultdict(list))
+    for entry in entries:
+        by_account[entry.account.id][(entry.txn.date.date(), entry.txn.amount, entry.txn.description.strip().upper())].append(entry)
+
+    runs: list[RepeatedRun] = []
+    for account, lines in by_account.items():
+        days: dict[date, list[tuple[Decimal, str]]] = defaultdict(list)
+        for day, amount, text in lines:
+            days[day].append((amount, text))
+        claimed: set[tuple[date, Decimal, str]] = set()
+        biggest = max(len(copies) for copies in lines.values())
+        for prime in _primes_up_to(biggest):
+            current: list[tuple[date, Decimal, str]] = []
+            for day in [*sorted(days), None]:                     # ``None`` closes the last run
+                fits = [] if day is None else sorted(
+                    (day, amount, text) for amount, text in days[day]
+                    if (day, amount, text) not in claimed and len(lines[(day, amount, text)]) > 1 and len(lines[(day, amount, text)]) % prime == 0)
+                if fits:
+                    current.extend(fits)
+                    continue
+                if len({text for _, _, text in current}) >= min_descriptions:
+                    factor = reduce(gcd, (len(lines[key]) for key in current))
+                    runs.append(RepeatedRun(account, factor, tuple(
+                        RepeatedLine(d, a, _ordered(lines[(d, a, t)])[0].txn.description, _ordered(lines[(d, a, t)]),
+                                     len(lines[(d, a, t)]) // factor) for d, a, t in current)))
+                    claimed.update(current)
+                current = []
+    runs.sort(key=lambda r: (r.lines[0].copies[0].account_label, r.first))
+    return runs
+
+
+def _ordered(copies: list[Entry]) -> tuple[Entry, ...]:
+    """Copies of one line, those filed by hand (or by import) first, so a fix removes the others."""
+    return tuple(sorted(copies, key=lambda e: (e.origin is not Origin.MANUAL, str(e.txn.id))))
+
+
+def remove_surplus(runs: Iterable[RepeatedRun]) -> Change:
+    """The change that deletes the surplus copies of one or more runs.
+
+    Parameters
+    ----------
+    runs : Iterable[RepeatedRun]
+        The runs to put right.
+
+    Returns
+    -------
+    Change
+        A function from a state to the state without the surplus copies.
+    """
+    return remove_copies([copy for run in runs for copy in run.surplus])
+
+
 # ── Transfers ────────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
@@ -233,5 +390,6 @@ def match_transfers(entries: Iterable[Entry], window_days: int = TRANSFER_WINDOW
     return TransferMatch(tuple(pairs), tuple(e for e in transfers if e.id not in used))
 
 
-__all__ = ["Change", "DuplicateLine", "DuplicatePair", "TRANSFER_WINDOW_DAYS", "TransferMatch",
-           "find_duplicate_pairs", "match_transfers", "remove_copies"]
+__all__ = ["Change", "DuplicateLine", "DuplicatePair", "MIN_RUN_DESCRIPTIONS", "RepeatedLine", "RepeatedRun",
+           "TRANSFER_WINDOW_DAYS", "TransferMatch", "find_duplicate_pairs", "find_repeated_runs", "match_transfers",
+           "remove_copies", "remove_surplus"]

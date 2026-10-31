@@ -4,7 +4,7 @@ from decimal import Decimal
 from unittest import TestCase
 from uuid import uuid4
 
-from budgie.analysis.audit import find_duplicate_pairs, match_transfers, remove_copies
+from budgie.analysis.audit import find_duplicate_pairs, find_repeated_runs, match_transfers, remove_copies, remove_surplus
 from budgie.analysis.entries import build_entries
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
@@ -128,3 +128,70 @@ class TestMatchTransfers(AuditCase):
     def test_only_transfers_are_looked_at(self):
         match = self.match([], others=[txn(self.big, 5, "-100", "RENT")])
         self.assertEqual((), match.unmatched)
+
+
+class TestRepeatedRuns(AuditCase):
+    def lines(self, counts, account=None, first_day=1, same_day=False):
+        """One distinct line per count, one per day (or all on one day), each seen that many times."""
+        account = account or self.big
+        out = []
+        for i, count in enumerate(counts):
+            day = first_day if same_day else first_day + i
+            out += [txn(account, day, "-5", f"SHOP {first_day}-{i}") for _ in range(count)]
+        return out
+
+    def runs(self, transactions, **kw):
+        return find_repeated_runs(build_entries(self.state(transactions)), **kw)
+
+    def test_a_statement_imported_twice_is_a_run_with_factor_two(self):
+        (run,) = self.runs(self.lines([4, 2, 2, 2]))
+        self.assertEqual(2, run.factor)
+        self.assertEqual([2, 1, 1, 1], [line.keep for line in run.lines])
+        self.assertEqual(5, len(run.surplus))
+
+    def test_three_four_two_two_two_flags_only_the_last_four_lines(self):
+        (run,) = self.runs(self.lines([3, 4, 2, 2, 2]))
+        self.assertEqual([4, 2, 2, 2], [len(line.copies) for line in run.lines])
+        self.assertEqual(2, run.factor)
+
+    def test_the_same_with_three_lines_when_the_user_asks_for_fewer(self):
+        (run,) = self.runs(self.lines([3, 4, 2, 2]), min_descriptions=3)
+        self.assertEqual([4, 2, 2], [len(line.copies) for line in run.lines])
+
+    def test_too_few_lines_are_not_a_run(self):
+        self.assertEqual([], self.runs(self.lines([4, 2, 2])))                  # 3 descriptions, 4 needed
+        self.assertEqual([], self.runs(self.lines([2, 2, 1, 2, 2])))            # a line seen once ends a run of two
+
+    def test_a_habit_is_not_a_run(self):
+        habit = [txn(self.big, d, "-4", "COFFEE") for d in range(1, 8) for _ in range(2)]       # the same coffee, twice a day
+        self.assertEqual([], self.runs(habit))
+
+    def test_a_line_seen_once_between_ends_the_run(self):
+        self.assertEqual([], self.runs(self.lines([2, 2, 2, 1, 2, 2, 2])))                # 3 and 3: neither has 4
+        (run,) = self.runs(self.lines([2, 2, 2, 2, 1, 2, 2]))
+        self.assertEqual(4, len(run.lines))
+
+    def test_the_lines_of_one_day_are_taken_together(self):
+        (run,) = self.runs(self.lines([2, 2, 2, 2], same_day=True))
+        self.assertEqual(4, len(run.lines))
+
+    def test_two_runs_in_different_accounts_are_two_runs(self):
+        runs = self.runs(self.lines([2, 2, 2, 2]) + self.lines([2, 2, 2, 2], account=self.small))
+        self.assertEqual({self.big.id, self.small.id}, {r.account for r in runs})
+
+    def test_counts_that_share_no_factor_are_left_alone(self):
+        self.assertEqual([], self.runs(self.lines([3, 2, 3, 2])))
+
+    def test_removing_the_surplus_keeps_the_real_copies_and_the_run_is_gone(self):
+        transactions = self.lines([4, 2, 2, 2])
+        state = self.state(transactions)
+        after = remove_surplus(find_repeated_runs(build_entries(state)))(state)
+        self.assertEqual(len(transactions) - 5, len(after.transactions))
+        self.assertEqual([], find_repeated_runs(build_entries(after)))
+
+    def test_a_hand_filed_copy_is_the_one_that_stays(self):
+        transactions = self.lines([2, 2, 2, 2])
+        filed = transactions[1]                                  # the second copy of the first line
+        state = self.state(transactions).with_categorizations({filed.id: Categorization(TRANSFER.id)})
+        run = find_repeated_runs(build_entries(state), min_descriptions=4)[0]
+        self.assertNotIn(filed.id, {e.id for e in run.surplus})
