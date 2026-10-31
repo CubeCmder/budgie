@@ -584,7 +584,7 @@ class FilterPanel(QFrame):
             lbl.setProperty("role", "filter-section")
             layout.addWidget(lbl)
 
-        # The menu of the kept filters; the page puts it on its filter button (see ``saved_menu``)
+        # The menu of the kept filters; the page shows it on a button (see ``make_saved_button``)
         self._saved_menu = ShadowLessQMenu(self)
         self._saved_menu.aboutToShow.connect(self._fill_saved_menu)
 
@@ -815,10 +815,19 @@ class FilterPanel(QFrame):
 
     # ── Kept filters ─────────────────────────────────────────────────────────
 
-    @property
-    def saved_menu(self) -> QMenu:
-        """The menu of the kept filters, for the button of the page that opens or closes this panel."""
-        return self._saved_menu
+    def make_saved_button(self) -> QToolButton:
+        """A button for the topbar of the page: a save icon and an arrow, and a click opens the menu of the kept filters."""
+        app = BudgieApp.instance()
+        button = QToolButton()
+        button.setProperty("role", "tool")
+        button.setProperty("dropdown", True)      # shows the arrow of the menu (see the stylesheet)
+        button.setIcon(painted_icon("save", app.palette.text_muted))
+        button.setIconSize(QSize(app.sizing.icon_sm, app.sizing.icon_sm))
+        button.setPopupMode(QToolButton.InstantPopup)
+        button.setMenu(self._saved_menu)
+        button.setCursor(Qt.PointingHandCursor)
+        button.setToolTip("Saved filters")
+        return button
 
     def universe(self) -> saved_filter.Universe:
         """What this panel can pick from, as the ledger is now (see ``saved_filter``)."""
@@ -1205,11 +1214,10 @@ class TransactionsPage(ReloadingPage):
         self._filter_toggle.setCheckable(True)
         self._filter_toggle.setChecked(True)
         self._filter_toggle.setCursor(Qt.PointingHandCursor)
-        self._filter_toggle.setToolTip("Toggle filter panel (the arrow: saved filters)")
-        self._filter_toggle.setPopupMode(QToolButton.MenuButtonPopup)
-        self._filter_toggle.setMenu(self._panel.saved_menu)
+        self._filter_toggle.setToolTip("Toggle filter panel")
         self._filter_toggle.toggled.connect(self._toggle_panel)
         topbar.addWidget(self._filter_toggle, alignment=Qt.AlignTop)
+        topbar.addWidget(self._panel.make_saved_button(), alignment=Qt.AlignTop)
 
         title_box = QVBoxLayout()
         title_box.setSpacing(2)

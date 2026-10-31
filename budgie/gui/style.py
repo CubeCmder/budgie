@@ -347,7 +347,7 @@ def painted_icon(kind: str, color, px: int = 16) -> "QIcon":
     kind : str
         One of ``"folder"``, ``"plus"``, ``"close"``, ``"check"``,
         ``"chevrons_left"``, ``"chevrons_right"``, ``"funnel"``, ``"sort"``,
-        ``"rows"``, ``"pencil"``, ``"arrow_right"``.
+        ``"rows"``, ``"pencil"``, ``"arrow_right"``, ``"save"``.
     color : str or QColor
         Stroke color.
     px : int
@@ -427,6 +427,11 @@ def painted_icon(kind: str, color, px: int = 16) -> "QIcon":
     elif kind == "arrow_right":
         path.moveTo(3, 8);    path.lineTo(13, 8)
         path.moveTo(9.5, 4.5); path.lineTo(13, 8); path.lineTo(9.5, 11.5)
+    elif kind == "save":
+        path.moveTo(3, 3);   path.lineTo(11, 3);  path.lineTo(13, 5)
+        path.lineTo(13, 13); path.lineTo(3, 13);  path.closeSubpath()
+        path.moveTo(5.5, 3); path.lineTo(5.5, 6); path.lineTo(10, 6); path.lineTo(10, 3)
+        path.moveTo(5, 13);  path.lineTo(5, 9.5); path.lineTo(11, 9.5); path.lineTo(11, 13)
     painter.drawPath(path)
     painter.end()
     return QIcon(pixmap)
@@ -782,6 +787,15 @@ QToolButton[role="tool"] {{
     
 }}
 QToolButton::menu-indicator {{ image: none; }}
+QToolButton[role="tool"][dropdown="true"] {{ padding-right: 14px; }}
+QToolButton[role="tool"][dropdown="true"]::menu-indicator {{
+    image: url(:/ui/chevron_down.png);
+    width: 8px;
+    height: 8px;
+    subcontrol-origin: padding;
+    subcontrol-position: right center;
+    right: 3px;
+}}
 QToolButton[role="tool"]:hover {{
     background: {p.surface};
     border-color: {p.border};
