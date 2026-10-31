@@ -1200,7 +1200,9 @@ class DashboardPage(ReloadingPage):
         self._filter_toggle.setCheckable(True)
         self._filter_toggle.setChecked(True)
         self._filter_toggle.setCursor(Qt.PointingHandCursor)
-        self._filter_toggle.setToolTip("Toggle filter panel")
+        self._filter_toggle.setToolTip("Toggle filter panel (the arrow: saved filters)")
+        self._filter_toggle.setPopupMode(QToolButton.MenuButtonPopup)
+        self._filter_toggle.setMenu(self._panel.saved_menu)
         self._filter_toggle.toggled.connect(self._toggle_panel)
         topbar.addWidget(self._filter_toggle, alignment=Qt.AlignTop)
 

@@ -584,16 +584,9 @@ class FilterPanel(QFrame):
             lbl.setProperty("role", "filter-section")
             layout.addWidget(lbl)
 
-        # Saved filters
-        self._saved_button = QToolButton()
-        self._saved_button.setText("Saved filters")
-        self._saved_button.setPopupMode(QToolButton.InstantPopup)
-        self._saved_button.setCursor(Qt.PointingHandCursor)
-        self._saved_button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self._saved_menu = ShadowLessQMenu(self._saved_button)
+        # The menu of the kept filters; the page puts it on its filter button (see ``saved_menu``)
+        self._saved_menu = ShadowLessQMenu(self)
         self._saved_menu.aboutToShow.connect(self._fill_saved_menu)
-        self._saved_button.setMenu(self._saved_menu)
-        layout.addWidget(self._saved_button)
 
         # Search
         section("Search")
@@ -821,6 +814,11 @@ class FilterPanel(QFrame):
         self.applied.emit()
 
     # ── Kept filters ─────────────────────────────────────────────────────────
+
+    @property
+    def saved_menu(self) -> QMenu:
+        """The menu of the kept filters, for the button of the page that opens or closes this panel."""
+        return self._saved_menu
 
     def universe(self) -> saved_filter.Universe:
         """What this panel can pick from, as the ledger is now (see ``saved_filter``)."""
@@ -1207,7 +1205,9 @@ class TransactionsPage(ReloadingPage):
         self._filter_toggle.setCheckable(True)
         self._filter_toggle.setChecked(True)
         self._filter_toggle.setCursor(Qt.PointingHandCursor)
-        self._filter_toggle.setToolTip("Toggle filter panel")
+        self._filter_toggle.setToolTip("Toggle filter panel (the arrow: saved filters)")
+        self._filter_toggle.setPopupMode(QToolButton.MenuButtonPopup)
+        self._filter_toggle.setMenu(self._panel.saved_menu)
         self._filter_toggle.toggled.connect(self._toggle_panel)
         topbar.addWidget(self._filter_toggle, alignment=Qt.AlignTop)
 
