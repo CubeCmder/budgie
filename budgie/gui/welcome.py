@@ -11,11 +11,12 @@ The window holds no data. It asks the ``ProjectManager`` to open or create a pro
 from __future__ import annotations
 
 from datetime import datetime
+from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Optional
 
-from PyQt5.QtCore import QObject, QPoint, QRectF, Qt, QUrl, pyqtSlot
+from PyQt5.QtCore import QObject, QPoint, QRectF, Qt, QTimer, QUrl, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QColor, QDesktopServices, QDragEnterEvent, QDropEvent, QFont, QFontMetrics, QKeySequence, QPainter, QPainterPath, QPixmap
 from PyQt5.QtWidgets import (
     QCheckBox,
@@ -101,6 +102,46 @@ def _rounded(pixmap: QPixmap, radius: int) -> QPixmap:
     painter.drawPixmap(0, 0, pixmap)
     painter.end()
     return result
+
+
+class _RecentRow(QWidget):
+    """One recent project in the list: its name and where it is, and a small x that shows while the mouse is over the
+    row and says ``removeRequested`` (the file is not touched).
+
+    Parameters
+    ----------
+    name, detail : QLabel
+        The two lines of text.
+    """
+
+    removeRequested = pyqtSignal()
+
+    def __init__(self, name: QLabel, detail: QLabel, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(10, 6, 6, 6)
+        lines = QVBoxLayout()
+        lines.setSpacing(1)
+        for label in (name, detail):
+            label.setAttribute(Qt.WA_TransparentForMouseEvents, True)      # the row sees the mouse, not its labels
+            lines.addWidget(label)
+        row.addLayout(lines, 1)
+        self.remove_button = QToolButton()
+        self.remove_button.setText("×")
+        self.remove_button.setProperty("role", "row-remove")
+        self.remove_button.setCursor(Qt.PointingHandCursor)
+        self.remove_button.setToolTip("Remove from the list (the file is kept)")
+        self.remove_button.clicked.connect(self.removeRequested)
+        self.remove_button.setVisible(False)
+        row.addWidget(self.remove_button, alignment=Qt.AlignVCenter)
+
+    def enterEvent(self, event) -> None:
+        self.remove_button.setVisible(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.remove_button.setVisible(False)
+        super().leaveEvent(event)
 
 
 class WelcomeWindow(QWidget):
@@ -260,10 +301,6 @@ class WelcomeWindow(QWidget):
         now = datetime.now()
         width = _WIDTH - _LEFT_WIDTH - 110
         for project in self._recent:
-            row = QWidget()
-            lines = QVBoxLayout(row)
-            lines.setContentsMargins(10, 6, 10, 6)
-            lines.setSpacing(1)
             gone = not project.exists
             name = QLabel(project.name)
             name.setStyleSheet(
@@ -272,8 +309,8 @@ class WelcomeWindow(QWidget):
             detail = QLabel(QFontMetrics(QFont(app.typo.family, app.typo.size_sm)).elidedText(line_text(project, now), Qt.ElideMiddle, width))
             detail.setStyleSheet(
                 f"color: {p.text_hint if gone else p.text_muted}; font-size: {app.typo.size_sm}pt; background: transparent;")
-            lines.addWidget(name)
-            lines.addWidget(detail)
+            row = _RecentRow(name, detail)
+            row.removeRequested.connect(partial(self._forget, project.path))
             item = QListWidgetItem(self._list)
             item.setSizeHint(row.sizeHint())
             item.setData(Qt.UserRole, str(project.path))
@@ -285,6 +322,11 @@ class WelcomeWindow(QWidget):
         self._reopen.blockSignals(True)
         self._reopen.setChecked(self._projects.reopen_last)
         self._reopen.blockSignals(False)
+
+    def _forget(self, path: Path) -> None:
+        """Take a project off the recent list (the file is kept) and show the list again, once the click is over."""
+        self._projects.forget_recent(path)
+        QTimer.singleShot(0, self.refresh)
 
     def _project_of(self, item: Optional[QListWidgetItem]) -> Optional[RecentProject]:
         """The recent project a list item stands for."""

@@ -538,6 +538,17 @@ QLabel[role="page-title"] {{
     background: transparent;
 }}
 
+/* ── The small x that removes a row from a list (shown while the mouse is over the row) ── */
+QToolButton[role="row-remove"] {{
+    color: {p.text_hint};
+    background: transparent;
+    border: none;
+    border-radius: {s.radius_sm}px;
+    padding: 0 5px;
+    font-size: {t.size_lg}pt;
+}}
+QToolButton[role="row-remove"]:hover {{ color: {p.text_primary}; background: {p.border}; }}
+
 /* ── View tabs: page headings that switch between the views of one page ── */
 QToolButton[role="view-tab"] {{
     font-size: {t.size_h2}pt;

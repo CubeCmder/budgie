@@ -190,3 +190,52 @@ class TestSpinner(WelcomeCase):
         self.projects.open_project_async(path, self.app.tasks)
         self.assertFalse(self.welcome._feedback.overlay.is_spinning)
         self.wait_until(lambda: not self.projects.is_opening)
+
+
+class TestRemovingARecentProject(WelcomeCase):
+    """A small x shows next to the project under the mouse and takes it off the list; the file stays."""
+
+    def setUp(self):
+        super().setUp()
+        self.first, self.second = self.make_project("First"), self.make_project("Second")
+        self.projects.open_project(self.first)
+        self.projects.open_project(self.second)
+        self.projects.close_project()
+        self.welcome.refresh()
+
+    def row(self, index):
+        return self.welcome._list.itemWidget(self.welcome._list.item(index))
+
+    def settle(self):
+        for _ in range(3):
+            QApplication.processEvents()
+
+    def test_the_x_shows_only_while_the_mouse_is_over_the_row(self):
+        row = self.row(0)
+        self.assertFalse(row.remove_button.isVisibleTo(row))
+        row.enterEvent(QEvent(QEvent.Enter))
+        self.assertTrue(row.remove_button.isVisibleTo(row))
+        row.leaveEvent(QEvent(QEvent.Leave))
+        self.assertFalse(row.remove_button.isVisibleTo(row))
+
+    def test_the_x_takes_the_project_off_the_list_and_keeps_the_file(self):
+        row = self.row(0)                                            # Second: the newest
+        row.enterEvent(QEvent(QEvent.Enter))
+        row.remove_button.click()
+        self.settle()
+        self.assertEqual([str(self.first)], self.listed())
+        self.assertEqual([self.first], self.projects.recent_projects())
+        self.assertTrue(self.second.exists())                        # not deleted
+        ProjectFile.info(self.second)                                # and still a project
+
+    def test_the_other_rows_are_not_touched(self):
+        self.row(1).remove_button.click()
+        self.settle()
+        self.assertEqual([str(self.second)], self.listed())
+
+    def test_removing_the_last_one_shows_the_empty_list(self):
+        for _ in range(2):
+            self.row(0).remove_button.click()
+            self.settle()
+        self.assertEqual([], self.listed())
+        self.assertFalse(self.welcome._empty.isHidden())

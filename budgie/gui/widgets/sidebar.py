@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import html
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Optional
 
 from PyQt5.QtWidgets import (
     QWidget,
@@ -25,12 +25,12 @@ from PyQt5.QtWidgets import (
     QScrollArea,
     QButtonGroup,
     QGraphicsOpacityEffect,
-    QFileDialog, QGridLayout, QMessageBox,
+    QFileDialog, QGridLayout, QMessageBox, QToolButton,
 )
 from PyQt5.QtCore import (
     Qt, QSize, QPoint, QPropertyAnimation, QEasingCurve, QParallelAnimationGroup,
     QSequentialAnimationGroup, QVariantAnimation, QAbstractAnimation,
-    QEvent, pyqtSignal, pyqtSlot,
+    QEvent, QTimer, pyqtSignal, pyqtSlot,
 )
 from PyQt5.QtGui import (
     QIcon, QCursor, QPixmap, QPainter, QColor, QFont,
@@ -40,6 +40,7 @@ from PyQt5.QtGui import (
 from budgie.gui.app import BudgieApp
 from budgie.gui.project_manager import FILE_FILTER, PROJECT_SUFFIX, ProjectManager
 from budgie.gui.style import painted_icon as _painted_icon
+from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.transparent import make_transparent
 from budgie.gui.dialogs.unsaved import settle_unsaved
 
@@ -154,8 +155,11 @@ class _PopupRow(QPushButton):
     Clickable row in the project switcher popup.
 
     Carries an optional leading icon, a text label, and an optional trailing
-    icon (used for the active project's checkmark).
+    icon (used for the active project's checkmark). A removable row also has a small x that shows while the mouse is
+    over the row and says ``removeRequested``.
     """
+
+    removeRequested = pyqtSignal()
 
     def __init__(
         self,
@@ -164,6 +168,7 @@ class _PopupRow(QPushButton):
         trailing: QIcon | None = None,
         active: bool = False,
         muted: bool = False,
+        removable: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -200,6 +205,27 @@ class _PopupRow(QPushButton):
         for child in self.findChildren(QWidget):
             child.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             make_transparent(child)
+
+        self.remove_button: Optional[QToolButton] = None
+        if removable:
+            self.remove_button = QToolButton()          # after the loop above: it is the one child that takes clicks
+            self.remove_button.setText("\u00d7")
+            self.remove_button.setProperty("role", "row-remove")
+            self.remove_button.setCursor(Qt.PointingHandCursor)
+            self.remove_button.setToolTip("Remove from the list (the file is kept)")
+            self.remove_button.clicked.connect(self.removeRequested)
+            self.remove_button.setVisible(False)
+            layout.addWidget(self.remove_button)
+
+    def enterEvent(self, event) -> None:
+        if self.remove_button is not None:
+            self.remove_button.setVisible(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        if self.remove_button is not None:
+            self.remove_button.setVisible(False)
+        super().leaveEvent(event)
 
 
 class ProjectSwitcherPopup(QWidget):
@@ -238,10 +264,7 @@ class ProjectSwitcherPopup(QWidget):
 
     def rebuild(self) -> None:
         """Repopulate rows from the manager's recent list and active project."""
-        while self._card_layout.count():
-            item = self._card_layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        clear_layout(self._card_layout)
 
         app = BudgieApp.instance()
         p = app.palette
@@ -266,8 +289,10 @@ class ProjectSwitcherPopup(QWidget):
                 leading=_project_glyph(path.stem, s.icon_sm),
                 trailing=_painted_icon("check", p.accent) if is_active else None,
                 active=is_active,
+                removable=not is_active,            # the open project stays on the list
             )
             row.clicked.connect(lambda _, pth=path: self._pick(pth))
+            row.removeRequested.connect(lambda pth=path: self._forget(pth))
             self._card_layout.addWidget(row)
 
         divider = QFrame()
@@ -316,6 +341,16 @@ class ProjectSwitcherPopup(QWidget):
     def _pick(self, path: Path) -> None:
         self.hide()
         self.projectPicked.emit(path)
+
+    def _forget(self, path: Path) -> None:
+        """Take a project off the recent list (the file is kept) and show the list again, once the click is over."""
+        self._manager.forget_recent(path)
+        QTimer.singleShot(0, self._redraw)
+
+    @pyqtSlot()
+    def _redraw(self) -> None:
+        self.rebuild()
+        self.adjustSize()
 
     def _emit_and_hide(self, signal) -> None:
         self.hide()
