@@ -845,7 +845,7 @@ class PieChart(QWidget):
                 mr = (ro + r_in) / 2
                 lx, ly = cx + mr * math.cos(mid), cy - mr * math.sin(mid)
                 painter.setFont(label_font)
-                ink = "#FFFFFF" if color.lightnessF() < 0.62 else p.text_primary
+                ink = p.on_accent if color.lightnessF() < 0.62 else p.text_primary
                 painter.setPen(QColor(ink))
                 painter.drawText(
                     QRectF(lx - 24, ly - 8, 48, 16), Qt.AlignCenter,
@@ -1175,7 +1175,7 @@ class DashboardPage(ReloadingPage):
         auto_btn = QPushButton("Auto-categorize")
         auto_btn.setProperty("role", "primary")
         auto_btn.setCursor(Qt.PointingHandCursor)
-        auto_btn.setIcon(app.icons.state_tinted("magic", "#FFFFFF", "#FFFFFF"))
+        auto_btn.setIcon(app.icons.state_tinted("magic", p.on_accent, p.on_accent))
         auto_btn.setToolTip("Preview and apply automatic categorization")
         auto_btn.clicked.connect(self._auto_categorize)
         topbar.addWidget(auto_btn, alignment=Qt.AlignTop)

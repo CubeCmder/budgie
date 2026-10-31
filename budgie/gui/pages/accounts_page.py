@@ -119,7 +119,7 @@ def _avatar(initial: str, color: str, px: int = 26, dashed: bool = False) -> QPi
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(color))
         painter.drawEllipse(0, 0, px, px)
-        painter.setPen(QColor("#FFFFFF"))
+        painter.setPen(QColor(BudgieApp.instance().palette.on_accent))
     font = QFont(BudgieApp.instance().typo.family)
     font.setPixelSize(int(px * 0.5))
     font.setWeight(QFont.DemiBold)
@@ -373,7 +373,7 @@ class AccountsPage(ReloadingPage):
         add_account_btn = QPushButton("Add account")
         add_account_btn.setProperty("role", "primary")
         add_account_btn.setCursor(Qt.PointingHandCursor)
-        add_account_btn.setIcon(painted_icon("plus", "#FFFFFF"))
+        add_account_btn.setIcon(painted_icon("plus", p.on_accent))
         add_account_btn.clicked.connect(lambda: self._add_account(None))
         topbar.addWidget(add_account_btn, alignment=Qt.AlignTop)
         layout.addLayout(topbar)
@@ -617,7 +617,7 @@ class AccountsPage(ReloadingPage):
         header = QFrame()
         header.setObjectName("unassignedHead")
         header.setStyleSheet(
-            "#unassignedHead { background: #FAF3E6; border-radius: 8px; }"
+            f"#unassignedHead {{ background: {p.attention_wash}; border-radius: 8px; }}"
         )
         layout = QHBoxLayout(header)
         layout.setContentsMargins(8, 4, 10, 4)
@@ -628,7 +628,7 @@ class AccountsPage(ReloadingPage):
         name = QLabel("Unassigned")
         name.setStyleSheet(
             f"font-size: {app.typo.size_h2}pt; font-weight: 600;"
-            " font-style: italic; color: #633806;"
+            f" font-style: italic; color: {p.attention_text};"
         )
         layout.addWidget(name)
         count_lbl = QLabel(f"{count} account{'s' if count != 1 else ''}")

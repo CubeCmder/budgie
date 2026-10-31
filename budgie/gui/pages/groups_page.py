@@ -126,7 +126,7 @@ class GroupsPage(ReloadingPage):
         new_button = QPushButton("New group")
         new_button.setProperty("role", "primary")
         new_button.setCursor(Qt.PointingHandCursor)
-        new_button.setIcon(painted_icon("plus", "#FFFFFF"))
+        new_button.setIcon(painted_icon("plus", p.on_accent))
         new_button.clicked.connect(self._new_group)
         topbar.addWidget(new_button, alignment=Qt.AlignTop)
         layout.addLayout(topbar)

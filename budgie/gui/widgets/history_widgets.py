@@ -232,10 +232,10 @@ class _RowButton(QFrame):
         self.setCursor(Qt.PointingHandCursor)
         undone = row.kind is RowKind.UNDONE
         current = row.kind is RowKind.CURRENT
-        title_color = p.text_hint if undone else p.text_muted if row.kind is RowKind.START else "#1A1A18"
+        title_color = p.text_hint if undone else p.text_muted if row.kind is RowKind.START else p.text_primary
         edge = p.accent if current else "transparent"
         self.setStyleSheet(
-            f"#historyRow {{ background: {'#EEF4FB' if current else 'transparent'}; border: none; "
+            f"#historyRow {{ background: {p.accent_wash if current else 'transparent'}; border: none; "
             f"border-left: 3px solid {edge}; border-radius: 6px; }}"
             f"#historyRow:hover {{ background: {p.main_bg}; }}"
         )
@@ -405,7 +405,7 @@ class UndoNote(QFrame):
             f"#undoNote {{ background: {p.sidebar_bg}; border-radius: 8px; }}"
             f"QLabel {{ color: {p.sidebar_text}; background: transparent; }}"
             f"QPushButton {{ color: {p.accent}; background: transparent; border: none; padding: 2px 4px; font-weight: 600; }}"
-            f"QPushButton:hover {{ color: #FFFFFF; }}"
+            f"QPushButton:hover {{ color: {p.on_accent}; }}"
         )
         layout = QHBoxLayout(self)
         layout.setContentsMargins(14, 8, 10, 8)

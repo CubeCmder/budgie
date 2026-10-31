@@ -69,7 +69,7 @@ def _type_color(cat_type: CategoryType) -> str:
         CategoryType.Income:   p.income,
         CategoryType.Expense:  p.expense,
         CategoryType.Savings:  p.savings,
-        CategoryType.Transfer: "#888780",
+        CategoryType.Transfer: p.neutral,
     }[cat_type]
 
 
@@ -124,14 +124,14 @@ class _TreeRow(QPushButton):
         if kind == "cat":
             name_lbl.setStyleSheet("font-weight: 500;")
         elif kind == "uncat":
-            name_lbl.setStyleSheet("font-style: italic; color: #633806;")
+            name_lbl.setStyleSheet(f"font-style: italic; color: {p.attention_text};")
         else:
             name_lbl.setStyleSheet(f"color: {p.text_muted};")
         layout.addWidget(name_lbl)
         layout.addStretch()
 
         count_lbl = QLabel(str(count))
-        count_color = "#633806" if kind == "uncat" else p.text_hint
+        count_color = p.attention_text if kind == "uncat" else p.text_hint
         count_lbl.setStyleSheet(
             f"color: {count_color}; font-size: {app.typo.size_sm}pt;"
         )
@@ -459,7 +459,7 @@ class CategoriesPage(ReloadingPage):
         recat_btn = QPushButton("Re-categorize")
         recat_btn.setProperty("role", "primary")
         recat_btn.setCursor(Qt.PointingHandCursor)
-        recat_btn.setIcon(app.icons.state_tinted('magic', '#FFFFFF', '#FFFFFF'))
+        recat_btn.setIcon(app.icons.state_tinted('magic', p.on_accent, p.on_accent))
         recat_btn.setToolTip("Preview and apply automatic categorization")
         recat_btn.clicked.connect(self._recategorize)
         topbar.addWidget(recat_btn)

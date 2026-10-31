@@ -89,7 +89,7 @@ def _project_glyph(name: str, px: int) -> QPixmap:
     font.setPixelSize(int(px * 0.58))
     font.setWeight(QFont.DemiBold)
     painter.setFont(font)
-    painter.setPen(QColor("#FFFFFF"))
+    painter.setPen(QColor(BudgieApp.instance().palette.on_accent))
     painter.drawText(0, 0, px, px, Qt.AlignCenter, letter)
     painter.end()
     return pixmap

@@ -508,7 +508,7 @@ class _RangeSlider(QWidget):
         painter.setBrush(QColor(p.accent))
         painter.drawRoundedRect(int(x_lo), int(cy - 2), int(x_hi - x_lo), 4, 2, 2)
 
-        painter.setBrush(QColor("#FFFFFF"))
+        painter.setBrush(QColor(BudgieApp.instance().palette.surface))
         pen = painter.pen()
         for x in (x_lo, x_hi):
             painter.setPen(QColor(p.accent))
@@ -1318,7 +1318,7 @@ class TransactionsPage(ReloadingPage):
         auto_btn = QPushButton("Auto-categorize")
         auto_btn.setProperty("role", "primary")
         auto_btn.setCursor(Qt.PointingHandCursor)
-        auto_btn.setIcon(icons.state_tinted('magic', '#FFFFFF', '#FFFFFF'))
+        auto_btn.setIcon(icons.state_tinted('magic', p.on_accent, p.on_accent))
         auto_btn.setToolTip("Preview and apply automatic categorization")
         auto_btn.clicked.connect(self._auto_categorize)
         topbar.addWidget(auto_btn, alignment=Qt.AlignTop)

@@ -51,6 +51,13 @@ class ColorPalette:
     amber:    str = "#BA7517"   # reserved for "needs attention"
     accent:   str = "#378ADD"   # selection, focus, manual categorization
 
+    # Tints and inks that go with the colours above
+    on_accent:      str = "#FFFFFF"   # text and icons on a coloured or dark fill
+    accent_wash:    str = "#EEF4FB"   # the faint blue of a current row
+    attention_wash: str = "#FAF3E6"   # the faint amber behind something that needs attention
+    attention_text: str = "#633806"   # the dark amber of its text
+    neutral:        str = "#888780"   # a type that carries no meaning of its own (Transfer)
+
     # The budgie itself (taken from the logo): used for the spinner, never for data
     brand_green: str = "#14A064"
     brand_gold:  str = "#F0C63C"
