@@ -33,12 +33,10 @@ from PyQt5.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QActionGroup,
-    QGraphicsOpacityEffect,
     QToolTip,
 )
 from PyQt5.QtCore import (
-    Qt, QSize, QRectF, QPropertyAnimation, QEasingCurve,
-    QParallelAnimationGroup, QVariantAnimation, QAbstractAnimation, pyqtSignal, pyqtSlot,
+    Qt, QSize, QRectF, pyqtSignal, pyqtSlot,
 )
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 
@@ -48,7 +46,7 @@ from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.gui.widgets.set_line import SetLine
 from budgie.gui.widgets.view_tabs import ViewTabs
-from budgie.gui.widgets.layouts import clear_layout
+from budgie.gui.widgets.layouts import clear_layout, side_panel_layout
 from budgie.gui.logic.filter_state import scope_of
 from budgie.gui.logic.money import fmt_money, fmt_money_short
 from budgie.gui.logic.presentation import pill_text
@@ -1153,41 +1151,15 @@ class DashboardPage(ReloadingPage):
         self._period_bounds: list[tuple[date, date]] = []      # the dates of each group of the chart
         self._top_n = 5
 
-        root = QHBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-
-        # ── Filter panel (same dimensions as Transactions) ───────────────────
         self._panel = FilterPanel()
         self._panel.changed.connect(self._apply)
         self._panel.applied.connect(self._request_reload)      # another page changed the shared filter
-        root.addWidget(self._panel)
-        panel_fx = QGraphicsOpacityEffect(self._panel)
-        panel_fx.setOpacity(1.0)
-        self._panel.setGraphicsEffect(panel_fx)
-        self._panel_fx = panel_fx
-        self._panel_anim: Optional[QAbstractAnimation] = None
-
-        # ── Content column ───────────────────────────────────────────────────
-        content = QWidget()
-        column = QVBoxLayout(content)
-        column.setContentsMargins(s.spacing_lg, s.spacing_md, s.spacing_lg, s.spacing_md)
-        column.setSpacing(s.spacing_sm)
-        root.addWidget(content, stretch=1)
+        column = side_panel_layout(self, self._panel)
 
         # Topbar
         topbar = QHBoxLayout()
         topbar.setSpacing(s.spacing_sm)
-
-        self._filter_toggle = QToolButton()
-        self._filter_toggle.setProperty("role", "tool")
-        self._filter_toggle.setIcon(painted_icon("funnel", p.text_muted))
-        self._filter_toggle.setIconSize(QSize(s.icon_sm, s.icon_sm))
-        self._filter_toggle.setCheckable(True)
-        self._filter_toggle.setChecked(True)
-        self._filter_toggle.setCursor(Qt.PointingHandCursor)
-        self._filter_toggle.setToolTip("Toggle filter panel")
-        self._filter_toggle.toggled.connect(self._toggle_panel)
+        self._filter_toggle = self._panel.make_toggle()
         topbar.addWidget(self._filter_toggle, alignment=Qt.AlignTop)
 
         title_box = QVBoxLayout()
@@ -1491,36 +1463,3 @@ class DashboardPage(ReloadingPage):
     def _set_top_n(self, n: int) -> None:
         self._top_n = n
         self._update_top_categories()
-
-    def _toggle_panel(self, visible: bool) -> None:
-        """Slide + fade the filter panel in or out (same motion as Transactions)."""
-        if self._panel_anim is not None:
-            self._panel_anim.stop()
-
-        start_w = self._panel.maximumWidth()
-        end_w = FilterPanel.WIDTH if visible else 0
-        self._panel.setMinimumWidth(0)
-
-        slide = QPropertyAnimation(self._panel, b"maximumWidth")
-        slide.setDuration(200)
-        slide.setEasingCurve(QEasingCurve.InOutCubic)
-        slide.setStartValue(start_w)
-        slide.setEndValue(end_w)
-
-        fade = QVariantAnimation()
-        fade.setDuration(180)
-        fade.setStartValue(float(self._panel_fx.opacity()))
-        fade.setEndValue(1.0 if visible else 0.0)
-        fade.valueChanged.connect(lambda v: self._panel_fx.setOpacity(float(v)))
-
-        group = QParallelAnimationGroup(self)
-        group.addAnimation(slide)
-        group.addAnimation(fade)
-
-        def _done() -> None:
-            self._panel_anim = None
-            if visible:
-                self._panel.setFixedWidth(FilterPanel.WIDTH)
-        group.finished.connect(_done)
-        self._panel_anim = group
-        group.start(QAbstractAnimation.DeleteWhenStopped)

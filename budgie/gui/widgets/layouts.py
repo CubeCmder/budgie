@@ -7,7 +7,7 @@ still a child of its parent and still visible until the event loop deletes it, s
 """
 from __future__ import annotations
 
-from PyQt5.QtWidgets import QLayout
+from PyQt5.QtWidgets import QHBoxLayout, QLayout, QVBoxLayout, QWidget
 
 
 def clear_layout(layout: QLayout) -> None:
@@ -29,4 +29,33 @@ def clear_layout(layout: QLayout) -> None:
             clear_layout(item.layout())
 
 
-__all__ = ["clear_layout"]
+def side_panel_layout(page: QWidget, panel: QWidget) -> QVBoxLayout:
+    """Lay a page out as a panel on the left and a content column beside it (the Overview and the Transactions tab).
+
+    Parameters
+    ----------
+    page : QWidget
+        The page; it gets the layout.
+    panel : QWidget
+        The panel on the left (a ``FilterPanel``).
+
+    Returns
+    -------
+    QVBoxLayout
+        The column on the right, with the page's usual margins and spacing, ready for the topbar and the content.
+    """
+    from budgie.gui.app import BudgieApp      # here: the app module imports this one through the pages
+    s = BudgieApp.instance().sizing
+    root = QHBoxLayout(page)
+    root.setContentsMargins(0, 0, 0, 0)
+    root.setSpacing(0)
+    root.addWidget(panel)
+    content = QWidget()
+    column = QVBoxLayout(content)
+    column.setContentsMargins(s.spacing_lg, s.spacing_md, s.spacing_lg, s.spacing_md)
+    column.setSpacing(s.spacing_sm)
+    root.addWidget(content, stretch=1)
+    return column
+
+
+__all__ = ["clear_layout", "side_panel_layout"]

@@ -72,6 +72,7 @@ from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
 from budgie.utils.timeutil import as_utc
 from budgie.gui.widgets.dialog_buttons import make_default
+from budgie.gui.widgets.layouts import side_panel_layout
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.account_filter import AccountFilter
 from budgie.gui.logic.group_filter import build_group_lines
@@ -557,6 +558,10 @@ class FilterPanel(QFrame):
         super().__init__(parent)
         self.setProperty("role", "filter-panel")
         self.setFixedWidth(self.WIDTH)
+        self._fx = QGraphicsOpacityEffect(self)          # the fade of the slide
+        self._fx.setOpacity(1.0)
+        self.setGraphicsEffect(self._fx)
+        self._slide: Optional[QAbstractAnimation] = None
 
         app = BudgieApp.instance()
         p = app.palette
@@ -822,6 +827,62 @@ class FilterPanel(QFrame):
         self.applied.emit()
 
     # ── Kept filters ─────────────────────────────────────────────────────────
+
+    def make_toggle(self) -> QToolButton:
+        """The button that shows and hides this panel (a checkable funnel, checked while the panel is shown).
+
+        Returns
+        -------
+        QToolButton
+            A new button, already connected to ``slide_to``; the caller puts it in its topbar.
+        """
+        app = BudgieApp.instance()
+        button = QToolButton()
+        button.setProperty("role", "tool")
+        button.setIcon(painted_icon("funnel", app.palette.text_muted))
+        button.setIconSize(QSize(app.sizing.icon_sm, app.sizing.icon_sm))
+        button.setCheckable(True)
+        button.setChecked(True)
+        button.setCursor(Qt.PointingHandCursor)
+        button.setToolTip("Toggle filter panel")
+        button.toggled.connect(self.slide_to)
+        return button
+
+    def slide_to(self, visible: bool) -> None:
+        """Slide and fade the panel in or out.
+
+        Parameters
+        ----------
+        visible : bool
+            ``True`` to show the panel at its full width, ``False`` to fold it away.
+        """
+        if self._slide is not None:
+            self._slide.stop()
+        self.setMinimumWidth(0)
+
+        slide = QPropertyAnimation(self, b"maximumWidth")
+        slide.setDuration(200)
+        slide.setEasingCurve(QEasingCurve.InOutCubic)
+        slide.setStartValue(self.maximumWidth())
+        slide.setEndValue(self.WIDTH if visible else 0)
+
+        fade = QVariantAnimation()
+        fade.setDuration(180)
+        fade.setStartValue(float(self._fx.opacity()))
+        fade.setEndValue(1.0 if visible else 0.0)
+        fade.valueChanged.connect(lambda v: self._fx.setOpacity(float(v)))
+
+        group = QParallelAnimationGroup(self)
+        group.addAnimation(slide)
+        group.addAnimation(fade)
+
+        def _done() -> None:
+            self._slide = None
+            if visible:
+                self.setFixedWidth(self.WIDTH)
+        group.finished.connect(_done)
+        self._slide = group
+        group.start(QAbstractAnimation.DeleteWhenStopped)
 
     def universe(self) -> saved_filter.Universe:
         """What this panel can pick from, as the ledger is now (see ``saved_filter``)."""
@@ -1216,44 +1277,15 @@ class TransactionsPage(ReloadingPage):
         self._drill_label = ""
         self._note = ""                           # the result of the last import or auto-categorize
 
-        # self.setStyleSheet(f"background: {p.main_bg};")
-
-        root = QHBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-
-        # ── Filter panel (animated slide + fade) ─────────────────────────────
         self._panel = FilterPanel()
         self._panel.changed.connect(self._apply)
         self._panel.applied.connect(self._request_reload)      # another page changed the shared filter
-        root.addWidget(self._panel)
-        panel_fx = QGraphicsOpacityEffect(self._panel)
-        panel_fx.setOpacity(1.0)
-        self._panel.setGraphicsEffect(panel_fx)
-        self._panel_fx = panel_fx
-        self._panel_anim: Optional[QAbstractAnimation] = None
-
-        # ── Content column ───────────────────────────────────────────────────
-        content = QWidget()
-        # content.setStyleSheet("background: transparent;")
-        column = QVBoxLayout(content)
-        column.setContentsMargins(s.spacing_lg, s.spacing_md, s.spacing_lg, s.spacing_md)
-        column.setSpacing(s.spacing_sm)
-        root.addWidget(content, stretch=1)
+        column = side_panel_layout(self, self._panel)
 
         # Topbar
         topbar = QHBoxLayout()
         topbar.setSpacing(s.spacing_sm)
-
-        self._filter_toggle = QToolButton()
-        self._filter_toggle.setProperty("role", "tool")
-        self._filter_toggle.setIcon(painted_icon("funnel", p.text_muted))
-        self._filter_toggle.setIconSize(QSize(s.icon_sm, s.icon_sm))
-        self._filter_toggle.setCheckable(True)
-        self._filter_toggle.setChecked(True)
-        self._filter_toggle.setCursor(Qt.PointingHandCursor)
-        self._filter_toggle.setToolTip("Toggle filter panel")
-        self._filter_toggle.toggled.connect(self._toggle_panel)
+        self._filter_toggle = self._panel.make_toggle()
         topbar.addWidget(self._filter_toggle, alignment=Qt.AlignTop)
 
         title_box = QVBoxLayout()
@@ -2107,36 +2139,3 @@ class TransactionsPage(ReloadingPage):
     def _set_compact(self, compact: bool) -> None:
         self._compact = compact
         self._rebuild_cards(self._anchor(), keep_heights=False)      # the cards change height, the transaction stays
-
-    def _toggle_panel(self, visible: bool) -> None:
-        """Slide + fade the filter panel in or out."""
-        if self._panel_anim is not None:
-            self._panel_anim.stop()
-
-        start_w = self._panel.maximumWidth()
-        end_w = FilterPanel.WIDTH if visible else 0
-        self._panel.setMinimumWidth(0)
-
-        slide = QPropertyAnimation(self._panel, b"maximumWidth")
-        slide.setDuration(200)
-        slide.setEasingCurve(QEasingCurve.InOutCubic)
-        slide.setStartValue(start_w)
-        slide.setEndValue(end_w)
-
-        fade = QVariantAnimation()
-        fade.setDuration(180)
-        fade.setStartValue(float(self._panel_fx.opacity()))
-        fade.setEndValue(1.0 if visible else 0.0)
-        fade.valueChanged.connect(lambda v: self._panel_fx.setOpacity(float(v)))
-
-        group = QParallelAnimationGroup(self)
-        group.addAnimation(slide)
-        group.addAnimation(fade)
-
-        def _done() -> None:
-            self._panel_anim = None
-            if visible:
-                self._panel.setFixedWidth(FilterPanel.WIDTH)
-        group.finished.connect(_done)
-        self._panel_anim = group
-        group.start(QAbstractAnimation.DeleteWhenStopped)
