@@ -39,6 +39,7 @@ from budgie.gui.logic.import_flow import HELD, KNOWN, NEW, PROBLEM, DraftPreview
 from budgie.gui.settings import app_settings
 from budgie.ledger.accounts import account_labels
 from budgie.gui.style import painted_icon
+from budgie.gui.widgets.layouts import clear_layout
 from budgie.interchange.core import SuspectedRun, Verdict
 from budgie.readers.parsed import ColumnMapping
 from budgie.readers.suggest import suggest_column_mapping
@@ -509,10 +510,7 @@ class ImportWizard(QDialog):
         self._summary.setText("<br>".join(lines))
 
         # Rebuild the run checkboxes (the plan may have changed since the step was last open).
-        while self._runs_box.count():
-            item = self._runs_box.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        clear_layout(self._runs_box)
         self._run_checks = []
         for run in preview.plan.suspected:
             first, last = run.records[0], run.records[-1]

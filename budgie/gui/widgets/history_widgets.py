@@ -34,6 +34,7 @@ from PyQt5.QtWidgets import (
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic.history_rows import HistoryRow, RowKind, history_rows, menu_rows
 from budgie.gui.widgets.menus import ShadowLessQMenu
+from budgie.gui.widgets.layouts import clear_layout
 
 
 def history_icon(kind: str, color: str, px: int = 16) -> QIcon:
@@ -168,10 +169,7 @@ class HistoryPopup(QWidget):
         p = app.palette
         history = app.projects.history()
         rows = history_rows(history, app.projects.saved_position())
-        while self._body_layout.count():
-            item = self._body_layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        clear_layout(self._body_layout)
         self._header.setText(f"HISTORY · {len(history)} CHANGE{'S' * (len(history) != 1)}" if len(history) else "HISTORY")
         if not rows:
             empty = QLabel("Nothing has been changed yet")

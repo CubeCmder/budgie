@@ -17,7 +17,6 @@ from PyQt5.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLayout,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -34,6 +33,7 @@ from budgie.analysis.entries import build_entries
 from budgie.gui.style import painted_icon
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.transaction_table import EntryTable
+from budgie.gui.widgets.layouts import clear_layout
 from budgie.ledger.grouping import add_to_group, members_of, remove_from_group
 from budgie.ledger.ids import GroupId
 from budgie.ledger.records.groups import GroupRecord
@@ -177,22 +177,6 @@ class GroupsPage(ReloadingPage):
     # Drawing
     # =========================================================================
 
-    @staticmethod
-    def _clear(layout: QLayout) -> None:
-        """Remove every widget of a layout, nested layouts included.
-
-        Widgets are detached before they are deleted, so a stale one cannot paint over the new ones while the
-        deletion waits for the event loop.
-        """
-        while layout.count():
-            item = layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.setParent(None)
-                widget.deleteLater()
-            elif item.layout() is not None:
-                GroupsPage._clear(item.layout())
-
     @pyqtSlot()
     def _reload(self) -> None:
         """Take the open project's ledger and redraw the list and the detail."""
@@ -208,7 +192,7 @@ class GroupsPage(ReloadingPage):
         self._draw_detail()
 
     def _draw_list(self) -> None:
-        self._clear(self._list)
+        clear_layout(self._list)
         for line in self._lines:
             self._list.addWidget(_GroupItem(line, line.group.id == self._selected, lambda g=line.group.id: self._choose(g)))
         self._list.addStretch()
@@ -219,7 +203,7 @@ class GroupsPage(ReloadingPage):
         self._draw_detail()
 
     def _draw_detail(self) -> None:
-        self._clear(self._detail)
+        clear_layout(self._detail)
         self._summary = None
         p = self._p
         state = self._state

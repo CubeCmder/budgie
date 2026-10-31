@@ -22,6 +22,7 @@ from PyQt5.QtWidgets import (
 from budgie.gui.app import BudgieApp
 from budgie.gui.tasks import Task, TaskManager, TaskStatus
 from budgie.gui.widgets.transparent import make_transparent
+from budgie.gui.widgets.layouts import clear_layout
 
 
 def _bar(track: str, fill: str) -> QProgressBar:
@@ -154,10 +155,7 @@ class TaskPopup(QWidget):
     def rebuild(self) -> None:
         """Draw the whole list again from the manager."""
         p = BudgieApp.instance().palette
-        while self._layout.count():
-            item = self._layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        clear_layout(self._layout)
         self._rows.clear()
 
         header = QLabel("TASKS")

@@ -30,6 +30,7 @@ from PyQt5.QtGui import QIcon
 from budgie.gui.app import BudgieApp
 from budgie.analysis.entries import CategoryGroup
 from budgie.gui.style import painted_icon
+from budgie.gui.widgets.layouts import clear_layout
 from budgie.ledger.ids import CategoryId
 
 
@@ -254,10 +255,7 @@ class CategoryPicker(QWidget):
 
     def _rebuild(self) -> None:
         """Repopulate rows, applying the live search filter."""
-        while self._tree_layout.count():
-            item = self._tree_layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        clear_layout(self._tree_layout)
         self._rows = []
 
         p = BudgieApp.instance().palette

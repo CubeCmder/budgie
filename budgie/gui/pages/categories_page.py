@@ -56,6 +56,7 @@ from budgie.ledger.records.rules import KeywordSpec, RegexSpec, RuleRecord
 from budgie.ledger.state import LedgerState
 from budgie.gui.widgets.dialog_buttons import make_default
 from budgie.gui.widgets.lazy import ReloadingPage
+from budgie.gui.widgets.layouts import clear_layout
 
 _MONO = "Consolas"
 
@@ -683,10 +684,7 @@ class CategoriesPage(ReloadingPage):
         return self._expanded.get(category_id, self._default_expanded)
 
     def _rebuild_tree(self) -> None:
-        while self._tree_layout.count():
-            item = self._tree_layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        clear_layout(self._tree_layout)
 
         if self._state is None:
             self._tree_layout.addStretch()

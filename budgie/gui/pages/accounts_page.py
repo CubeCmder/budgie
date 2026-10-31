@@ -44,6 +44,7 @@ from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.state import LedgerState
 from budgie.gui.widgets.dialog_buttons import make_default
 from budgie.gui.widgets.lazy import ReloadingPage
+from budgie.gui.widgets.layouts import clear_layout
 
 # Rotation used when creating persons, so avatars land on palette colors
 # instead of Person's random default.
@@ -461,10 +462,7 @@ class AccountsPage(ReloadingPage):
 
     def _rebuild_chips(self) -> None:
         """One chip per account type present in the project; state preserved."""
-        while self._chips_layout.count():
-            item = self._chips_layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        clear_layout(self._chips_layout)
 
         present = sorted(
             {account.type for account in self._accounts()},
@@ -515,10 +513,7 @@ class AccountsPage(ReloadingPage):
         return result
 
     def _rebuild(self) -> None:
-        while self._list_layout.count():
-            item = self._list_layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        clear_layout(self._list_layout)
 
         app = BudgieApp.instance()
         p = self._p

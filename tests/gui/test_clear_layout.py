@@ -77,3 +77,14 @@ class TestNoGhostInThePanel(unittest.TestCase):
         panel._groups.set_groups([GroupLine(uuid4(), "Trip", "#378ADD", 2)], 1)    # no event loop in between
         self.assertFalse(any(box.isVisible() for box in old))
         panel.deleteLater()
+
+
+class TestNoHandRolledClearing(unittest.TestCase):
+    def test_only_clear_layout_empties_a_layout(self):
+        """A loop that takes items out and calls ``deleteLater`` leaves a ghost for a frame: use ``clear_layout``."""
+        import re
+        from pathlib import Path
+        gui = Path(__file__).resolve().parents[2] / "budgie" / "gui"
+        offenders = [str(p.relative_to(gui)) for p in gui.rglob("*.py")
+                     if p.name != "layouts.py" and re.search(r"while [\w.]+\.count\(\):\s*\n\s*item = [\w.]+\.takeAt\(0\)", p.read_text(encoding="utf-8"))]
+        self.assertEqual([], offenders)
