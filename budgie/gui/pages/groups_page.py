@@ -39,6 +39,7 @@ from budgie.analysis.entries import build_entries
 from budgie.gui.logic.presentation import pill_text
 from budgie.gui.style import painted_icon
 from budgie.gui.widgets.lazy import ReloadingPage
+from budgie.gui.widgets.padded_table import pad_columns
 from budgie.ledger.grouping import add_to_group, members_of, remove_from_group
 from budgie.ledger.ids import GroupId
 from budgie.ledger.records.groups import GroupRecord
@@ -323,6 +324,7 @@ class GroupsPage(ReloadingPage):
         table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         table.setShowGrid(False)
+        pad_columns(table)
         header = table.horizontalHeader()
         header.setSectionResizeMode(1, QHeaderView.Stretch)
         for column in (0, 2, 3, 4):

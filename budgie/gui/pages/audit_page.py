@@ -45,6 +45,7 @@ from budgie.gui.logic.money import fmt_money
 from budgie.gui.logic.presentation import pill_text
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.lazy import ReloadingPage
+from budgie.gui.widgets.padded_table import pad_columns
 from budgie.ledger.ids import AccountId
 from budgie.ledger.state import LedgerState
 
@@ -292,6 +293,7 @@ class AuditPage(ReloadingPage):
         table.setSelectionBehavior(QAbstractItemView.SelectRows)
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         table.setShowGrid(False)
+        pad_columns(table)
         header = table.horizontalHeader()
         for index in range(len(headers)):
             header.setSectionResizeMode(index, QHeaderView.Stretch if headers[index] in ("Description", "In") else QHeaderView.ResizeToContents)

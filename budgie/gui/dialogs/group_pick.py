@@ -25,6 +25,7 @@ from PyQt5.QtWidgets import (
 
 from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.dialog_buttons import make_default
+from budgie.gui.widgets.padded_table import pad_columns
 from budgie.analysis.entries import Entry
 from budgie.ledger.ids import TransactionId
 
@@ -101,6 +102,7 @@ class AddTransactionsDialog(QDialog):
         self._table = QTableWidget(0, 4)
         self._table.setHorizontalHeaderLabels(["Date", "Description", "Account", "Amount"])
         self._table.verticalHeader().hide()
+        pad_columns(self._table)
         self._table.setSelectionMode(QAbstractItemView.NoSelection)
         self._table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         header = self._table.horizontalHeader()

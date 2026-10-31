@@ -29,6 +29,7 @@ from PyQt5.QtWidgets import (
 )
 
 from budgie.gui.tasks import Task, TaskContext, TaskSpec
+from budgie.gui.widgets.padded_table import pad_columns
 from budgie.matching.categorizer import CategorizationReport, Outcome, categorize
 from budgie.ledger.records.categorization import Categorization
 from budgie.gui.app import BudgieApp
@@ -185,6 +186,7 @@ class CategorizePreviewDialog(QDialog):
         # Proposed-changes table
         table = QTableWidget(len(self._changes), len(self._COLUMNS))
         table.setHorizontalHeaderLabels(self._COLUMNS)
+        pad_columns(table)
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectRows)

@@ -37,6 +37,7 @@ from PyQt5.QtWidgets import (
 )
 
 from budgie.gui.app import BudgieApp
+from budgie.gui.widgets.padded_table import pad_columns
 from budgie.gui.logic.import_flow import HELD, KNOWN, NEW, PROBLEM, DraftPreview, build_preview, read_headers
 from budgie.gui.settings import app_settings
 from budgie.ledger.accounts import account_labels
@@ -209,6 +210,7 @@ class ImportWizard(QDialog):
 
         self._table = QTableWidget()
         self._table.setColumnCount(5)
+        pad_columns(self._table)
         self._table.setHorizontalHeaderLabels(
             ["Date", "Description", "Merchant", "Amount", "Status"]
         )
