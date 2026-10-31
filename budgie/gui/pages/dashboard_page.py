@@ -48,6 +48,7 @@ from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.gui.widgets.set_line import SetLine
 from budgie.gui.widgets.view_tabs import ViewTabs
+from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.logic.filter_state import scope_of
 from budgie.gui.logic.money import fmt_money, fmt_money_short
 from budgie.gui.logic.presentation import pill_text
@@ -429,10 +430,7 @@ class RankedBarList(QWidget):
             The filter keys of each row, in the same order; a row that has some can be clicked to list its
             transactions.
         """
-        while self._layout.count():
-            item = self._layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        clear_layout(self._layout)
 
         app = BudgieApp.instance()
         p, t = app.palette, app.typo
@@ -566,10 +564,7 @@ class HealthBars(QWidget):
             self._bars[bucket].set_fraction(n / total if total else 0.0)
             self._counts[bucket].setText(f"{n} · {pct:.0f}%")
 
-        while self._chip_row.count():
-            item = self._chip_row.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        clear_layout(self._chip_row)
         app = BudgieApp.instance()
         if not unmatched:
             none_lbl = QLabel("None — everything matched")
@@ -596,10 +591,7 @@ class RecentList(QWidget):
 
     def set_data(self, rows: list[Entry]) -> None:
         """Rebuild the list from the given rows (already newest-first)."""
-        while self._layout.count():
-            item = self._layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        clear_layout(self._layout)
 
         app = BudgieApp.instance()
         p, t = app.palette, app.typo
@@ -1080,14 +1072,7 @@ class CategoryPieCard(DashboardCard):
         self._back_btn.setToolTip(f"Back to {self._root_type.value} breakdown")
         self._chart.set_slices(slices, empty)
 
-        while self._legend.count():
-            item = self._legend.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                # Detach before deleteLater so stale rows can't paint over
-                # the rebuilt legend while deferred deletion is pending.
-                widget.setParent(None)
-                widget.deleteLater()
+        clear_layout(self._legend)
         total = sum(s.value for s in slices)
         for i, s in enumerate(slices):
             row = _LegendRow(s, total)
@@ -1424,8 +1409,7 @@ class DashboardPage(ReloadingPage):
             self._subtitle.setText("No project open")
             return
         total, pct = measures.categorized_share(self._visible)
-        text = f"{total} transactions · {pct:.0f}% categorized"
-        self._subtitle.setText(text)
+        self._subtitle.setText(f"{pct:.0f}% categorized" if total else "")      # the set line has the count
 
     def focus_group(self, group_id) -> None:
         """Show only one group, with every other filter cleared.

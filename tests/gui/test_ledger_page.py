@@ -3,6 +3,8 @@ import unittest
 
 import pytest
 
+from budgie.ledger.records.categorization import Categorization
+
 from tests.gui.test_gui_smoke import HAVE_QT, GuiCase, flush
 
 pytestmark = pytest.mark.integration
@@ -113,39 +115,127 @@ class TestAnalyzeAGroup(GuiCase):
 
 
 class TestClickThrough(GuiCase):
-    """A click on a card of the Overview narrows the filter and shows the Transactions tab."""
+    """A click on a card of the Overview shows the transactions behind it, on top of the filter and without changing it."""
 
     def setUp(self):
         super().setUp()
         self.seed()
         self.ledger = self.page("Ledger")
         self.dashboard = self.ledger.dashboard
+        self.transactions = self.ledger.transactions
         flush()
 
-    def test_a_click_on_a_period_adds_its_days_to_the_filter_and_keeps_the_rest(self):
-        from datetime import date
-        self.dashboard._panel._search.setText("a")                         # something every description has
+    def click_first_period(self):
         chart = self.dashboard._chart
         chart.resize(600, 240)
         chart.grab()                                                       # paints, so the zones exist
         x0, x1 = chart._zones[0][0], chart._zones[0][1]
         QTest.mouseClick(chart, Qt.LeftButton, pos=QPoint(int((x0 + x1) / 2), 100))
-        self.assertEqual("transactions", self.ledger.current_view())
-        state = self.ledger.transactions._panel.state()
-        self.assertEqual((date(2026, 1, 1), date(2026, 1, 31), "a"), (state.date_from, state.date_to, state.search))
-        self.assertEqual(state, self.dashboard._panel.state())             # one filter: the Overview has it too
 
-    def test_a_click_on_a_ranked_category_adds_it_to_the_filter_and_keeps_the_rest(self):
-        self.dashboard._panel._search.setText("tim")
+    def click_first_category(self):
         from budgie.gui.pages.dashboard_page import _ClickableRow
         clickable = self.dashboard._top_list.findChildren(_ClickableRow)
         self.assertTrue(clickable)
         QTest.mouseClick(clickable[0], Qt.LeftButton)
+
+    def test_a_click_on_a_period_shows_its_transactions_and_leaves_the_filter_alone(self):
+        self.dashboard._panel._search.setText("a")                         # something every description has
+        before = self.dashboard._panel.state()
+        self.click_first_period()
         self.assertEqual("transactions", self.ledger.current_view())
-        state = self.ledger.transactions._panel.state()
-        self.assertEqual("tim", state.search)                              # the search survived the click
-        self.assertIsNotNone(state.categories)                             # and a category was added
-        self.assertEqual(["TIM HORTONS #1"], [e.txn.description for e in self.ledger.transactions._visible])
+        self.assertTrue(self.ledger.in_drill)
+        self.assertEqual(before, self.transactions._panel.state())
+        self.assertEqual(before, self.dashboard._panel.state())
+        self.assertEqual("Jan 2026", self.transactions._subtitle.text())
+
+    def test_a_click_on_a_period_shows_only_the_days_of_it_within_the_filter(self):
+        from datetime import date
+        self.dashboard._panel._search.setText("tim")
+        self.click_first_period()
+        self.assertEqual(["TIM HORTONS #1"], [e.txn.description for e in self.transactions._visible])
+        self.transactions.end_drill()
+        self.transactions.drill_into_period(date(2026, 1, 3), date(2026, 1, 3))   # a day with no match for "tim"
+        self.assertEqual([], self.transactions._visible)
+
+    def test_a_click_on_a_ranked_category_shows_that_category_and_leaves_the_filter_alone(self):
+        tim = next(t for t in self.projects.state.transactions.values() if t.description.startswith("TIM"))
+        self.projects.apply(lambda s: s.with_categorizations({tim.id: Categorization(self.coffee.id)}), "Coffee")
+        flush()
+        before = self.dashboard._panel.state()
+        self.click_first_category()                                        # the largest: what is not categorized
+        self.assertEqual("transactions", self.ledger.current_view())
+        self.assertEqual(before, self.transactions._panel.state())
+        self.assertIsNone(self.transactions._panel.state().categories)    # the filter did not get the category
+        self.assertEqual(["IGA EXTRA", "MYSTERY SHOP", "PAYROLL DEPOSIT"],
+                         sorted(e.txn.description for e in self.transactions._visible))
+        self.assertNotEqual("", self.transactions._subtitle.text())
+
+    def test_the_drill_stays_inside_the_filter(self):
+        self.dashboard._panel._search.setText("zzz")                       # the filter lets nothing through
+        self.ledger.drill_into_categories({("cat", self.food.id)})
+        self.assertEqual([], self.transactions._visible)
+
+    def test_the_tabs_give_way_to_a_way_back_and_the_panel_stays(self):
+        self.click_first_category()
+        self.assertTrue(self.transactions._tabs.isHidden())
+        self.assertFalse(self.transactions._back.isHidden())
+        self.assertEqual("← Overview", self.transactions._back.text())
+        self.assertFalse(self.transactions._panel.isHidden())
+
+    def test_the_way_back_shows_the_overview_as_it_was_and_the_list_whole_again(self):
+        self.dashboard._panel._search.setText("a")
+        self.click_first_category()
+        before = self.dashboard._panel.state()
+        self.transactions._back.click()
+        self.assertEqual("overview", self.ledger.current_view())
+        self.assertFalse(self.ledger.in_drill)
+        self.assertEqual(before, self.dashboard._panel.state())
+        self.assertFalse(self.transactions._tabs.isHidden())
+        self.assertTrue(self.transactions._back.isHidden())
+        self.assertTrue(self.transactions._subtitle.isHidden())
+        self.assertEqual(["IGA EXTRA", "PAYROLL DEPOSIT"], sorted(e.txn.description for e in self.transactions._visible))
+
+    def test_a_change_of_the_filter_while_drilled_stays_when_the_user_returns(self):
+        self.click_first_category()
+        self.transactions._panel._search.setText("zzz")
+        self.assertEqual([], self.transactions._visible)
+        self.transactions._back.click()
+        self.assertEqual("zzz", self.dashboard._panel.state().search)
+
+    def test_the_sidebar_the_keys_and_other_pages_end_the_drill(self):
+        for leave in (lambda: self.window._switch_page(self.window._page_index["Ledger"]),
+                      lambda: self.window._switch_page(self.window._page_index["Groups"]),
+                      lambda: self.ledger.show_view("overview")):
+            self.click_first_category()
+            self.assertTrue(self.ledger.in_drill)
+            leave()
+            self.assertFalse(self.ledger.in_drill)
+            self.assertEqual(4, len(self.transactions._visible))
+
+    def test_the_tab_on_screen_in_a_drill_is_not_a_way_out(self):
+        self.click_first_category()
+        self.ledger.show_view("transactions")                              # Ctrl+2 on the drill
+        self.assertTrue(self.ledger.in_drill)
+
+    def test_the_other_ways_to_the_transactions_show_the_whole_filtered_list(self):
+        self.click_first_category()
+        self.window._show_transactions()
+        self.assertFalse(self.ledger.in_drill)
+        self.assertEqual("transactions", self.ledger.current_view())
+        self.assertEqual(4, len(self.transactions._visible))
+
+    def test_a_drill_does_not_reach_the_kept_filter_or_the_hub(self):
+        self.projects.set_remember_filter(True)
+        self.click_first_category()
+        self.app.filter_memory.flush()
+        self.assertIsNone(self.projects.last_filter())                     # no change of the filter, so nothing to keep
+
+    def test_a_drill_of_a_page_that_was_stale_reads_the_current_categories(self):
+        from budgie.gui.widgets.lazy import ReloadingPage
+        ReloadingPage.lazy = True
+        self.projects.apply(lambda s: s.with_categories([]), "Nothing")    # stales the pages that are not on screen
+        self.ledger.drill_into_categories({("cat", self.food.id)})
+        self.assertFalse(self.transactions.is_stale)
 
     def test_the_ranked_list_reports_the_keys_of_the_row_that_was_clicked(self):
         from budgie.gui.pages.dashboard_page import RankedBarList, _ClickableRow
@@ -188,3 +278,50 @@ class TestPeriodDates(unittest.TestCase):
         self.assertEqual(date(2026, 2, 28), period_end(date(2026, 2, 1), "monthly"))
         self.assertEqual(date(2028, 2, 29), period_end(date(2028, 2, 1), "monthly"))
         self.assertEqual(date(2026, 12, 31), period_end(date(2026, 12, 1), "monthly"))
+
+
+class TestDrillLogic(unittest.TestCase):
+    def test_the_words_for_a_period(self):
+        from datetime import date
+        from budgie.gui.logic.drill import period_text
+        self.assertEqual("Jan 2026", period_text(date(2026, 1, 1), date(2026, 1, 31)))
+        self.assertEqual("Feb 2028", period_text(date(2028, 2, 1), date(2028, 2, 29)))
+        self.assertEqual("2026-03-04", period_text(date(2026, 3, 4), date(2026, 3, 4)))
+        self.assertEqual("2026-03-02 – 2026-03-08", period_text(date(2026, 3, 2), date(2026, 3, 8)))
+        self.assertEqual("2026-01-01 – 2026-01-30", period_text(date(2026, 1, 1), date(2026, 1, 30)))    # not a whole month
+
+    def test_a_drill_adds_a_condition_for_each_thing_clicked(self):
+        from datetime import date
+        from budgie.analysis.scope import DateRange, InCategories
+        from budgie.gui.logic.drill import Drill, drill_criteria
+        expand = lambda keys: frozenset({"expanded"}) | frozenset(keys)
+        self.assertEqual([InCategories(frozenset({"expanded", "k"}))], drill_criteria(Drill(categories=frozenset({"k"})), expand))
+        self.assertEqual([DateRange(date(2026, 1, 1), date(2026, 1, 2))],
+                         drill_criteria(Drill(first=date(2026, 1, 1), last=date(2026, 1, 2)), expand))
+        self.assertEqual([], drill_criteria(Drill(), expand))
+
+
+@pytest.mark.integration
+class TestNoRepeatedCounts(GuiCase):
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.ledger = self.page("Ledger")
+        flush()
+
+    def test_the_count_is_in_the_set_line_alone(self):
+        transactions, dashboard = self.ledger.transactions, self.ledger.dashboard
+        self.assertIn("4 transactions", transactions._set_line.text())
+        self.assertNotIn("txns", transactions._count_lbl.text())
+        self.assertNotIn("transactions", transactions._subtitle.text())
+        self.assertTrue(transactions._subtitle.isHidden())                 # nothing to say: no empty line
+        self.assertNotIn("transactions", dashboard._subtitle.text())
+        self.assertIn("categorized", dashboard._subtitle.text())
+
+    def test_the_review_count_is_shown_only_when_there_is_something_to_review(self):
+        label = self.ledger.transactions._count_lbl
+        self.assertRegex(label.text(), r"^\d+ need review$")               # the seed is not categorized: all need review
+        everything = {t.id: Categorization(self.coffee.id) for t in self.projects.state.transactions.values()}
+        self.projects.apply(lambda s: s.with_categorizations(everything), "All coffee")
+        flush()
+        self.assertEqual("", label.text())

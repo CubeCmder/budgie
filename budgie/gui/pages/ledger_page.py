@@ -6,6 +6,7 @@ page. Both show the same set of transactions, because their filter panels are ke
 """
 from __future__ import annotations
 
+from datetime import date
 from functools import partial
 from typing import Optional
 
@@ -42,6 +43,7 @@ class LedgerPage(QWidget):
             page = self._order[key]
             self._stack.addWidget(page)
             page._tabs.chosen.connect(self.show_view)       # the title of each view is the tabs
+        self.transactions.backRequested.connect(self.leave_drill)
         for number, (key, _) in enumerate(VIEWS, start=1):
             QShortcut(QKeySequence(f"Ctrl+{number}"), self, activated=partial(self.show_view, key))
 
@@ -53,12 +55,47 @@ class LedgerPage(QWidget):
         key : str
             ``"overview"`` or ``"transactions"``.
         """
+        if key == "overview" or self.current_view() != key:
+            self.transactions.end_drill()       # a tab of its own: what was clicked on the Overview is let go
         page = self._order[key]
         self._stack.setCurrentWidget(page)
         for each in self._order.values():
             each._tabs.set_current(key)
         if isinstance(page, ReloadingPage):
             page.refresh_if_stale()      # the page may not be shown yet (and so gets no show event)
+
+    def drill_into_categories(self, keys: set) -> None:
+        """Show the transactions of the categories that were clicked, within the filter (which stays as it is).
+
+        Parameters
+        ----------
+        keys : set
+            Category keys in the roll-up vocabulary of the other pages.
+        """
+        self._show_for_drill()
+        self.transactions.drill_into_categories(keys)
+
+    def drill_into_period(self, first: date, last: date) -> None:
+        """Show the transactions of the days that were clicked, within the filter (which stays as it is)."""
+        self._show_for_drill()
+        self.transactions.drill_into_period(first, last)
+
+    def _show_for_drill(self) -> None:
+        """Bring the Transactions tab to the screen and up to date, without changing what it shows yet."""
+        self._stack.setCurrentWidget(self.transactions)
+        for each in self._order.values():
+            each._tabs.set_current("transactions")
+        self.transactions.refresh_if_stale()     # the drill is read against the categories the tab knows
+
+    def leave_drill(self) -> None:
+        """Back to the Overview, which was never changed, when a drill is on screen; the drill ends."""
+        if self.in_drill:
+            self.show_view("overview")
+
+    @property
+    def in_drill(self) -> bool:
+        """Whether the Transactions tab shows what was clicked on the Overview."""
+        return self.transactions.in_drill
 
     def refresh_if_stale(self) -> None:
         """Redraw the tab that is shown when the project changed while it was not (the other tab waits for its turn)."""

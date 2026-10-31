@@ -136,10 +136,10 @@ class TestShell(GuiCase):
         for index in range(self.window.stack.count()):
             self.window._switch_page(index)
             flush()
-        self.assertIn("4 transactions", self.page("Transactions")._subtitle.text())
+        self.assertIn("4 transactions", self.page("Transactions")._set_line.text())
         self.assertIn("1 persons · 1 accounts", self.page("Accounts & Persons")._subtitle.text())
         self.assertIn("2 categories · 1 subcategories", self.page("Categories")._subtitle.text())
-        self.assertIn("4 transactions", self.page("Dashboard")._subtitle.text())
+        self.assertIn("4 transactions", self.page("Dashboard")._set_line.text())
 
     def test_a_destroyed_window_stops_listening_to_the_project(self):
         """Pages connect with bound slots: a lambda would stay connected and call into deleted widgets."""
@@ -410,7 +410,7 @@ class TestDashboard(GuiCase):
         page = self.page("Dashboard")
         self.assertEqual("$1,000", page._stat_income._value.text())
         self.assertEqual("$44", page._stat_expenses._value.text())   # 4.50 + 30 + 9.99, a magnitude, to the dollar
-        self.assertIn("4 transactions", page._subtitle.text())
+        self.assertIn("4 transactions", page._set_line.text())
 
     def test_drilling_into_a_pie_slice_and_back(self):
         self.seed()

@@ -294,6 +294,9 @@ class MainWindow(QMainWindow):
         self.note = UndoNote(self.stack)
 
     def _switch_page(self, index: int) -> None:
+        ledger = self._pages["Ledger"]
+        if ledger.in_drill:
+            ledger.leave_drill()         # a click on the sidebar (or a jump) ends what was clicked on the Overview
         self.stack.setCurrentIndex(index)
         page = self.stack.currentWidget()
         if hasattr(page, "refresh_if_stale"):
@@ -370,18 +373,19 @@ class MainWindow(QMainWindow):
         self._pages["Transactions"].focus_category(key)
 
     def _show_transactions_for_keys(self, keys: set) -> None:
-        """Jump to the Transactions tab with the categories of a click on the Overview added to the filter."""
-        self._show_transactions()
-        self._pages["Transactions"].focus_categories(keys, keep_filter=True)
+        """Show the transactions of the categories clicked on the Overview, within the filter (it is not changed)."""
+        self._switch_page(self._page_index["Ledger"])
+        self._pages["Ledger"].drill_into_categories(keys)
 
     def _show_transactions_in_period(self, first, last) -> None:
-        """Jump to the Transactions tab with the days of a clicked period added to the filter."""
-        self._show_transactions()
-        self._pages["Transactions"].focus_dates(first, last)
+        """Show the transactions of the period clicked on the Overview, within the filter (it is not changed)."""
+        self._switch_page(self._page_index["Ledger"])
+        self._pages["Ledger"].drill_into_period(first, last)
 
     @pyqtSlot(object)
     def _on_project_changed(self, session) -> None:
         """Reflect the open project in the window title."""
+        self._pages["Ledger"].leave_drill()
         self._update_title()
 
     @pyqtSlot()

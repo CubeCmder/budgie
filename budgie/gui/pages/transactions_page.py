@@ -14,6 +14,7 @@ from dataclasses import replace
 from functools import partial
 from datetime import date, datetime
 from decimal import Decimal
+from collections.abc import Hashable, Iterable
 from typing import Callable, Optional, Sequence
 from uuid import uuid4
 
@@ -77,6 +78,8 @@ from budgie.gui.logic.group_filter import build_group_lines
 from budgie.gui.widgets.group_filter import GroupFilter
 from budgie.gui.widgets.set_line import SetLine
 from budgie.gui.widgets.view_tabs import ViewTabs
+from budgie.gui.widgets.layouts import clear_layout
+from budgie.gui.logic.drill import Drill, drill_criteria, period_text
 
 
 _TYPE_LETTER = {
@@ -835,6 +838,14 @@ class FilterPanel(QFrame):
             amounts=self._amount.bounds(),
         )
 
+    def leaf_keys(self, keys: Iterable[Hashable]) -> frozenset[Hashable]:
+        """The leaf keys of the category tree that roll-up keys stand for (see ``expand_keys``)."""
+        return expand_keys(keys, self._cat_roots)
+
+    def category_summary(self, keys: Iterable[Hashable]) -> str:
+        """In words, the categories that roll-up keys stand for."""
+        return selection_summary(self._cat_roots, self.leaf_keys(keys))
+
     def saved_text(self) -> str:
         """The filter in use, as the text that keeps it."""
         return saved_filter.encode(self.state(), self.universe())
@@ -927,20 +938,6 @@ class FilterPanel(QFrame):
     def reset(self) -> None:
         """Restore every control to its pass-everything default."""
         self._reset_controls()
-        self.changed.emit()
-
-    def focus_dates(self, first: date, last: date) -> None:
-        """Set the date range and report the change.
-
-        Parameters
-        ----------
-        first, last : date
-            The first and the last day shown, both included.
-        """
-        for edit, day in ((self._date_from, first), (self._date_to, last)):
-            edit.blockSignals(True)
-            edit.setDate(QDate(day.year, day.month, day.day))
-            edit.blockSignals(False)
         self.changed.emit()
 
     def focus_group(self, group_id: GroupId) -> None:
@@ -1140,6 +1137,8 @@ class TransactionsPage(ReloadingPage):
     auto-categorize) is a change of the project, so it is saved and can be undone.
     """
 
+    backRequested = pyqtSignal()      # the user left a drill (the Return button)
+
     _PAGE = 300   # cards drawn at a time; the rest is behind "Show more" (a card is a whole widget tree)
 
     _SORTS = [
@@ -1171,6 +1170,9 @@ class TransactionsPage(ReloadingPage):
         self._picker = CategoryPicker(self)
         self._picker.chosen.connect(self._on_picker_chosen)
         self._picker_pending: list[TransactionId] = []
+        self._drill: Optional[Drill] = None       # what the user clicked on the Overview, on top of the filter
+        self._drill_label = ""
+        self._note = ""                           # the result of the last import or auto-categorize
 
         # self.setStyleSheet(f"background: {p.main_bg};")
 
@@ -1216,8 +1218,18 @@ class TransactionsPage(ReloadingPage):
         title_box.setSpacing(2)
         self._tabs = ViewTabs("transactions")      # the title: switches to the overview of the same set
         title_box.addWidget(self._tabs)
-        self._subtitle = QLabel("No project open")
+        self._back = QToolButton()                 # in a drill the tabs give way to the way back
+        self._back.setText("← Overview")
+        self._back.setProperty("role", "view-tab")
+        self._back.setProperty("back", True)       # a heading that is a button: muted, dark under the mouse
+        self._back.setCursor(Qt.PointingHandCursor)
+        self._back.setToolTip("Back to the overview")
+        self._back.clicked.connect(self.backRequested)
+        self._back.setVisible(False)
+        title_box.addWidget(self._back, alignment=Qt.AlignLeft)
+        self._subtitle = QLabel("")
         self._subtitle.setProperty("role", "page-subtitle")
+        self._subtitle.setVisible(False)
         title_box.addWidget(self._subtitle)
         topbar.addLayout(title_box)
         topbar.addStretch()
@@ -1323,15 +1335,9 @@ class TransactionsPage(ReloadingPage):
     def _reload(self) -> None:
         """Rebuild the row model and filter-panel data from the project's current ledger."""
         self._state = BudgieApp.instance().projects.state
-        if self._state is None:
-            self._all_rows = []
-            self._subtitle.setText("No project open")
-        else:
-            self._all_rows = build_entries(self._state)
-            n_accounts = len(self._state.accounts)
-            self._subtitle.setText(
-                f"{len(self._all_rows)} transactions · {n_accounts} accounts"
-            )
+        self._all_rows = [] if self._state is None else build_entries(self._state)
+        self._note = ""
+        self._refresh_subtitle()
         persons = sorted(self._state.persons.values(), key=lambda person: person.name.lower()) if self._state else []
         groups = CategoryView(self._state).groups() if self._state else []
         self._panel.blockSignals(True)
@@ -1366,8 +1372,10 @@ class TransactionsPage(ReloadingPage):
 
     def _apply(self) -> None:
         """Re-filter, re-sort, and rebuild the visible card list."""
-        state = self._panel.state()
-        visible = scope_of(state).select(self._all_rows)
+        scope = scope_of(self._panel.state())
+        if self._drill is not None:
+            scope = scope.and_(*drill_criteria(self._drill, self._panel.leaf_keys))
+        visible = scope.select(self._all_rows)
         self._visible = self._sorted(visible)
         self._set_line.set_entries(visible, len(self._all_rows))
 
@@ -1377,16 +1385,20 @@ class TransactionsPage(ReloadingPage):
         self._shown = self._PAGE
 
         need_review = sum(1 for r in self._visible if r.needs_review)
-        self._count_lbl.setText(
-            f"{len(self._visible)} txns · {need_review} need review"
-        )
+        self._count_lbl.setText(f"{need_review} need review" if need_review else "")     # the set line has the count
         self._rebuild_cards()
 
     def _rebuild_cards(self) -> None:
-        while self._list_layout.count():
-            item = self._list_layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        host = self._list_layout.parentWidget()
+        host.setUpdatesEnabled(False)       # no half-built list is painted
+        try:
+            self._fill_cards()
+        finally:
+            host.setUpdatesEnabled(True)
+
+    def _fill_cards(self) -> None:
+        """Replace the cards of the list by the ones of the rows that are visible."""
+        clear_layout(self._list_layout)
         self._cards = []
 
         show_account = len({r.account.id for r in self._all_rows}) > 1
@@ -1697,10 +1709,8 @@ class TransactionsPage(ReloadingPage):
         from budgie.gui.dialogs.import_wizard import ImportWizard
         wizard = ImportWizard(parent=self.window())
         if wizard.exec_() == QDialog.Accepted:
-            base = self._subtitle.text().split("  —")[0]
-            self._subtitle.setText(
-                f"{base}  — imported {wizard.imported_count} transactions"
-            )
+            self._note = f"imported {wizard.imported_count} transactions"
+            self._refresh_subtitle()
 
     def _auto_categorize(self) -> None:
         """Compute the categorization, show what it would do, and apply it only after confirmation."""
@@ -1709,8 +1719,8 @@ class TransactionsPage(ReloadingPage):
         # Imported here to keep page start-up light.
         from budgie.gui.dialogs.categorize_preview import auto_categorize
         def applied(changed: int) -> None:
-            base = self._subtitle.text().split("  —")[0]
-            self._subtitle.setText(f"{base}  — auto-categorized {changed} transaction(s)")
+            self._note = f"auto-categorized {changed} transaction(s)"
+            self._refresh_subtitle()
         auto_categorize(self.window(), applied)
 
     def _edit(self, change: Callable[[LedgerState], LedgerState], label: str) -> None:
@@ -1736,25 +1746,66 @@ class TransactionsPage(ReloadingPage):
         """
         self.focus_categories({key})
 
-    def focus_categories(self, keys: set, keep_filter: bool = False) -> None:
+    def focus_categories(self, keys: set) -> None:
         """
-        Scope the list to a set of category buckets.
+        Clear the filter, then scope the list to a set of category buckets.
 
         Parameters
         ----------
         keys : set
             Category filter keys in the ``_category_key`` vocabulary.
-        keep_filter : bool
-            ``False`` (default) clears the other filters first. ``True`` narrows the filter as it is: a click on a
-            card of the Overview adds its choice to the set the user studies.
         """
-        if not keep_filter:
-            self._panel.reset()
+        self._panel.reset()
         self._panel.focus_categories(set(keys))
 
-    def focus_dates(self, first: date, last: date) -> None:
-        """Narrow the filter to the days from ``first`` to ``last``, both included (the other filters stay)."""
-        self._panel.focus_dates(first, last)
+    # =========================================================================
+    # Drill
+    # =========================================================================
+
+    @property
+    def in_drill(self) -> bool:
+        """Whether the list shows what the user clicked on the Overview (the way back replaces the tabs)."""
+        return self._drill is not None
+
+    def drill_into_categories(self, keys: set) -> None:
+        """Show the transactions of some categories, within the filter (which is not changed).
+
+        Parameters
+        ----------
+        keys : set
+            Category keys in the roll-up vocabulary (``("cat", id)`` is the category and everything below it). The
+            page must have its data (``refresh_if_stale`` first), because the keys are read against its tree.
+        """
+        self._begin_drill(Drill(categories=frozenset(keys)), self._panel.category_summary(keys))
+
+    def drill_into_period(self, first: date, last: date) -> None:
+        """Show the transactions of the days from ``first`` to ``last``, both included, within the filter."""
+        self._begin_drill(Drill(first=first, last=last), period_text(first, last))
+
+    def _begin_drill(self, drill: Drill, label: str) -> None:
+        self._drill, self._drill_label = drill, label
+        self._show_drill_bar(True)
+        self._apply()
+
+    def end_drill(self) -> None:
+        """Show the filter alone again (nothing happens when there is no drill)."""
+        if self._drill is None:
+            return
+        self._drill, self._drill_label = None, ""
+        self._show_drill_bar(False)
+        self._apply()
+
+    def _show_drill_bar(self, drilled: bool) -> None:
+        """The way back and the drill's name instead of the tabs, or the other way round."""
+        self._tabs.setVisible(not drilled)
+        self._back.setVisible(drilled)
+        self._refresh_subtitle()
+
+    def _refresh_subtitle(self) -> None:
+        """The line under the title: what was drilled into and the result of the last import; empty it is hidden."""
+        parts = [text for text in (self._drill_label, self._note) if text]
+        self._subtitle.setText("  —  ".join(parts))
+        self._subtitle.setVisible(bool(parts))
 
     # =========================================================================
     # View toggles

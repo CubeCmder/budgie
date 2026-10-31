@@ -65,10 +65,10 @@ class TestLazyPages(LazyCase):
         self.assertTrue(self.transactions.is_stale)
         self.window._show_transactions()                 # also for a window that was never shown
         self.assertFalse(self.transactions.is_stale)
-        self.assertIn("4 transactions", self.transactions._subtitle.text())
+        self.assertIn("4 transactions", self.transactions._set_line.text())
 
     def test_the_old_behaviour_is_still_there_with_lazy_off(self):
         ReloadingPage.lazy = False
         self.seed()
         self.assertFalse(self.transactions.is_stale)
-        self.assertIn("4 transactions", self.transactions._subtitle.text())
+        self.assertIn("4 transactions", self.transactions._set_line.text())

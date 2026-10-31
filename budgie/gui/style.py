@@ -549,6 +549,8 @@ QToolButton[role="view-tab"] {{
 }}
 QToolButton[role="view-tab"]:hover {{ color: {p.text_muted}; }}
 QToolButton[role="view-tab"]:checked {{ color: {p.text_primary}; }}
+QToolButton[role="view-tab"][back="true"] {{ color: {p.text_muted}; }}
+QToolButton[role="view-tab"][back="true"]:hover {{ color: {p.text_primary}; }}
 
 /* ── Page subtitle ───────────────────────────────────────────────────── */
 QLabel[role="page-subtitle"] {{
