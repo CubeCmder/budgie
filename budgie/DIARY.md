@@ -104,7 +104,7 @@ Each feature and each issue is an entry. An entry has these fields:
 - F-001, F-002, F-003, F-004, F-005, F-006, F-008, F-012, F-021, F-022, F-031.
 - F-041, F-042, F-043, F-044, F-045, F-047, F-050, F-051, F-052, F-053, F-054, F-056.
 - F-061, F-062, F-063, F-064, F-067, F-068.
-- F-072, F-073, F-074, F-082.
+- F-072, F-073, F-074.
 
 ---
 
@@ -417,7 +417,7 @@ The filter panel has a Groups section. Each group has a box, and a row "No group
 A transaction shows when it is in at least one checked group. A transaction in two checked groups counts once.
 The link "only" on a row checks that row and unchecks the others. The criterion is `InGroups` in `analysis/scope.py`.
 The group flag `hide_from_totals` is removed, with the `NotHidden` criterion. Project file version 5 drops the column.
-The user unchecks a group in the filter to keep it out of the figures. The filter is not saved. See F-082.
+The user unchecks a group in the filter to keep it out of the figures. The user can save the filter. See F-082.
 
 **F-080 One page for the Dashboard and the Transactions** — Done — 2026-10-30
 The Dashboard and the Transactions page are the two tabs of one page, "Overview" and "Transactions". The code is `budgie/gui/pages/ledger_page.py`.
@@ -426,24 +426,46 @@ The filter panel and the set line stay on both tabs. The sidebar has one entry, 
 The page opens on the Overview. This depends on F-078 and F-079. F-081 and F-083 build on it.
 
 **F-081 Click-through from the Overview** — Done — 2026-10-30
-A click on a row of "Top expense categories", on a slice of the breakdown, or on a group of bars of "Cash flow" adds that choice to the filter and shows the Transactions tab.
-A bar group adds the days of its period. The other filters stay, and the filter panel shows the new choice.
-The old link of the breakdown cleared the other filters. It now keeps them. The links from the Categories page still clear them. This depends on F-080.
+A click on a row of "Top expense categories", on a slice of the breakdown, or on a group of bars of "Cash flow" is a drill.
+The Transactions tab shows what the user clicked, inside the active filter. The filter does not change, and the Overview stays as it was.
+The tab control gives way to the button "← Overview". The filter panel stays, and the user can narrow the list more.
+A slice shows its own subcategory, or only the transactions filed at the category itself. The link "View transactions" shows the whole category.
+The drill ends with the button, the sidebar, another page, or a project change. The links from the Categories page still clear the filter. This depends on F-080.
 
-**F-082 Saved filters** — Future — 2026-10-30
-The app will remember a filter between sessions, or let the user name a filter and open it again.
-After F-079 the user unchecks a group each time the app starts, if the user wants the group out of the figures.
+**F-082 Saved filters** — Done — 2026-10-31
+The user names a filter and opens it again from the button "Saved filters" at the bottom of the filter panel.
+A saved filter keeps what the user took away, not what the user left in. An account, a group, or a category that arrives later is in the filter. The filter drops an id that no longer exists.
+The filter keeps a date or an amount only when the user narrowed it. The filter does not support a relative date, such as "last 30 days".
+The project file holds the filters (version 6). A saved filter is not a ledger change, so it has no undo step.
+An option in the menu opens a project with the filter it had when it closed. The option is off by default. A project always opens with a clean filter when the option is off.
+The code is `gui/logic/saved_filter.py` and `gui/filter_memory.py`.
 
 **F-083 Analyze a group** — Done — 2026-10-30
 The Groups page has a button "Analyze" in place of the cards of its detail pane. The button clears the filter, checks only this group, and shows the Overview.
 The Groups page no longer imports cards from the Dashboard module. This closes the known issue in the notes of `CLAUDE.md`. This depends on F-080.
+
+**F-084 A window of cards in the Transactions list** — Done — 2026-10-31
+The list draws 30 cards at first, then a few more when the view nears the end. It drops the cards that are far from the view.
+A blank above and a blank below keep the room of the rows that have no card. The scrollbar then stands for the whole list, and its handle does not change size.
+The first load takes about 0.1 s for 429 transactions. A drag of the handle shows blank space until the user stops for a moment.
+A row that never had a card has the average height until the list draws it.
+
+**F-085 The Transactions list keeps its place** — Done — 2026-10-31
+After an edit or a change of the filter, the list shows the same transaction at the top of the view.
+When that transaction is no longer in the list, the view goes to the next one that is left.
+A new sort, a drill, or another project starts at the top. A change of density keeps the transaction but not the exact distance. This depends on F-084.
+
+**F-086 Remove a recent project from a list** — Done — 2026-10-31
+A small x shows next to the recent project under the mouse. A click on the x takes the project off the list.
+The file stays on the disk. The project switcher of the sidebar shows no x for the open project. The welcome window shows it for every row.
+The menu item "Remove from list" of the welcome window stays.
 
 ### 4.6 Groups
 
 **F-060 Groups** — Done — 2026-10-25
 A group is a named set of transactions, for example the costs of a condo.
 A transaction can be in many groups. A group changes nothing in its transactions.
-The user picks the transactions by hand. A group can stay out of the totals of the dashboard.
+The user picks the transactions by hand. The filter panel can leave a group out of the figures. See F-079.
 The group page shows the total, the types of category, and the transaction list.
 
 **F-061 Rules for groups** — Future — 2026-10-25
