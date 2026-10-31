@@ -418,10 +418,11 @@ class TestAPageDoesNotPauseItself(GuiCase):
 
 
 @pytest.mark.integration
-class TestTheListIsDrawnInBatches(GuiCase):
-    """A card costs a few milliseconds, so the list draws the first batch, and one more each time the user nears the end."""
+class TestTheListIsAWindow(GuiCase):
+    """The list keeps a window of cards: the first batch, a few more near the end, none far from the view, and a blank of the
+    exact height for the rows that lost their card (a card costs time to lay out, more with every card in the list)."""
 
-    ROWS = 100
+    ROWS = 300
 
     def setUp(self):
         super().setUp()
@@ -433,61 +434,130 @@ class TestTheListIsDrawnInBatches(GuiCase):
                  for i in range(self.ROWS - 4)]
         self.projects.apply(lambda s: s.with_transactions(extra), "Many")
         self.ledger = self.page("Ledger")
-        self.page_ = self.ledger.transactions
+        self.list = self.ledger.transactions
+        self.bar = self.list._scroll.verticalScrollBar()
         self.window.resize(1200, 800)
         self.window.show()
         self.ledger.show_view("transactions")
-        flush()
+        self.settle()
 
-    def settle(self):
-        for _ in range(4):
+    def settle(self, turns=8):
+        for _ in range(turns):
             flush()
 
-    def test_only_the_first_batch_is_drawn_at_first(self):
-        self.assertEqual(self.ROWS, len(self.page_._visible))
-        self.assertGreaterEqual(len(self.page_._cards), self.page_._FIRST)
-        self.assertLess(len(self.page_._cards), self.ROWS)
+    def scroll_to(self, value, turns=40):
+        self.bar.setValue(value)
+        self.settle(turns)
 
-    def test_scrolling_to_the_end_draws_more_until_everything_is_there(self):
-        bar = self.page_._scroll.verticalScrollBar()
-        drawn = [len(self.page_._cards)]
-        for _ in range(30):
-            bar.setValue(bar.maximum())
-            self.settle()
-            drawn.append(len(self.page_._cards))
-            if drawn[-1] == self.ROWS:
+    def to_the_end(self):
+        """Scroll down, as a user would, until the last row has its card."""
+        for _ in range(200):
+            self.scroll_to(self.bar.maximum(), 4)
+            if self.list._cards and self.list._cards[-1].index == self.ROWS - 1:
+                return
+        self.fail("the last row was never drawn")
+
+    def indexes(self):
+        return [card.index for card in self.list._cards]
+
+    def card_of(self, row):
+        return next((card for card in self.list._cards if card.index == row), None)
+
+    def assertViewCovered(self):
+        """Some card is in the view (no blank screen), unless the view is in the blank above, which is then replaced."""
+        top, page = self.bar.value(), self.bar.pageStep()
+        self.assertTrue(any(card.y() < top + page and card.y() + card.height() > top for card in self.list._cards))
+
+    def test_only_a_first_batch_is_drawn_at_first(self):
+        self.assertEqual(self.ROWS, len(self.list._visible))
+        self.assertGreaterEqual(len(self.list._cards), self.list._FIRST)
+        self.assertLess(len(self.list._cards), self.ROWS)
+        self.assertEqual(0, self.list._lo)
+
+    def test_scrolling_to_the_end_reaches_the_last_row_with_a_bounded_window(self):
+        self.to_the_end()
+        self.assertLessEqual(len(self.list._cards), self.list._MAX_DRAWN + self.list._CHUNK)
+        self.assertGreater(self.list._lo, 0)
+        rows = self.indexes()
+        self.assertEqual(list(range(rows[0], rows[0] + len(rows))), rows)                 # in order, none twice, no gap
+        self.assertEqual(self.list._lo, rows[0])
+        self.assertEqual(self.ROWS, self.list._shown)
+        self.assertViewCovered()
+
+    def test_the_blank_above_has_the_height_of_the_rows_that_lost_their_card(self):
+        self.to_the_end()
+        gap = self.list._list_layout.spacing()
+        heights = self.list._heights
+        self.assertEqual(set(range(self.list._lo)), set(heights))                         # every dropped row was measured
+        self.assertEqual(sum(heights.values()) + gap * (self.list._lo - 1), self.list._top.height())
+
+    def test_a_row_is_where_it_was_when_it_comes_back(self):
+        row = 40
+        for _ in range(100):
+            self.scroll_to(self.bar.value() + 300, 4)
+            if self.card_of(row) is not None:
                 break
-        self.assertEqual(self.ROWS, drawn[-1])
-        self.assertTrue(all(b >= a for a, b in zip(drawn, drawn[1:])))
-        self.assertEqual(list(range(self.ROWS)), [card.index for card in self.page_._cards])      # in order, none twice
-        self.assertEqual([e.id for e in self.page_._visible], [card.entry.id for card in self.page_._cards])
+        before = self.card_of(row).y()
+        self.to_the_end()
+        self.assertIsNone(self.card_of(row))                                              # it lost its card
+        for _ in range(200):                                                              # back up, a little at a time
+            self.scroll_to(max(0, self.bar.value() - 150), 4)
+            if self.card_of(row) is not None:
+                break
+        self.assertIsNotNone(self.card_of(row))
+        self.assertGreater(self.list._lo, 0)                                              # through the blank, not from the top
+        self.assertAlmostEqual(before, self.card_of(row).y(), delta=3)
+
+    def test_scrolling_back_up_draws_the_rows_again_down_to_the_first(self):
+        self.to_the_end()
+        for _ in range(200):
+            self.scroll_to(max(0, self.bar.value() - 600), 4)
+            if self.bar.value() == 0 and self.list._lo == 0:
+                break
+        self.assertEqual(0, self.list._lo)
+        self.assertEqual(0, self.list._cards[0].index)
+        self.assertTrue(self.list._top.isHidden())
+        self.assertLessEqual(len(self.list._cards), self.list._MAX_DRAWN + self.list._CHUNK)
+        self.assertViewCovered()
+
+    def test_a_jump_from_the_end_to_the_top_puts_the_window_at_the_top_at_once(self):
+        self.to_the_end()
+        self.bar.setValue(0)
+        self.assertEqual(0, self.list._lo)                                                # no event loop in between
+        self.settle(60)
+        self.assertEqual(0, self.list._lo)
+        self.assertEqual(0, self.list._cards[0].index)
+        self.assertViewCovered()
+
+    def test_a_jump_to_the_middle_of_what_was_scrolled_shows_the_rows_there(self):
+        self.to_the_end()
+        middle = self.list._top.height() // 2
+        self.scroll_to(middle, 60)
+        self.assertViewCovered()
+        view_top = self.bar.value()
+        shown = [card for card in self.list._cards if card.y() <= view_top + 10 and card.y() + card.height() >= view_top]
+        self.assertTrue(shown)
+        self.assertLess(shown[0].index, self.list._lo + 30)
 
     def test_a_new_filter_starts_again_from_the_first_batch(self):
-        bar = self.page_._scroll.verticalScrollBar()
-        for _ in range(3):
-            bar.setValue(bar.maximum())
-            self.settle()
-        self.assertGreater(len(self.page_._cards), self.page_._FIRST + self.page_._BATCH)
-        self.page_._panel._search.setText("shop")
+        self.to_the_end()
+        self.list._panel._search.setText("shop")
         self.settle()
-        cards = self.page_._cards
-        self.assertGreaterEqual(len(cards), self.page_._FIRST)
-        self.assertLessEqual(len(cards), self.page_._FIRST + 2 * self.page_._BATCH)
+        cards = self.list._cards
+        self.assertEqual(0, self.list._lo)
+        self.assertEqual({}, self.list._heights)
+        self.assertGreaterEqual(len(cards), self.list._FIRST)
         self.assertLess(len(cards), self.ROWS - 4)
-        self.assertEqual(list(range(len(cards))), [card.index for card in cards])          # from the first row again
+        self.assertEqual(list(range(len(cards))), [card.index for card in cards])
 
     def test_a_card_that_is_drawn_later_shows_that_it_is_selected(self):
-        self.page_._selected_ids = {e.id for e in self.page_._visible}        # "Select All"
-        self.page_._sync_selection_visuals()
-        bar = self.page_._scroll.verticalScrollBar()
-        for _ in range(30):
-            bar.setValue(bar.maximum())
-            self.settle()
-            if len(self.page_._cards) == self.ROWS:
-                break
-        self.assertTrue(all(card.property("selected") == "true" for card in self.page_._cards))
+        self.list._selected_ids = {e.id for e in self.list._visible}                      # "Select All"
+        self.list._sync_selection_visuals()
+        self.to_the_end()
+        self.assertTrue(all(card.property("selected") == "true" for card in self.list._cards))
 
-    def test_a_list_that_is_too_short_to_scroll_still_fills_the_screen(self):
-        self.window.resize(1200, 2400)                                          # more room than one batch fills
-        self.settle()
-        self.assertGreater(len(self.page_._cards), self.page_._FIRST)
+    def test_a_window_taller_than_the_first_batch_still_fills_the_screen(self):
+        self.window.resize(1200, 2400)
+        self.settle(20)
+        self.assertGreater(len(self.list._cards), self.list._FIRST)
+        self.assertViewCovered()
