@@ -34,18 +34,11 @@ from budgie.gui.style import painted_icon
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.transaction_table import EntryTable
 from budgie.gui.widgets.layouts import clear_layout
+from budgie.gui.widgets.dots import dot_label
 from budgie.ledger.grouping import add_to_group, members_of, remove_from_group
 from budgie.ledger.ids import GroupId
 from budgie.ledger.records.groups import GroupRecord
 from budgie.ledger.state import LedgerState
-
-
-def _dot(color: str, size: int = 10) -> QLabel:
-    """A small filled circle."""
-    label = QLabel()
-    label.setFixedSize(size, size)
-    label.setStyleSheet(f"background: {color}; border-radius: {size // 2}px; border: none;")
-    return label
 
 
 class _GroupItem(QFrame):
@@ -69,7 +62,7 @@ class _GroupItem(QFrame):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 8, 12, 8)
         layout.setSpacing(8)
-        layout.addWidget(_dot(line.group.color or p.text_hint), alignment=Qt.AlignVCenter)
+        layout.addWidget(dot_label(line.group.color or p.text_hint), alignment=Qt.AlignVCenter)
         texts = QVBoxLayout()
         texts.setSpacing(1)
         name = QLabel(line.group.name)
@@ -221,7 +214,7 @@ class GroupsPage(ReloadingPage):
 
         header = QHBoxLayout()
         header.setSpacing(10)
-        header.addWidget(_dot(group.color or p.text_hint, 14), alignment=Qt.AlignVCenter)
+        header.addWidget(dot_label(group.color or p.text_hint, 14), alignment=Qt.AlignVCenter)
         name = QLabel(group.name)
         name.setStyleSheet(f"color: {p.text_primary}; font-size: {app.typo.size_h1}pt; font-weight: {app.typo.weight_bold};")
         header.addWidget(name)

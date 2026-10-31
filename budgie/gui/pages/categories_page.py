@@ -21,7 +21,7 @@ from typing import Callable, Optional
 from uuid import uuid4
 
 from PyQt5.QtCore import QSize, Qt, pyqtSignal, pyqtSlot
-from PyQt5.QtGui import QColor, QCursor, QIcon, QPainter, QPixmap
+from PyQt5.QtGui import QCursor, QIcon
 from PyQt5.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -57,6 +57,7 @@ from budgie.ledger.state import LedgerState
 from budgie.gui.widgets.dialog_buttons import make_default
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.layouts import clear_layout
+from budgie.gui.widgets.dots import dot_icon, dot_pixmap
 
 _MONO = "Consolas"
 
@@ -70,29 +71,6 @@ def _type_color(cat_type: CategoryType) -> str:
         CategoryType.Savings:  p.savings,
         CategoryType.Transfer: "#888780",
     }[cat_type]
-
-
-_dot_cache: dict[tuple[str, int], QPixmap] = {}
-
-
-def _dot_pixmap(color: str, px: int = 8) -> QPixmap:
-    """Small filled circle used by type chips and tree headers."""
-    key = (color, px)
-    cached = _dot_cache.get(key)
-    if cached is not None:
-        return cached
-    scale = 2
-    pixmap = QPixmap(px * scale, px * scale)
-    pixmap.setDevicePixelRatio(scale)
-    pixmap.fill(Qt.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.Antialiasing)
-    painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor(color))
-    painter.drawEllipse(0, 0, px, px)
-    painter.end()
-    _dot_cache[key] = pixmap
-    return pixmap
 
 
 # ── Tree row ───────────────────────────────────────────────────────────────────
@@ -721,7 +699,7 @@ class CategoriesPage(ReloadingPage):
             head_layout.setContentsMargins(14, 8, 14, 4)
             head_layout.setSpacing(6)
             dot = QLabel()
-            dot.setPixmap(_dot_pixmap(_type_color(cat_type), 6))
+            dot.setPixmap(dot_pixmap(_type_color(cat_type), 6))
             head_layout.addWidget(dot)
             name = QLabel(cat_type.value.upper())
             name.setStyleSheet(
@@ -1386,4 +1364,4 @@ class CategoriesPage(ReloadingPage):
 
 def _chip_icon(cat_type: CategoryType) -> QIcon:
     """Dot icon for a type chip."""
-    return QIcon(_dot_pixmap(_type_color(cat_type), 7))
+    return dot_icon(_type_color(cat_type), 7)

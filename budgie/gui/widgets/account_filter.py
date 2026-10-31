@@ -17,6 +17,7 @@ from PyQt5.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QToolButton, QVBoxLa
 from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.logic.account_filter import Check, OwnerGroup, check_state
+from budgie.gui.widgets.dots import dot_label
 from budgie.ledger.ids import AccountId, PersonId
 
 _CHEVRON = 14     # the width of the fold button of a person
@@ -121,7 +122,7 @@ class AccountFilter(QWidget):
         layout.addWidget(box)
 
         if group.color:
-            layout.addWidget(self._dot(group.color, app))
+            layout.addWidget(dot_label(group.color, 7))
         layout.addStretch()
         layout.addWidget(self._count(group.count, app))
         self._set_chevron(group.owner_id)
@@ -138,16 +139,10 @@ class AccountFilter(QWidget):
         box.toggled.connect(partial(self._on_account_toggled, line.id))
         self._boxes[line.id] = box
         layout.addWidget(box)
-        layout.addWidget(self._dot(app.palette.account_color(line.type_name), app))
+        layout.addWidget(dot_label(app.palette.account_color(line.type_name), 7))
         layout.addStretch()
         layout.addWidget(self._count(line.count, app))
         return row
-
-    @staticmethod
-    def _dot(color: str, app: BudgieApp) -> QLabel:
-        dot = QLabel("●")
-        dot.setStyleSheet(f"color: {color}; font-size: {app.typo.size_xs - 1}pt;")
-        return dot
 
     @staticmethod
     def _count(count: int, app: BudgieApp) -> QLabel:

@@ -45,6 +45,7 @@ from budgie.ledger.state import LedgerState
 from budgie.gui.widgets.dialog_buttons import make_default
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.layouts import clear_layout
+from budgie.gui.widgets.dots import dot_icon
 
 # Rotation used when creating persons, so avatars land on palette colors
 # instead of Person's random default.
@@ -475,7 +476,7 @@ class AccountsPage(ReloadingPage):
             chip.setCheckable(True)
             chip.setChecked(self._chip_state.get(account_type, True))
             chip.setCursor(Qt.PointingHandCursor)
-            chip.setIcon(_dot_icon(_type_pill_color(account_type)))
+            chip.setIcon(dot_icon(_type_pill_color(account_type)))
             chip.toggled.connect(
                 lambda checked, t=account_type: self._on_chip(t, checked))
             self._chips_layout.addWidget(chip)
@@ -859,20 +860,3 @@ class AccountsPage(ReloadingPage):
             BudgieApp.instance().projects.apply(change, label)
         except Exception as exc:   # the ledger refuses what would break a reference
             QMessageBox.warning(self, "Cannot apply change", str(exc))
-
-
-def _dot_icon(color: str):
-    """Small filled-circle icon for the type chips."""
-    from PyQt5.QtGui import QIcon
-    scale = 2
-    px = 7
-    pixmap = QPixmap(px * scale, px * scale)
-    pixmap.setDevicePixelRatio(scale)
-    pixmap.fill(Qt.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.Antialiasing)
-    painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor(color))
-    painter.drawEllipse(0, 0, px, px)
-    painter.end()
-    return QIcon(pixmap)
