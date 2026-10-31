@@ -1,6 +1,7 @@
 <!DOCTYPE RCC>
 <RCC version="1.0">
   <qresource prefix="/icons">
+    <file alias="audit.png">icons/audit.png</file>
     <file alias="calendar.png">icons/calendar.png</file>
     <file alias="chevron_down.png">icons/chevron_down.png</file>
     <file alias="chevron_right.png">icons/chevron_right.png</file>

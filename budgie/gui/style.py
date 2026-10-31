@@ -980,13 +980,14 @@ QTableWidget {{
     selection-background-color: rgba(55, 138, 221, 0.15);
     selection-color: {p.text_primary};
 }}
+QTableWidget::item {{ padding: 4px 14px; }}        /* air between the columns */
 QHeaderView::section {{
     background: {p.main_bg};
     color: {p.text_muted};
     border: none;
     border-bottom: 1px solid {p.border};
     border-right: 1px solid {p.border};
-    padding: 4px 8px;
+    padding: 4px 14px;
     font-size: {t.size_sm}pt;
     font-weight: {t.weight_semibold};
 }}

@@ -36,6 +36,7 @@ from budgie.analysis.audit import (
     remove_copies,
 )
 from budgie.analysis.entries import Entry, build_entries
+from budgie.ledger.accounts import account_labels
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic.money import fmt_money
 from budgie.gui.logic.presentation import pill_text
@@ -144,6 +145,7 @@ class AuditPage(ReloadingPage):
         self._transfers: Optional[TransferMatch] = None
         self._keep: dict[frozenset[AccountId], AccountId] = {}      # the account the user keeps, by set of accounts
         self._checks: list[_Check] = []
+        self._names: dict[AccountId, str] = {}      # the account names with their owners
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(s.spacing_lg, s.spacing_md, s.spacing_lg, s.spacing_md)
@@ -208,6 +210,7 @@ class AuditPage(ReloadingPage):
             self._subtitle.setText("No project open")
         else:
             entries = build_entries(self._state)
+            self._names = self._name_accounts(self._state)
             self._pairs = find_duplicate_pairs(entries)
             self._transfers = match_transfers(entries)
             self._checks = self._make_checks()
@@ -290,6 +293,16 @@ class AuditPage(ReloadingPage):
         table.setMinimumHeight(min(38 + 30 * max(len(rows), 1), 420))      # the header, and a row each
         return table
 
+    def _name_accounts(self, state: LedgerState) -> dict[AccountId, str]:
+        """Every account with its owner, ``Name (Owner)``, so the user can tell whose accounts these are. The label of
+        ``account_labels`` has the owner already when two accounts share a name; an account with no owner keeps its name."""
+        names = {}
+        for account_id, label in account_labels(state).items():
+            owner_id = state.accounts[account_id].owner_id
+            owner = state.persons.get(owner_id) if owner_id is not None else None
+            names[account_id] = label if owner is None or label.endswith(f"({owner.name})") else f"{label} ({owner.name})"
+        return names
+
     # ── Duplicate lines ──────────────────────────────────────────────────────
 
     def _draw_duplicates(self) -> None:
@@ -317,7 +330,7 @@ class AuditPage(ReloadingPage):
         box.setContentsMargins(14, 12, 14, 12)
         box.setSpacing(8)
 
-        names = " + ".join(pair.labels[a] for a in pair.accounts)
+        names = " + ".join(self._names[a] for a in pair.accounts)
         title = QLabel(f"{names} · {_plural(len(pair.lines), 'line')}")
         title.setStyleSheet(f"color: {p.text_primary}; font-weight: 600; background: transparent;")
         box.addWidget(title)
@@ -329,7 +342,7 @@ class AuditPage(ReloadingPage):
         choice.addWidget(label)
         combo = QComboBox()
         for account in pair.accounts:
-            combo.addItem(f"{pair.labels[account]} ({_plural(pair.sizes[account], 'transaction')})", account)
+            combo.addItem(f"{self._names[account]} ({_plural(pair.sizes[account], 'transaction')})", account)
         combo.setCurrentIndex(pair.accounts.index(keep))
         choice.addWidget(combo)
         choice.addStretch()
@@ -339,7 +352,7 @@ class AuditPage(ReloadingPage):
         choice.addWidget(button)
         box.addLayout(choice)
 
-        rows = [[line.day.isoformat(), line.description, ", ".join(c.account_label for c in line.copies), _cents(line.amount)]
+        rows = [[line.day.isoformat(), line.description, ", ".join(self._names[c.account.id] for c in line.copies), _cents(line.amount)]
                 for line in pair.lines]
         box.addWidget(self._table(["Date", "Description", "In", "Amount"], rows, [float(l.amount) for l in pair.lines], 3))
 
@@ -347,7 +360,7 @@ class AuditPage(ReloadingPage):
             kept = combo.currentData()
             self._keep[group] = kept
             gone = pair.copies_to_remove(kept)
-            others = ", ".join(pair.labels[a] for a in pair.accounts if a != kept)
+            others = ", ".join(self._names[a] for a in pair.accounts if a != kept)
             button.setText(f"Remove {len(gone)} {'copy' if len(gone) == 1 else 'copies'} from {others}")
             button.setToolTip("Delete these transactions; the ones in the chosen account stay. This can be undone.")
 
@@ -363,8 +376,8 @@ class AuditPage(ReloadingPage):
         answer = QMessageBox.question(
             self, "Remove copies",
             f"Remove {count} transaction{'s' * (count != 1)} from "
-            f"{', '.join(pair.labels[a] for a in pair.accounts if a != keep)}?\n\n"
-            f"The same lines stay in {pair.labels[keep]}. You can undo this.",
+            f"{', '.join(self._names[a] for a in pair.accounts if a != keep)}?\n\n"
+            f"The same lines stay in {self._names[keep]}. You can undo this.",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer == QMessageBox.Yes:
             self.remove_copies(pair, keep)
@@ -387,7 +400,7 @@ class AuditPage(ReloadingPage):
         gone = pair.copies_to_remove(keep)
         if not gone:
             return False
-        names = ", ".join(pair.labels[a] for a in pair.accounts if a != keep)
+        names = ", ".join(self._names[a] for a in pair.accounts if a != keep)
         try:
             BudgieApp.instance().projects.apply(remove_copies(gone), f"Remove {len(gone)} duplicate line(s) from {names}")
         except Exception as exc:     # the ledger refuses what would break a reference
@@ -414,7 +427,7 @@ class AuditPage(ReloadingPage):
             self._hint("Every transfer has its other half.")
             return
         entries: list[Entry] = list(match.unmatched)
-        rows = [[e.txn.date.strftime("%Y-%m-%d"), e.txn.description, e.account_label, pill_text(e), _cents(e.txn.amount)]
+        rows = [[e.txn.date.strftime("%Y-%m-%d"), e.txn.description, self._names[e.account.id], pill_text(e), _cents(e.txn.amount)]
                 for e in entries]
         self._detail.addWidget(self._table(["Date", "Description", "Account", "Category", "Amount"], rows,
                                            [float(e.txn.amount) for e in entries], 4))

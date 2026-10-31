@@ -9,6 +9,7 @@ from PyQt5.QtWidgets import QComboBox, QPushButton
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.categorization import Categorization
+from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from tests.gui.test_gui_smoke import GuiCase, flush
 
@@ -84,3 +85,48 @@ class TestAuditPage(GuiCase):
         self.audit._draw_detail()
         combo = self.audit.findChildren(QComboBox)[0]
         self.assertEqual(self.card.id, combo.currentData())
+
+
+class TestAuditPageDetails(GuiCase):
+    def setUp(self):
+        super().setUp()
+        self.open_project()
+        self.alex, self.sam = PersonRecord(uuid4(), "Alex", "#1D9E75"), PersonRecord(uuid4(), "Sam", "#7F77DD")
+        self.card = AccountRecord(uuid4(), "Card", AccountType.CREDIT_CARD, owner_id=self.alex.id)
+        self.savings = AccountRecord(uuid4(), "Savings", AccountType.SAVINGS, owner_id=self.alex.id)
+        self.joint = AccountRecord(uuid4(), "Joint", AccountType.CHECKING, owner_id=self.sam.id)
+        self.shop = [txn(self.card, d, "-10", f"SHOP {d}") for d in range(10, 14)]
+        # two separate sets: Card + Savings share one line, Card + Joint share another
+        self.one = [txn(self.card, 3, "1.26", "INTEREST"), txn(self.savings, 3, "1.26", "INTEREST")]
+        self.two = [txn(self.card, 4, "-9", "GYM"), txn(self.joint, 4, "-9", "GYM")]
+        self.projects.apply(
+            lambda s: s.with_persons([self.alex, self.sam]).with_accounts([self.card, self.savings, self.joint])
+            .with_transactions([*self.shop, *self.one, *self.two]), "Seed")
+        flush()
+        self.audit = self.page("Audit")
+
+    def test_two_separate_sets_get_a_card_each_with_their_own_choice(self):
+        self.assertEqual(2, len(self.audit._pairs))
+        self.assertEqual(2, len(self.audit.findChildren(QComboBox)))
+        first, second = self.audit._pairs
+        self.audit._keep[frozenset(first.accounts)] = max(first.accounts, key=lambda a: first.sizes[a])
+        self.audit._draw_detail()
+        flush()
+        self.assertEqual(2, len(self.audit.findChildren(QComboBox)))
+        self.audit.remove_copies(first, self.audit._keep[frozenset(first.accounts)])      # one set fixed, the other stays
+        flush()
+        self.assertEqual(1, len(self.audit._pairs))
+        self.assertEqual(frozenset(second.accounts), frozenset(self.audit._pairs[0].accounts))
+
+    def test_every_account_is_shown_with_its_owner(self):
+        self.assertEqual("Card (Alex)", self.audit._names[self.card.id])
+        self.assertEqual("Joint (Sam)", self.audit._names[self.joint.id])
+        combo_texts = [c.itemText(i) for c in self.audit.findChildren(QComboBox) for i in range(c.count())]
+        self.assertTrue(all("(Alex)" in t or "(Sam)" in t for t in combo_texts))
+
+    def test_a_shared_account_name_does_not_get_the_owner_twice(self):
+        twin = AccountRecord(uuid4(), "Card", AccountType.CREDIT_CARD, owner_id=self.sam.id)
+        self.projects.apply(lambda s: s.with_accounts([twin]), "Twin")
+        flush()
+        self.assertEqual("Card (Alex)", self.audit._names[self.card.id])
+        self.assertEqual("Card (Sam)", self.audit._names[twin.id])
