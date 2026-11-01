@@ -2,48 +2,78 @@
   <img src="budgie/assets/budgie_no_bg.png" width="360" alt="Budgie, the mascot: a green budgerigar standing on a stack of gold coins">
 </p>
 
+---
 # Budgie
 
-Personal budgeting that never changes your data behind your back. Budgie imports bank statements, sorts
-transactions into categories with rules, and shows **what a change will do before it does it**. Every change
-can be undone, and your work is saved to one small file as you go.
+A personal budgeting app that never changes your data behind your back.
 
-> **Status: porting.** The new core described here is complete and tested, and the desktop app runs on it
-> (`uv run budgie-ui`): Dashboard, Transactions, Accounts & Persons, Categories and Import are ported with
-> their original look. The Export page and transfer expansion are still to come.
+Budgie reads your bank statements, sorts the transactions into categories with rules you write, and shows you **what a
+change will do before it does it**. Every change can be undone, and your work is saved to a single file as you go.
+Nothing leaves your computer.
 
----
+Budgie has two faces that share one engine:
 
-## What works today
-
-- **Import bank statements (CSV)** with any column layout. Dates, amounts and delimiters are detected (`19 Jan. 2026`,
-  `1.234,56`, `D/MM/YYYY` and more), a bad row is reported with its line number instead of stopping the import.
-- **Safe re-imports.** A statement that overlaps one you already imported is recognised: rows with a bank id are
-  certain duplicates, and a run of rows you already have is held back for you to decide.
-- **Categories and rules.** Import and export a category tree as JSON. Rules are regular expressions and fuzzy
-  keywords, combinable with `AND`, `OR` and `NOT`.
-- **Auto-categorization with a preview.** The engine ranks matches (subcategory beats category beats type, exact
-  beats fuzzy), respects what you categorized by hand, and returns a change you can look at, apply, or undo.
-  50,000 transactions against 346 rules take about 7 seconds.
-- **Excel report.** One workbook: an editable transactions table (category dropdowns) and a summary sheet per
-  category type whose totals are live formulas. `ExcelReport().export(state, "report.xlsx")`.
-- **A task list for long work.** Auto-categorize runs in the background with a progress bar; the sidebar shows what is
-  running, and a click opens the full list with errors and a cancel button. The window stays usable.
-- **Undo and redo for everything**, because every edit is a change applied to an immutable snapshot of the ledger.
-- **One project file.** SQLite, saved incrementally (a one-row save takes milliseconds), versioned with automatic
-  upgrades and a backup, safe in a synced folder such as OneDrive.
+- **The desktop app** is for everyday use: import, review, categorize, explore.
+- **The Python library** is for scripts and automation: the same operations, without a window.
 
 ---
 
-## Quickstart
+## In the desktop app
+
+Start it with `uv run budgie-ui`. It reopens the project you used last.
+
+- **See where the money goes.** The Overview shows income, expenses, savings and net for any period, spending over
+  time, the top categories, your latest transactions and how much of the ledger is categorized. Click a bar, a slice
+  or a category to see the transactions behind it.
+- **Browse and edit every transaction.** Search, multi-select and edit as many as you like, in a comfortable or a
+  compact layout. The list stays fast with tens of thousands of rows.
+- **Filter the way you think.** Filter by person, account, group, date, amount, status or category. Save a filter
+  under a name and call it back later.
+- **Import any bank statement.** Pick a CSV file and map its columns once; Budgie remembers the layout for each
+  account. It detects delimiters, encodings, date formats (`19 Jan. 2026`, `D/MM/YYYY`) and money formats
+  (`1.234,56`). A bad row is reported with its line number instead of stopping the import.
+- **Import twice without fear.** A row with a bank id that you already have is skipped. A run of rows you already have
+  is held back for you to decide.
+- **Several people, several accounts.** Keep accounts per person. Two people can each have a "Chequing" without a mix-up.
+- **Categories and rules.** A three-level tree: type, category, subcategory. A rule is a regular expression or fuzzy
+  keywords, combined with AND, OR and NOT, and can be limited by amount or date. The rule editor shows live samples
+  of what it matches while you type. Load a whole tree with its rules from a JSON file, with a preview of what it
+  would add. Or bring the categories you have up to date with a file: missing rules are added, a changed
+  description is taken over, and rules the file lacks are removed only if you ask.
+- **Auto-categorize with a preview.** The best match wins (subcategory over category, exact over fuzzy). Categories you
+  set by hand are never replaced. You see the result before you keep it. Long work runs in the background with a
+  progress bar and a cancel button.
+- **Groups.** Collect transactions that belong together (a trip, a renovation) without changing how they are
+  categorized. A group has its own totals and can be isolated on the Overview.
+- **Audit.** Check the ledger for trouble: the same line imported into two accounts, runs of repeated lines, and
+  transfers between your accounts that have no matching other side. Fixes are changes like any other, so you can undo them.
+- **Export part of the ledger as a project of its own.** Choose accounts, a date range and which category definitions
+  to take, and whether the category of each transaction, the rules and the groups come along. The page shows what the
+  file will hold before you write it. The result is a normal Budgie project that you can open, hand on or keep as an
+  archive. Your open project is never touched.
+- **Undo and redo for everything.** A history list (Ctrl+H) names each step in words and jumps to any point in one click.
+- **Autosave.** Every change is saved the moment you make it.
+
+## In code only
+
+Everything above also works from Python. Some things exist only here:
+
+- **Excel report.** One workbook with an editable transactions table (category dropdowns) and a summary sheet per
+  category type whose totals are live formulas (needs Excel 365). `ExcelReport().export(state, "report.xlsx")`.
+- **Export of categories as JSON.** Write a category tree with its rules to a file, to move it to another project.
+- **Export from a script.** `export_project(state, ExportSelection(first=date(2026, 1, 1)), "part.budgie")` writes
+  the same project file as the Export page, and `extract(state, selection)` gives the smaller ledger without writing.
+- **Previews you can inspect.** `session.preview(change)` returns the new ledger and a diff without applying anything.
+- **Ledger analysis.** Totals by any key, over any set of transactions, in exact `Decimal` arithmetic.
+
+### Quickstart
 
 ```bash
 uv sync --extra dev      # create .venv and install everything
 uv run pytest            # run the tests
-uv run budgie-ui         # the desktop app
 ```
 
-The whole loop, from nothing to a categorized, saved ledger (this exact code is run against the sample files):
+From nothing to a categorized, saved ledger (this code is run against the sample files):
 
 ```python
 from pathlib import Path
@@ -86,17 +116,20 @@ session.undo()                                         # ...or take it back
 
 Reopen it later with `project, state = ProjectFile.open("household.budgie")`.
 
+The `samples/` folder holds made-up statements for two people and a category tree with about 350 rules, so you can try
+Budgie without using your own data.
+
 ---
 
-## Ideas the code is built on
+## How it works
 
 | Idea | What it means |
 |---|---|
-| **Immutable ledger** | `LedgerState` is a snapshot of six stores. A change makes a new snapshot and shares everything that did not change. |
-| **Session** | Holds the current snapshot with undo and redo. `preview` computes a change and its diff; `commit` applies it. |
-| **Import / Export** | One vocabulary for every file format and kind of data: a **Format** (how bytes look), a **Subject** (what moves), a **Batch**, a **Plan** and a **Verdict** (your decision). |
-| **Links** | Every reference between stores is declared once (`ledger/links.py`): what a delete cascades to, what is cleared, what is kept. |
-| **Time** | Dates are timezone-aware and stored in UTC. A statement date is midnight UTC of that day, so `.date()` is always the day the bank printed. |
+| **Immutable ledger** | The ledger is a snapshot. A change makes a new snapshot and shares everything that did not change, which is what makes preview and undo cheap and safe. |
+| **Everything is a change** | Imports, categorization, edits and audit fixes all go the same way: preview, then keep. Each has a label, which is the text of the history. |
+| **One project file** | A small SQLite file, saved a little at a time, upgraded automatically (with a backup first), and safe in a synced folder such as OneDrive. |
+| **Plain money** | Expenses are negative. Amounts are exact decimals, never floats. Dates are stored in UTC, so a statement date is always the day the bank printed. |
+| **Private by design** | No account, no network. Your statements and your project file stay on your machine. |
 
 ---
 
@@ -104,35 +137,34 @@ Reopen it later with `project, state = ProjectFile.open("household.budgie")`.
 
 ```
 budgie/                     the package
-├── ledger/                                 the immutable model: state, index, diff, links, ids, grouping
-│   ├── records/                            frozen records: person, account, transaction, category, rules
-│   └── graph/                              node API: rich, state-bound views over the records
-├── analysis/                               entries (a transaction with its account and category) and scopes, for any reader
-├── matching/                               rule matching (matcher.py) and the categorization engine
-├── session/                                undo / redo, preview / commit, history
-├── readers/                                CSV parsing: delimiters, dates, money, column mapping
-├── project/                                the SQLite project file: tables, migrations, autosave
-├── interchange/                            import and export: formats, subjects, plans
-├── reports/                                Excel report
-├── gui/                                    the desktop app (PyQt5)
-│   ├── logic/  pages/  dialogs/  widgets/  Qt-free logic, then the screens, windows and small widgets
-│   └── app.py  style.py  project_manager.py  tasks.py
-├── utils/                                  errors, progress callback, time helpers, memo
-├── assets/budgie.png                       the mascot
-└── DIARY.md                                ideas and issues log
-tools/                      resource builder and the showcase script
+├── ledger/                 the immutable model: state, links, records, node API
+├── analysis/               entries (a transaction with its account and category), scopes, totals, audit checks
+├── matching/               rule matching and the categorization engine
+├── session/                undo / redo, preview / commit, history
+├── readers/                CSV parsing: delimiters, dates, money, column mapping
+├── project/                the SQLite project file: tables, migrations, autosave
+├── interchange/            import and export: formats, subjects, plans
+├── reports/                Excel report
+├── gui/                    the desktop app (PyQt5)
+└── utils/                  errors, progress callback, time helpers
 tests/                      the test suite, in folders that mirror the packages
-samples/                    made-up statements for two people, plus categories (for demos and tests)
-dev_files/                  sample statements and categories.json (not tracked)
+samples/                    made-up statements and categories, for demos and tests
 ```
 
----
+A package imports only from the ones above it in the stack (`utils`, `ledger`, `analysis`, then `matching`, `session`
+and `readers`, then `project`, `interchange`, `reports` and `gui`), and a test checks it. Nothing outside `gui` knows
+about Qt.
 
 ## Developing
 
 ```bash
 uv run pytest                              # tests
-uv run --with mypy mypy --strict budgie    # types (memo.py is a known leftover, see the diary)
+uv run --with mypy mypy --strict budgie    # types
 ```
 
-`budgie/DIARY.md` is the project's diary: planned features, the current horizon and known issues.
+`CLAUDE.md` describes the architecture and conventions in detail. `budgie/DIARY.md` is the project's diary: ideas,
+the plan ahead and known issues.
+
+## License
+
+GPL v3. See `LICENSE`.
