@@ -16,18 +16,14 @@ from __future__ import annotations
 
 from dataclasses import replace
 from decimal import Decimal
-from pathlib import Path
 from typing import Callable, Optional
 from uuid import uuid4
 
 from PyQt5.QtCore import QSize, Qt, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QCursor, QIcon
 from PyQt5.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDialog,
-    QFileDialog,
-    QFormLayout,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -36,348 +32,47 @@ from PyQt5.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from budgie.gui.app import BudgieApp
+from budgie.gui.dialogs.category_dialogs import ImportCategoriesDialog, NewCategoryDialog
+from budgie.gui.widgets.category_rows import MONO, PatternRow, TreeRow, color_of_type
 from budgie.gui.logic.category_ops import add_category, rule_matches, rule_tag, sibling_name_taken
 from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.analysis.entries import CategoryGroup, CategoryView, Entry, build_entries
 from budgie.gui.style import painted_icon
 from budgie.ledger.ids import CategoryId
-from budgie.interchange.category_sync import CategorySync, plan_sync
-from budgie.interchange.formats.json_format import JsonCategoryFormat
 from budgie.matching.matcher import describe, describe_rule, errors
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
 from budgie.ledger.records.rules import KeywordSpec, RegexSpec, RuleRecord
 from budgie.ledger.state import LedgerState
-from budgie.gui.widgets.dialog_buttons import make_default
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.dots import dot_icon, dot_pixmap
 from budgie.gui.widgets.edits import apply_or_warn
 from budgie.gui.widgets.master_detail import page_header
 
-_MONO = "Consolas"
 
 
-def _type_color(cat_type: CategoryType) -> str:
-    """Semantic dot color per type; Transfer stays neutral gray per spec."""
-    p = BudgieApp.instance().palette
-    return {
-        CategoryType.Income:   p.income,
-        CategoryType.Expense:  p.expense,
-        CategoryType.Savings:  p.savings,
-        CategoryType.Transfer: p.neutral,
-    }[cat_type]
 
 
 # ── Tree row ───────────────────────────────────────────────────────────────────
 
-class _TreeRow(QPushButton):
-    """
-    One selectable row of the hierarchy tree.
-
-    ``kind`` is ``"cat"``, ``"sub"``, or ``"uncat"``. Category rows carry a
-    chevron toggle that expands/collapses their subcategories without
-    changing the selection.
-    """
-
-    toggled_expand = pyqtSignal()
-
-    def __init__(
-        self,
-        kind: str,
-        text: str,
-        count: int,
-        indent: int = 0,
-        expandable: bool = False,
-        expanded: bool = True,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self.kind = kind
-        self.setProperty("role", "tree-row")
-        self.setProperty("selected", "false")
-        self.setCursor(Qt.PointingHandCursor)
-
-        app = BudgieApp.instance()
-        p = app.palette
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(14 + indent, 5, 14, 5)
-        layout.setSpacing(6)
-
-        if expandable:
-            chev = QToolButton()
-            chev.setAutoRaise(True)
-            chev.setFixedSize(14, 14)
-            chev.setCursor(Qt.PointingHandCursor)
-            icon_name = "chevron_down" if expanded else "chevron_right"
-            chev.setIcon(app.icons.tinted(icon_name, p.text_hint))
-            chev.setIconSize(QSize(10, 10))
-            chev.clicked.connect(self.toggled_expand)
-            layout.addWidget(chev)
-
-        name_lbl = QLabel(text)
-        if kind == "cat":
-            name_lbl.setStyleSheet("font-weight: 500;")
-        elif kind == "uncat":
-            name_lbl.setStyleSheet(f"font-style: italic; color: {p.attention_text};")
-        else:
-            name_lbl.setStyleSheet(f"color: {p.text_muted};")
-        layout.addWidget(name_lbl)
-        layout.addStretch()
-
-        count_lbl = QLabel(str(count))
-        count_color = p.attention_text if kind == "uncat" else p.text_hint
-        count_lbl.setStyleSheet(
-            f"color: {count_color}; font-size: {app.typo.size_sm}pt;"
-        )
-        layout.addWidget(count_lbl)
-
-        # Labels must not swallow the selection click; the chevron keeps its own.
-        for child in self.findChildren(QLabel):
-            child.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-
-    def set_selected(self, selected: bool) -> None:
-        self.setProperty("selected", "true" if selected else "false")
-        self.style().unpolish(self)
-        self.style().polish(self)
 
 
 # ── Pattern row ────────────────────────────────────────────────────────────────
 
-class _PatternRow(QFrame):
-    """Rule editor row: kind tag, monospace expression, hits, hover ✕."""
-
-    deleteRequested = pyqtSignal()
-
-    def __init__(self, kind_label: str, tag_role: str, expression: str,
-                 hits: Optional[int], parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setProperty("role", "row-card")
-        app = BudgieApp.instance()
-        p = app.palette
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 7, 10, 7)
-        layout.setSpacing(8)
-
-        tag = QLabel(kind_label)
-        tag.setProperty("role", tag_role)
-        layout.addWidget(tag)
-
-        expr = QLabel(expression)
-        expr.setStyleSheet(f"font-family: {_MONO}; font-size: {app.typo.size_sm + 1}pt;")
-        expr.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        layout.addWidget(expr, stretch=1)
-
-        hits_text = f"{hits} hits" if hits is not None else "invalid"
-        hits_lbl = QLabel(hits_text)
-        hits_color = p.amber if hits is None else p.text_muted
-        hits_lbl.setStyleSheet(
-            f"color: {hits_color}; font-size: {app.typo.size_sm}pt;"
-        )
-        layout.addWidget(hits_lbl)
-
-        delete_btn = QToolButton()
-        delete_btn.setProperty("role", "tool")
-        delete_btn.setProperty("danger", "true")
-        delete_btn.setIcon(painted_icon("close", p.text_muted, 12))
-        delete_btn.setIconSize(QSize(12, 12))
-        delete_btn.setCursor(Qt.PointingHandCursor)
-        delete_btn.setToolTip("Remove pattern")
-        delete_btn.clicked.connect(self.deleteRequested)
-        policy = delete_btn.sizePolicy()
-        policy.setRetainSizeWhenHidden(True)
-        delete_btn.setSizePolicy(policy)
-        delete_btn.hide()
-        layout.addWidget(delete_btn)
-        self._delete_btn = delete_btn
-
-    def enterEvent(self, event) -> None:
-        self._delete_btn.show()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self._delete_btn.hide()
-        super().leaveEvent(event)
 
 
 # ── Import-categories dialog ───────────────────────────────────────────────────
 
-class ImportCategoriesDialog(QDialog):
-    """File picker with a live preview of what importing or updating from it would do.
-
-    New categories (paths the project lacks) are always added. Categories that already exist can also be
-    brought up to date: the file's rules they lack are added and a changed description is taken over. A second
-    option removes the rules the file does not have. Renaming is not detected (a path is the identity of a
-    category), and no category is ever deleted.
-    """
-
-    PREVIEW_LINES = 8
-
-    def __init__(self, state: LedgerState, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._state = state
-        self._sync: Optional[CategorySync] = None
-        self.setWindowTitle("Import or Update Categories from JSON")
-        self.setModal(True)
-        self.setMinimumWidth(460)
-        p = BudgieApp.instance().palette
-        self._p = p
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 12)
-        layout.setSpacing(10)
-
-        form = QFormLayout()
-        form.setSpacing(8)
-
-        file_row = QHBoxLayout()
-        self._path = QLineEdit()
-        self._path.setPlaceholderText("categories.json…")
-        self._path.editingFinished.connect(self._update_preview)
-        file_row.addWidget(self._path, stretch=1)
-        browse_btn = QPushButton("Browse…")
-        browse_btn.clicked.connect(self._browse)
-        file_row.addWidget(browse_btn)
-        form.addRow("File", file_row)
-        layout.addLayout(form)
-
-        self._update_existing = QCheckBox("Update existing categories (add missing rules, new descriptions)")
-        self._update_existing.setChecked(True)
-        self._update_existing.toggled.connect(self._on_options_changed)
-        layout.addWidget(self._update_existing)
-        self._remove_missing = QCheckBox("Also remove rules that are not in the file")
-        self._remove_missing.setToolTip("Rules you tuned or added in the app are removed too. Undo (Ctrl+Z) brings them back.")
-        self._remove_missing.toggled.connect(self._on_options_changed)
-        layout.addWidget(self._remove_missing)
-
-        self._hint = QLabel("Choose a file to see what would change.")
-        self._hint.setWordWrap(True)
-        self._hint.setStyleSheet(f"color: {p.text_muted};")
-        layout.addWidget(self._hint)
-        self._details = QLabel()
-        self._details.setWordWrap(True)
-        self._details.setStyleSheet(f"color: {p.text_muted}; font-size: 11px;")
-        self._details.hide()
-        layout.addWidget(self._details)
-
-        footer = QHBoxLayout()
-        footer.addStretch()
-        cancel_btn = QPushButton("Cancel")
-        cancel_btn.clicked.connect(self.reject)
-        footer.addWidget(cancel_btn)
-        self._import_btn = QPushButton("Apply")
-        self._import_btn.setProperty("role", "primary")
-        self._import_btn.setEnabled(False)
-        self._import_btn.clicked.connect(self.accept)
-        footer.addWidget(self._import_btn)
-        make_default(self._import_btn, cancel_btn)
-        layout.addLayout(footer)
-
-    def _browse(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Choose categories file", "", "JSON (*.json);;All files (*)",
-        )
-        if path:
-            self._path.setText(path)
-            self._update_preview()
-
-    def _on_options_changed(self) -> None:
-        """Removal only makes sense while updating; then plan again with the new options."""
-        self._remove_missing.setEnabled(self._update_existing.isChecked())
-        self._update_preview()
-
-    def _update_preview(self) -> None:
-        """Read the file and say what applying it would do."""
-        self._sync = None
-        self._import_btn.setEnabled(False)
-        self._details.hide()
-        text = self._path.text().strip()
-        if not text:
-            return
-        updating = self._update_existing.isChecked()
-        try:
-            sync = plan_sync(self._state, Path(text), update_existing=updating,
-                             remove_missing=updating and self._remove_missing.isChecked(),
-                             label="Update categories" if updating else "Import categories")
-        except (OSError, ValueError) as exc:
-            self._hint.setStyleSheet(f"color: {self._p.expense};")
-            self._hint.setText(f"Cannot read the file: {exc}")
-            return
-        self._hint.setStyleSheet(f"color: {self._p.amber if sync.problems else self._p.text_muted};")
-        self._hint.setText(sync.summary())
-        lines = sync.details(self.PREVIEW_LINES)
-        if lines:
-            self._details.setText("\n".join(lines))
-            self._details.show()
-        self._sync = sync
-        self._import_btn.setEnabled(not sync.is_empty)
-
-    def accept(self) -> None:
-        if self._sync is None:
-            self._update_preview()
-        if self._sync is None:
-            QMessageBox.warning(self, "No file", "Choose a JSON file to import.")
-            return
-        super().accept()
-
-    def sync(self) -> Optional[CategorySync]:
-        """The plan for the chosen file and options, ``None`` when the file could not be read."""
-        return self._sync
 
 
 # ── New-category dialog ────────────────────────────────────────────────────────
 
-class NewCategoryDialog(QDialog):
-    """Minimal modal for adding a top-level category under a chosen type."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("New Category")
-        self.setModal(True)
-        self.setMinimumWidth(320)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 12)
-        layout.setSpacing(10)
-
-        form = QFormLayout()
-        form.setSpacing(8)
-        self._type = QComboBox()
-        for ct in CategoryType:
-            self._type.addItem(ct.value)
-        self._name = QLineEdit()
-        form.addRow("Type", self._type)
-        form.addRow("Name", self._name)
-        layout.addLayout(form)
-
-        footer = QHBoxLayout()
-        footer.addStretch()
-        cancel_btn = QPushButton("Cancel")
-        cancel_btn.clicked.connect(self.reject)
-        footer.addWidget(cancel_btn)
-        create_btn = QPushButton("Create")
-        create_btn.setProperty("role", "primary")
-        create_btn.clicked.connect(self.accept)
-        footer.addWidget(create_btn)
-        make_default(create_btn, cancel_btn)
-        layout.addLayout(footer)
-
-    def accept(self) -> None:
-        if not self._name.text().strip():
-            QMessageBox.warning(self, "Invalid name", "Name cannot be empty.")
-            return
-        super().accept()
-
-    def values(self) -> tuple[CategoryType, str]:
-        return CategoryType(self._type.currentText()), self._name.text().strip()
 
 
 # ── Page ───────────────────────────────────────────────────────────────────────
@@ -687,7 +382,7 @@ class CategoriesPage(ReloadingPage):
             head_layout.setContentsMargins(14, 8, 14, 4)
             head_layout.setSpacing(6)
             dot = QLabel()
-            dot.setPixmap(dot_pixmap(_type_color(cat_type), 6))
+            dot.setPixmap(dot_pixmap(color_of_type(cat_type), 6))
             head_layout.addWidget(dot)
             name = QLabel(cat_type.value.upper())
             name.setStyleSheet(
@@ -705,7 +400,7 @@ class CategoriesPage(ReloadingPage):
 
             for group, subs in visible:
                 expanded = self._is_expanded(group.id) or bool(needle)
-                row = _TreeRow(
+                row = TreeRow(
                     "cat", group.name, self._cat_rollup(group, by_node),
                     expandable=True, expanded=expanded,
                 )
@@ -722,14 +417,14 @@ class CategoriesPage(ReloadingPage):
                     else (lambda s: s[1].lower()),
                 )
                 for sub_id, sub_name in sorted_subs:
-                    sub_row = _TreeRow("sub", sub_name, by_node.get(sub_id, 0), indent=26)
+                    sub_row = TreeRow("sub", sub_name, by_node.get(sub_id, 0), indent=26)
                     sub_row.set_selected(self._is_selected("sub", sub_id))
                     sub_row.clicked.connect(lambda _, sid=sub_id: self._select(("sub", sid)))
                     self._tree_layout.addWidget(sub_row)
 
         # Uncategorized bucket pinned at the bottom, italic amber
         if not needle or needle in "uncategorized":
-            uncat_row = _TreeRow("uncat", "Uncategorized", uncat_count)
+            uncat_row = TreeRow("uncat", "Uncategorized", uncat_count)
             uncat_row.set_selected(self._selection is not None
                                    and self._selection[0] == "uncat")
             uncat_row.clicked.connect(lambda: self._select(("uncat", None)))
@@ -948,7 +643,7 @@ class CategoriesPage(ReloadingPage):
             row_layout.addWidget(date)
             desc = QLabel(txn.description)
             desc.setStyleSheet(
-                f"color: {p.text_muted}; font-family: {_MONO};"
+                f"color: {p.text_muted}; font-family: {MONO};"
                 f" font-size: {app.typo.size_sm + 1}pt;"
             )
             row_layout.addWidget(desc, stretch=1)
@@ -1001,7 +696,7 @@ class CategoriesPage(ReloadingPage):
         )
         for rule, hits in zip(rules, result.hits):
             label, tag_role = rule_tag(rule.spec)
-            row = _PatternRow(label, tag_role, describe_rule(rule), hits)
+            row = PatternRow(label, tag_role, describe_rule(rule), hits)
             row.deleteRequested.connect(lambda r=rule: self._remove_rule(r))
             layout.addWidget(row)
             layout.addSpacing(6)
@@ -1040,7 +735,7 @@ class CategoriesPage(ReloadingPage):
         result = rule_matches(self._state, rules)
         matched = [self._state.transactions[i] for i in result.transactions]
         total, avg = self._total_and_average([t.amount for t in matched])
-        type_color = _type_color(cat_type) if cat_type else None
+        type_color = color_of_type(cat_type) if cat_type else None
         self._stat_strip(layout, [
             ("Transactions matched", str(len(matched)), None),
             ("Total", self._money(total), type_color),
@@ -1090,7 +785,7 @@ class CategoriesPage(ReloadingPage):
         layout.addWidget(kind)
         expr = QLineEdit()
         expr.setPlaceholderText("Expression…")
-        expr.setStyleSheet(f"font-family: {_MONO};")
+        expr.setStyleSheet(f"font-family: {MONO};")
         layout.addWidget(expr, stretch=1)
 
         def _commit() -> None:
@@ -1138,7 +833,7 @@ class CategoriesPage(ReloadingPage):
         total, avg = self._total_and_average([t.amount for t in assigned])
         self._stat_strip(layout, [
             ("Transactions", str(len(assigned)), None),
-            ("Total", self._money(total), _type_color(cat_type) if cat_type else None),
+            ("Total", self._money(total), color_of_type(cat_type) if cat_type else None),
             ("Avg per txn", self._money(avg), None),
         ])
 
@@ -1352,4 +1047,4 @@ class CategoriesPage(ReloadingPage):
 
 def _chip_icon(cat_type: CategoryType) -> QIcon:
     """Dot icon for a type chip."""
-    return dot_icon(_type_color(cat_type), 7)
+    return dot_icon(color_of_type(cat_type), 7)

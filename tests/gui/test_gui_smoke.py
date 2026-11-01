@@ -286,7 +286,7 @@ class TestUpdateCategoriesFromFile(GuiCase):
         return path
 
     def dialog_for(self, path: Path):
-        from budgie.gui.pages.categories_page import ImportCategoriesDialog
+        from budgie.gui.dialogs.category_dialogs import ImportCategoriesDialog
         dialog = ImportCategoriesDialog(self.projects.state)
         self.addCleanup(dialog.close)
         dialog._path.setText(str(path))
@@ -323,7 +323,8 @@ class TestUpdateCategoriesFromFile(GuiCase):
         self.assertEqual(1, dialog.sync().rules_removed)
 
     def test_the_page_applies_the_update_and_undo_reverts_it(self):
-        from budgie.gui.pages import categories_page
+        from PyQt5.QtWidgets import QDialog
+        from budgie.gui.dialogs.category_dialogs import ImportCategoriesDialog
         self.seed()
         page = self.page("Categories")
         path = self.tree_file(keys=("tim hortons", "starbucks"), extra={"Bakery": {"rules": rules_json(keys=["boulangerie"])}})
@@ -331,10 +332,10 @@ class TestUpdateCategoriesFromFile(GuiCase):
         def accept(dialog):
             dialog._path.setText(str(path))
             dialog._update_preview()
-            return categories_page.QDialog.Accepted
-        original = categories_page.ImportCategoriesDialog.exec_
-        categories_page.ImportCategoriesDialog.exec_ = accept
-        self.addCleanup(setattr, categories_page.ImportCategoriesDialog, "exec_", original)
+            return QDialog.Accepted
+        original = ImportCategoriesDialog.exec_
+        ImportCategoriesDialog.exec_ = accept
+        self.addCleanup(setattr, ImportCategoriesDialog, "exec_", original)
         page._import_json()
         state = self.projects.state
         self.assertEqual(2, len(page._rules_of(self.coffee.id)))
