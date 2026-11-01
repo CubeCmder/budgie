@@ -47,10 +47,12 @@ Start it with `uv run budgie-ui`. It reopens the project you used last.
   categorized. A group has its own totals and can be isolated on the Overview.
 - **Audit.** Check the ledger for trouble: the same line imported into two accounts, runs of repeated lines, and
   transfers between your accounts that have no matching other side. Fixes are changes like any other, so you can undo them.
-- **Export part of the ledger as a project of its own.** Choose accounts, a date range and which category definitions
-  to take, and whether the category of each transaction, the rules and the groups come along. The page shows what the
-  file will hold before you write it. The result is a normal Budgie project that you can open, hand on or keep as an
-  archive. Your open project is never touched.
+- **Export part of the ledger as a project of its own.** Choose it with the same filter panel as the Ledger: search, dates,
+  persons and accounts, groups, status, amount and categories, and the saved filters. The transactions it lets through are
+  exported, and so are the accounts and the categories it names. Tick what comes along (the transactions, their categories,
+  the rules, the groups) and see what the file will hold before you write it. Without the transactions you can share a
+  category tree with its rules and nothing private. The result is a normal Budgie project that you can open, hand on or
+  keep as an archive. Your open project is never touched.
 - **Undo and redo for everything.** A history list (Ctrl+H) names each step in words and jumps to any point in one click.
 - **Autosave.** Every change is saved the moment you make it.
 
@@ -61,7 +63,7 @@ Everything above also works from Python. Some things exist only here:
 - **Excel report.** One workbook with an editable transactions table (category dropdowns) and a summary sheet per
   category type whose totals are live formulas (needs Excel 365). `ExcelReport().export(state, "report.xlsx")`.
 - **Export of categories as JSON.** Write a category tree with its rules to a file, to move it to another project.
-- **Export from a script.** `export_project(state, ExportSelection(first=date(2026, 1, 1)), "part.budgie")` writes
+- **Export from a script.** `export_project(state, ExportSelection(Scope((DateRange(date(2026, 1, 1)),))), "part.budgie")` writes
   the same project file as the Export page, and `extract(state, selection)` gives the smaller ledger without writing.
 - **Previews you can inspect.** `session.preview(change)` returns the new ledger and a diff without applying anything.
 - **Ledger analysis.** Totals by any key, over any set of transactions, in exact `Decimal` arithmetic.
