@@ -110,12 +110,47 @@ def master_detail(list_width: int) -> MasterDetail:
     master.setSpacing(4)
     body.addWidget(list_scroll)
 
+    body.addWidget(_detail_column(spacing), stretch=1)
+    return MasterDetail(body, master, _detail_layout(body))
+
+
+def _detail_column(spacing: int) -> QScrollArea:
+    """The scrolling column on the right, with the layout of its content as ``layout()`` of its widget."""
     detail_scroll = _scroller()
     detail = QVBoxLayout(_host(detail_scroll, "detailHost"))
     detail.setContentsMargins(0, 0, 6, 0)
     detail.setSpacing(spacing)
-    body.addWidget(detail_scroll, stretch=1)
-    return MasterDetail(body, master, detail)
+    return detail_scroll
+
+
+def _detail_layout(body: QHBoxLayout) -> QVBoxLayout:
+    """The layout inside the detail column, which is the last widget of the body."""
+    scroll = body.itemAt(body.count() - 1).widget()
+    assert isinstance(scroll, QScrollArea)
+    layout = scroll.widget().layout()
+    assert isinstance(layout, QVBoxLayout)
+    return layout
+
+
+def widget_detail(left: QWidget) -> tuple[QHBoxLayout, QVBoxLayout]:
+    """A page with a widget of its own on the left (the filter panel) and the scrolling detail on the right.
+
+    Parameters
+    ----------
+    left : QWidget
+        The left column. It keeps its own width.
+
+    Returns
+    -------
+    tuple[QHBoxLayout, QVBoxLayout]
+        The body row, which the page adds to its own layout, and the layout inside the detail column.
+    """
+    spacing = BudgieApp.instance().sizing.spacing_md
+    body = QHBoxLayout()
+    body.setSpacing(spacing)
+    body.addWidget(left)
+    body.addWidget(_detail_column(spacing), stretch=1)
+    return body, _detail_layout(body)
 
 
 def hint_label(layout: QVBoxLayout, text: str) -> QLabel:
@@ -192,4 +227,4 @@ class SelectableRow(QFrame):
         super().mouseReleaseEvent(event)
 
 
-__all__ = ["MasterDetail", "SelectableRow", "hint_label", "master_detail", "page_header"]
+__all__ = ["MasterDetail", "SelectableRow", "hint_label", "master_detail", "page_header", "widget_detail"]

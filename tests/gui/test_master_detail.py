@@ -7,7 +7,7 @@ from PyQt5.QtCore import QEvent, QPoint, Qt
 from PyQt5.QtGui import QMouseEvent
 from PyQt5.QtWidgets import QApplication, QLabel, QScrollArea, QVBoxLayout, QWidget
 
-from budgie.gui.widgets.master_detail import SelectableRow, hint_label, master_detail, page_header
+from budgie.gui.widgets.master_detail import SelectableRow, hint_label, master_detail, page_header, widget_detail
 from tests.gui.test_gui_smoke import GuiCase
 
 pytestmark = pytest.mark.integration
@@ -52,6 +52,31 @@ class TestMasterDetail(GuiCase):
         self.assertIsInstance(columns.master, QVBoxLayout)
         self.assertIsInstance(columns.detail, QVBoxLayout)
         self.assertIsNot(columns.master, columns.detail)
+
+
+class TestWidgetDetail(GuiCase):
+    def test_the_widget_is_the_left_column_and_the_detail_takes_the_rest(self):
+        left = QWidget()
+        left.setFixedWidth(200)
+        body, detail = widget_detail(left)
+        host = QWidget()
+        host.setLayout(body)
+        self.assertIs(left, body.itemAt(0).widget())
+        self.assertEqual((0, 1), (body.stretch(0), body.stretch(1)))
+        self.assertIsInstance(detail, QVBoxLayout)
+
+    def test_the_layout_it_returns_is_the_one_inside_the_scrolling_column(self):
+        body, detail = widget_detail(QWidget())
+        host = QWidget()
+        host.setLayout(body)
+        scroll = host.findChildren(QScrollArea)[0]
+        self.assertIs(detail, scroll.widget().layout())
+
+    def test_master_detail_still_gives_the_layout_of_its_detail_column(self):
+        columns = master_detail(250)
+        host = QWidget()
+        host.setLayout(columns.body)
+        self.assertIs(columns.detail, host.findChildren(QScrollArea)[1].widget().layout())
 
 
 class TestHintLabel(GuiCase):

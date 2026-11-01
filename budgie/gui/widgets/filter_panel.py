@@ -6,7 +6,7 @@ The filter panel shared by the Overview and the Transactions tab: search, accoun
 from __future__ import annotations
 
 from functools import partial
-from collections.abc import Hashable, Iterable
+from collections.abc import Callable, Hashable, Iterable
 from typing import Optional, Sequence
 
 from PyQt5.QtWidgets import (
@@ -261,6 +261,12 @@ class FilterPanel(QFrame):
     applied = pyqtSignal()      # another panel gave this one its state (see ``apply_state``)
 
     WIDTH = 280
+    #: Whether the panel shares its state with the other panels (``FilterHub``). A panel of another page that
+    #: filters for its own purpose (the Export page) sets it to false and keeps a filter of its own.
+    SHARED = True
+    #: Whether an account that holds no transaction is listed (a filter has nothing to filter in it; an export may
+    #: still want to copy it).
+    KEEP_EMPTY_ACCOUNTS = False
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -383,6 +389,7 @@ class FilterPanel(QFrame):
         self._cat_roots: list[CategoryNode] = []
         self._cat_unchecked: set = set()
 
+        self._add_sections(layout, section)
         layout.addSpacing(s.spacing_md)
         reset = QPushButton("Reset all filters")
         reset.setProperty("role", "ghost")
@@ -400,12 +407,24 @@ class FilterPanel(QFrame):
         layout.addStretch()
 
         self._date_span: Optional[tuple[QDate, QDate]] = None
-        app.filters.attach(self)            # the other panels follow this one
-        self.changed.connect(self._publish)
+        if self.SHARED:
+            app.filters.attach(self)        # the other panels follow this one
+            self.changed.connect(self._publish)
 
     # =========================================================================
     # Data / state
     # =========================================================================
+
+    def _add_sections(self, layout: QVBoxLayout, section: Callable[[str], None]) -> None:
+        """Add sections below the categories. The panel has none of its own; a panel for another purpose adds them here.
+
+        Parameters
+        ----------
+        layout : QVBoxLayout
+            The layout of the panel; add the widgets to it. They should emit ``changed`` when they move.
+        section : Callable[[str], None]
+            Adds a heading of the panel's look to ``layout``.
+        """
 
     @pyqtSlot()
     def _publish(self) -> None:
@@ -464,7 +483,7 @@ class FilterPanel(QFrame):
         account_counts: dict[AccountId, int] = {}
         for entry in rows:
             account_counts[entry.account.id] = account_counts.get(entry.account.id, 0) + 1
-        self._owners.set_groups(build_groups(persons, accounts, account_counts))
+        self._owners.set_groups(build_groups(persons, accounts, account_counts, self.KEEP_EMPTY_ACCOUNTS))
 
         # Groups
         lines, ungrouped = build_group_lines(groups, rows)
