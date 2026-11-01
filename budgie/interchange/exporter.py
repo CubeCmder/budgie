@@ -40,8 +40,8 @@ class ExportSelection:
     Attributes
     ----------
     accounts : frozenset[AccountId], optional
-        The accounts to take, with their transactions and their owners. ``None`` takes all of them; an empty set takes
-        none (and so no transaction).
+        The accounts to take, with their transactions and their owners. ``None`` takes all of them, and all persons
+        too, also one who owns no account; an empty set takes none (and so no transaction and no person).
     first, last : date, optional
         The first and the last UTC day of the transactions to take, both included. ``None`` leaves that side open.
     categories : frozenset[CategoryId], optional
@@ -118,9 +118,13 @@ def extract(state: LedgerState, selection: ExportSelection) -> Extraction:
     Extraction
         The smaller ledger, its counts and the notes about what the selection implied.
     """
+    if selection == ExportSelection():
+        # nothing is narrowed and nothing dropped, so the part is the whole: no need to build a copy of it
+        return Extraction(state, _count(state))
     notes: list[str] = []
     accounts = {a.id: a for a in state.accounts.values() if selection.accounts is None or a.id in selection.accounts}
-    persons = {p.id: p for p in state.persons.values() if p.id in {a.owner_id for a in accounts.values()}}
+    owners = {a.owner_id for a in accounts.values()}
+    persons = {p.id: p for p in state.persons.values() if selection.accounts is None or p.id in owners}
     transactions = _transactions(state, selection, accounts)
     categories = _categories(state, selection, notes)
     rules = ({r.id: r for r in state.rules.values() if selection.categories is None or r.category_id in categories}
@@ -133,9 +137,24 @@ def extract(state: LedgerState, selection: ExportSelection) -> Extraction:
               .with_transactions(transactions.values()).with_categories(categories.values())
               .with_rules(rules.values()).with_categorizations(categorizations)
               .with_groups(groups.values()).with_memberships(memberships))
-    counts = ExportCounts(len(persons), len(accounts), len(transactions), len(categories), len(categorizations),
-                          len(rules), len(groups), len(memberships))
-    return Extraction(result, counts, tuple(notes))
+    return Extraction(result, _count(result), tuple(notes))
+
+
+def _count(state: LedgerState) -> ExportCounts:
+    """How many records of each kind a ledger holds.
+
+    Parameters
+    ----------
+    state : LedgerState
+        The ledger.
+
+    Returns
+    -------
+    ExportCounts
+        The size of each of its stores.
+    """
+    return ExportCounts(len(state.persons), len(state.accounts), len(state.transactions), len(state.categories),
+                        len(state.categorizations), len(state.rules), len(state.groups), len(state.memberships))
 
 
 @dataclass(frozen=True)

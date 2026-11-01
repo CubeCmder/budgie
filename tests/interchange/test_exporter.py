@@ -83,6 +83,15 @@ class TestTakingEverything(ExportCase):
                 self.assertEqual(dict(getattr(self.state, store)), dict(getattr(result.state, store)))
         self.assertEqual((), result.notes)
 
+    def test_taking_everything_hands_back_the_ledger_itself(self):
+        self.assertIs(self.state, self.take().state)
+
+    def test_any_narrowing_makes_a_ledger_of_its_own(self):
+        for choice in ({"keep_rules": False}, {"keep_groups": False}, {"keep_categorizations": False},
+                       {"first": date(2000, 1, 1)}, {"scope": Scope((TextContains(""),))}):
+            with self.subTest(choice=choice):
+                self.assertIsNot(self.state, self.take(**choice).state)
+
     def test_the_counts_say_how_many_of_each_kind(self):
         counts = self.take().counts
         self.assertEqual((2, 4, 5, 6, 2, 2, 2, 2),
@@ -109,6 +118,19 @@ class TestAccounts(ExportCase):
     def test_the_owner_of_a_chosen_account_comes_and_nobody_else(self):
         result = self.take(accounts=frozenset({self.bob_bank.id}))
         self.assertEqual({self.bob.id}, set(result.state.persons))
+
+    def test_without_a_limit_on_the_accounts_a_person_with_no_account_comes_too(self):
+        lonely = PersonRecord(uuid4(), "Cy", "#333333")
+        state = self.state.with_persons([lonely])
+        for choice in ({}, {"keep_rules": False}):
+            with self.subTest(choice=choice):
+                self.assertIn(lonely.id, extract(state, ExportSelection(**choice)).state.persons)
+
+    def test_with_a_limit_on_the_accounts_only_their_owners_come(self):
+        lonely = PersonRecord(uuid4(), "Cy", "#333333")
+        state = self.state.with_persons([lonely])
+        result = extract(state, ExportSelection(accounts=frozenset({self.bob_bank.id, self.ann_card.id})))
+        self.assertEqual({self.ann.id, self.bob.id}, set(result.state.persons))
 
     def test_an_account_without_an_owner_needs_no_person(self):
         self.assertEqual({}, dict(self.take(accounts=frozenset({self.loose.id})).state.persons))
