@@ -6,15 +6,18 @@ Export a part of the ledger as a project of its own.
 An export is a function from the ledger to a smaller ledger: ``extract(state, selection)`` picks the records the user
 asked for, adds what they cannot do without (the owners of the accounts, the parents of a category) and drops what would
 point at something that is left out. It changes nothing and writes nothing, so a page can call it for every click to show
-what an export would hold. Writing the result as a project file is a separate step.
+what an export would hold. ``export_project`` writes the result as a project file.
 
 Ids are kept, so a record in the export is the same record as in the source.
 """
 from __future__ import annotations
 
+import os
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date
+from pathlib import Path
 from typing import Optional
 
 from budgie.analysis.entries import build_entries
@@ -27,6 +30,7 @@ from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.rules import RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
+from budgie.project import ProjectError, ProjectFile
 
 
 @dataclass(frozen=True)
@@ -132,6 +136,83 @@ def extract(state: LedgerState, selection: ExportSelection) -> Extraction:
     counts = ExportCounts(len(persons), len(accounts), len(transactions), len(categories), len(categorizations),
                           len(rules), len(groups), len(memberships))
     return Extraction(result, counts, tuple(notes))
+
+
+@dataclass(frozen=True)
+class ExportedProject:
+    """What ``export_project`` wrote.
+
+    Attributes
+    ----------
+    path : Path
+        The project file.
+    counts : ExportCounts
+        How many records of each kind it holds.
+    notes : tuple[str, ...]
+        The notes of the extraction (see ``Extraction.notes``).
+    """
+
+    path: Path
+    counts: ExportCounts
+    notes: tuple[str, ...] = ()
+
+
+def export_project(state: LedgerState, selection: ExportSelection, sink: Path | str, *, overwrite: bool = False,
+                   protect: Iterable[Path | str] = ()) -> ExportedProject:
+    """Write the part of a ledger that a selection describes as a new project file.
+
+    The file is a project like any other: Budgie can open it. It holds the records only. The saved filters, the import
+    layouts and the undo history belong to the person and the machine, so they stay behind. The file appears whole or
+    not at all (``ProjectFile.create`` writes it aside and renames it), so a failed export leaves an older file as it was.
+
+    Parameters
+    ----------
+    state : LedgerState
+        The ledger to read. It is never changed.
+    selection : ExportSelection
+        What to take.
+    sink : Path or str
+        The file to write.
+    overwrite : bool, optional
+        Replace ``sink`` when it exists. Default false: an existing file is an error.
+    protect : Iterable[Path or str], optional
+        Files that must never be written, such as the project that is open. Two spellings of one file count as the same.
+
+    Returns
+    -------
+    ExportedProject
+        Where the file is, what is in it and what the user should know about the choice.
+
+    Raises
+    ------
+    ProjectError
+        If ``sink`` is one of the ``protect`` files, exists while ``overwrite`` is false, or is in a folder that does not
+        exist.
+    """
+    target = Path(sink)
+    if any(_same_file(target, Path(other)) for other in protect):
+        raise ProjectError(f"{target} is the project that is open; export to another file")
+    extraction = extract(state, selection)
+    ProjectFile.create(target, extraction.state, overwrite=overwrite)
+    return ExportedProject(target, extraction.counts, extraction.notes)
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    """Whether two paths name one file, even when one of them is spelled differently or does not exist yet.
+
+    Parameters
+    ----------
+    a, b : Path
+        The paths to compare.
+
+    Returns
+    -------
+    bool
+        True for one file. A path that does not exist is compared by its absolute, case-folded spelling.
+    """
+    if a.exists() and b.exists():
+        return os.path.samefile(a, b)
+    return os.path.normcase(a.resolve()) == os.path.normcase(b.resolve())
 
 
 def _transactions(state: LedgerState, selection: ExportSelection,
@@ -286,4 +367,4 @@ def _note_split_transfers(state: LedgerState, transactions: dict[TransactionId, 
         notes.append(f"{split} transfers have only one side in the export.")
 
 
-__all__ = ["ExportCounts", "ExportSelection", "Extraction", "extract"]
+__all__ = ["ExportCounts", "ExportSelection", "ExportedProject", "Extraction", "export_project", "extract"]

@@ -1,11 +1,13 @@
 """Exporting a part of the ledger: what ``extract`` takes, what it adds and what it leaves out."""
+import tempfile
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 from unittest import TestCase
 from uuid import uuid4
 
 from budgie.analysis.scope import Scope, TextContains
-from budgie.interchange.exporter import ExportSelection, extract
+from budgie.interchange.exporter import ExportSelection, export_project, extract
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.categorization import Categorization
@@ -14,6 +16,7 @@ from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import KeywordSpec, RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
+from budgie.project import ProjectError, ProjectFile
 
 
 def txn(account, day, text, amount="-10", month=7, **extra):
@@ -229,3 +232,73 @@ class TestTransfers(ExportCase):
         state = self.state.with_transactions([out, into])
         result = extract(state, ExportSelection(accounts=frozenset({self.ann_bank.id, self.bob_bank.id})))
         self.assertFalse(any("transfers" in note for note in result.notes))
+
+
+class TestWritingAProject(ExportCase):
+    def setUp(self):
+        super().setUp()
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.sink = Path(self.folder.name) / "part.budgie"
+
+    def write(self, selection=ExportSelection(), **kwargs):
+        return export_project(self.state, selection, self.sink, **kwargs)
+
+    def test_the_file_opens_as_a_project_and_holds_what_was_extracted(self):
+        selection = ExportSelection(accounts=frozenset({self.ann_card.id}), categories=frozenset({self.cinema.id}))
+        done = self.write(selection)
+        _, opened = ProjectFile.open(self.sink)
+        expected = extract(self.state, selection).state
+        for store in ("persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups", "memberships"):
+            with self.subTest(store=store):
+                self.assertEqual(dict(getattr(expected, store)), dict(getattr(opened, store)))
+        self.assertEqual(self.sink, done.path)
+        self.assertEqual(2, done.counts.transactions)
+
+    def test_the_notes_come_back_with_the_file(self):
+        done = self.write(ExportSelection(categories=frozenset({self.income.id})))
+        self.assertTrue(any("lose their category" in note for note in done.notes))
+
+    def test_the_saved_filters_of_the_source_stay_behind(self):
+        project = ProjectFile.create(Path(self.folder.name) / "source.budgie", self.state)
+        project.save_filter("mine", "{}")
+        self.write()
+        self.assertEqual({}, ProjectFile.open(self.sink)[0].saved_filters())
+
+    def test_an_existing_file_is_an_error_and_is_left_as_it_was(self):
+        self.sink.write_bytes(b"older")
+        with self.assertRaises(ProjectError):
+            self.write()
+        self.assertEqual(b"older", self.sink.read_bytes())
+
+    def test_overwrite_replaces_it(self):
+        self.sink.write_bytes(b"older")
+        self.write(overwrite=True)
+        self.assertEqual(5, len(ProjectFile.open(self.sink)[1].transactions))
+
+    def test_the_open_project_is_never_written(self):
+        self.sink.write_bytes(b"mine")
+        with self.assertRaises(ProjectError):
+            self.write(overwrite=True, protect=[self.sink])
+        self.assertEqual(b"mine", self.sink.read_bytes())
+
+    def test_the_open_project_is_found_under_another_spelling(self):
+        self.sink.write_bytes(b"mine")
+        with self.assertRaises(ProjectError):
+            self.write(overwrite=True, protect=[Path(self.folder.name) / "." / "PART.budgie"])
+        self.assertEqual(b"mine", self.sink.read_bytes())
+
+    def test_a_project_that_does_not_exist_yet_is_found_under_another_spelling_too(self):
+        spelled_otherwise = Path(self.folder.name) / "sub" / ".." / "part.budgie"
+        with self.assertRaises(ProjectError):
+            self.write(protect=[spelled_otherwise])
+        self.assertFalse(self.sink.exists())
+
+    def test_a_file_that_is_not_the_open_project_is_written(self):
+        self.write(protect=[Path(self.folder.name) / "other.budgie"])
+        self.assertTrue(self.sink.exists())
+
+    def test_a_missing_folder_is_an_error_and_leaves_nothing_behind(self):
+        with self.assertRaises(ProjectError):
+            export_project(self.state, ExportSelection(), Path(self.folder.name) / "nowhere" / "x.budgie")
+        self.assertEqual([], list(Path(self.folder.name).iterdir()))
