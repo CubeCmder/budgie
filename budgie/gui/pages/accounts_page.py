@@ -47,6 +47,7 @@ from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.dots import dot_icon
 from budgie.gui.widgets.edits import apply_or_warn
+from budgie.gui.logic.text import plural
 from budgie.gui.widgets.master_detail import page_header
 
 # Rotation used when creating persons, so avatars land on palette colors
@@ -525,7 +526,7 @@ class AccountsPage(ReloadingPage):
         accounts = self._accounts()
         net = sum(self._balance(account) for account in accounts)
         self._subtitle.setText(
-            f"{len(persons)} persons · {len(accounts)} accounts · balance change {_money(net)}"
+            f"{plural(len(persons), 'person', 'people')} · {plural(len(accounts), 'account')} · balance change {_money(net)}"
         )
         self._subtitle.setToolTip(BALANCE_CHANGE_TIP)
 

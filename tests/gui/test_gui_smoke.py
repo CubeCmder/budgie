@@ -137,7 +137,7 @@ class TestShell(GuiCase):
             self.window._switch_page(index)
             flush()
         self.assertIn("4 transactions", self.page("Transactions")._set_line.text())
-        self.assertIn("1 persons · 1 accounts", self.page("Accounts & Persons")._subtitle.text())
+        self.assertIn("1 person · 1 account", self.page("Accounts & Persons")._subtitle.text())
         self.assertIn("2 categories · 1 subcategories", self.page("Categories")._subtitle.text())
         self.assertIn("4 transactions", self.page("Dashboard")._set_line.text())
 
