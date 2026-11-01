@@ -11,9 +11,10 @@ from dataclasses import dataclass
 from typing import Optional
 from uuid import uuid4
 
+from budgie.analysis.entries import Entry
 from budgie.matching.categorizer import DEFAULT_MINIMUM_CONFIDENCE
 from budgie.ledger.ids import CategoryId, TransactionId
-from budgie.matching.matcher import Probe, compile_rule, errors
+from budgie.matching.matcher import Probe, compile_rule, describe_rule, errors
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
 from budgie.ledger.records.rules import AllOf, AnyOf, KeywordSpec, Not, RegexSpec, RuleRecord, RuleSpec
 from budgie.session.session import Change
@@ -28,6 +29,52 @@ RULE_TAGS: dict[type, tuple[str, str]] = {
     AnyOf: ("any of", "tag-rule"),
     Not: ("not", "tag-rule"),
 }
+
+
+def assigned_counts(rows: Sequence[Entry]) -> tuple[dict[CategoryId, int], dict[CategoryType, int], int]:
+    """How many transactions each node of the category tree has.
+
+    Parameters
+    ----------
+    rows : Sequence[Entry]
+        Every transaction of the ledger with its category.
+
+    Returns
+    -------
+    tuple[dict[CategoryId, int], dict[CategoryType, int], int]
+        The count assigned directly to each category id, the count of each type (everything below it), and how many
+        transactions have no category.
+    """
+    by_node: dict[CategoryId, int] = {}
+    by_type: dict[CategoryType, int] = {ct: 0 for ct in CategoryType}
+    uncat = 0
+    for row in rows:
+        if row.target is None:
+            uncat += 1
+            continue
+        by_node[row.target.id] = by_node.get(row.target.id, 0) + 1
+        if row.cat_type is not None:
+            by_type[row.cat_type] += 1
+    return by_node, by_type, uncat
+
+
+def rules_of(state: LedgerState, category_id: CategoryId) -> list[RuleRecord]:
+    """The rules that target a category, in a stable order (by kind, then text).
+
+    Parameters
+    ----------
+    state : LedgerState
+        The ledger.
+    category_id : CategoryId
+        The category.
+
+    Returns
+    -------
+    list[RuleRecord]
+        Its rules.
+    """
+    rules = [state.rules[i] for i in state.index.rules_for_category(category_id)]
+    return sorted(rules, key=lambda r: (type(r.spec).__name__, describe_rule(r)))
 
 
 def rule_tag(spec: RuleSpec) -> tuple[str, str]:

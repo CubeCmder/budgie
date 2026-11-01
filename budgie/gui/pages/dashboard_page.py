@@ -51,52 +51,6 @@ from budgie.ledger.records.categories import CategoryType
 from budgie.ledger.state import LedgerState
 
 
-# ── Formatting ─────────────────────────────────────────────────────────────────
-
-# ── Stat cards ─────────────────────────────────────────────────────────────────
-
-
-
-# ── Card chrome ────────────────────────────────────────────────────────────────
-
-
-
-# ── Chart / meter widgets ──────────────────────────────────────────────────────
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-# ── Category breakdown pie ─────────────────────────────────────────────────────
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-# ── Page ───────────────────────────────────────────────────────────────────────
-
 class DashboardPage(ReloadingPage):
     """
     The read-only dashboard view (§3 of the design spec).

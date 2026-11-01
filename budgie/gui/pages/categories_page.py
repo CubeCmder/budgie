@@ -14,40 +14,33 @@ of the project (saved, undoable), after which the page redraws.
 """
 from __future__ import annotations
 
-from dataclasses import replace
-from decimal import Decimal
 from typing import Callable, Optional
 from uuid import uuid4
 
-from PyQt5.QtCore import QSize, Qt, pyqtSignal, pyqtSlot
-from PyQt5.QtGui import QCursor, QIcon
+from PyQt5.QtCore import Qt, pyqtSignal, pyqtSlot
+from PyQt5.QtGui import QIcon
 from PyQt5.QtWidgets import (
-    QComboBox,
     QDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from budgie.gui.app import BudgieApp
 from budgie.gui.dialogs.category_dialogs import ImportCategoriesDialog, NewCategoryDialog
-from budgie.gui.widgets.category_rows import MONO, PatternRow, TreeRow, color_of_type
-from budgie.gui.logic.category_ops import add_category, rule_matches, rule_tag, sibling_name_taken
-from budgie.gui.widgets.menus import ShadowLessQMenu
+from budgie.gui.widgets.category_detail import CategoryDetail
+from budgie.gui.widgets.category_rows import TreeRow, color_of_type
+from budgie.gui.logic.category_ops import add_category, assigned_counts, sibling_name_taken
 from budgie.analysis.entries import CategoryGroup, CategoryView, Entry, build_entries
 from budgie.gui.style import painted_icon
 from budgie.ledger.ids import CategoryId
-from budgie.matching.matcher import describe, describe_rule, errors
-from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
-from budgie.ledger.records.rules import KeywordSpec, RegexSpec, RuleRecord
+from budgie.ledger.records.categories import CategoryLevel, CategoryType
 from budgie.ledger.state import LedgerState
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.layouts import clear_layout
@@ -55,27 +48,6 @@ from budgie.gui.widgets.dots import dot_icon, dot_pixmap
 from budgie.gui.widgets.edits import apply_or_warn
 from budgie.gui.widgets.master_detail import page_header
 
-
-
-
-
-# ── Tree row ───────────────────────────────────────────────────────────────────
-
-
-
-# ── Pattern row ────────────────────────────────────────────────────────────────
-
-
-
-# ── Import-categories dialog ───────────────────────────────────────────────────
-
-
-
-# ── New-category dialog ────────────────────────────────────────────────────────
-
-
-
-# ── Page ───────────────────────────────────────────────────────────────────────
 
 class CategoriesPage(ReloadingPage):
     """
@@ -92,7 +64,6 @@ class CategoriesPage(ReloadingPage):
     showTransactions = pyqtSignal(object)
 
     TREE_WIDTH = 300
-    SAMPLE_LIMIT = 5
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -109,10 +80,6 @@ class CategoriesPage(ReloadingPage):
         self._sort_key = "name"
         self._default_expanded = True
         self._expanded: dict[CategoryId, bool] = {}
-        # None, or the preselected kind for the inline add editor
-        self._adding_pattern: Optional[str] = None
-        self._adding_sub = False
-        self._renaming = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -162,12 +129,11 @@ class CategoriesPage(ReloadingPage):
 
         body.addWidget(self._build_tree_pane())
 
-        self._detail_scroll = QScrollArea()
-        self._detail_scroll.setWidgetResizable(True)
-        self._detail_scroll.setFrameShape(QFrame.NoFrame)
-        self._detail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self._detail_scroll.setStyleSheet("QScrollArea { background: transparent; }")
-        body.addWidget(self._detail_scroll, stretch=1)
+        self._detail = CategoryDetail()
+        self._detail.showTransactions.connect(self.showTransactions)
+        self._detail.openRequested.connect(self._select)
+        self._detail.willSelect.connect(self._preselect)
+        body.addWidget(self._detail, stretch=1)
 
         app.projects.projectChanged.connect(self._on_project_changed)
         app.projects.stateChanged.connect(self._request_reload)
@@ -268,9 +234,14 @@ class CategoriesPage(ReloadingPage):
         self._request_reload()
 
     def _reset_transients(self) -> None:
-        self._adding_pattern = None
-        self._adding_sub = False
-        self._renaming = False
+        self._detail.reset_transients()
+
+    def _preselect(self, selection: Optional[tuple[str, Optional[CategoryId]]]) -> None:
+        """Make another node the selected one without drawing: the change that is about to be applied redraws."""
+        self._selection = selection
+
+    def _rebuild_detail(self) -> None:
+        self._detail.show_node(self._state, self._view, self._rows, self._selection)
 
     @pyqtSlot()
     def _reload(self) -> None:
@@ -287,28 +258,9 @@ class CategoriesPage(ReloadingPage):
         self._reset_transients()
         self._refresh()
 
-    def _assigned_counts(self) -> tuple[dict[CategoryId, int], dict[CategoryType, int], int]:
-        """Direct assigned count per category id, rollup per type, uncategorized."""
-        by_node: dict[CategoryId, int] = {}
-        by_type: dict[CategoryType, int] = {ct: 0 for ct in CategoryType}
-        uncat = 0
-        for row in self._rows:
-            if row.target is None:
-                uncat += 1
-                continue
-            by_node[row.target.id] = by_node.get(row.target.id, 0) + 1
-            if row.cat_type is not None:
-                by_type[row.cat_type] += 1
-        return by_node, by_type, uncat
-
     @staticmethod
     def _cat_rollup(group: CategoryGroup, by_node: dict[CategoryId, int]) -> int:
         return by_node.get(group.id, 0) + sum(by_node.get(sub_id, 0) for sub_id, _ in group.subs)
-
-    def _rules_of(self, category_id: CategoryId) -> list[RuleRecord]:
-        """The rules that target a category, in a stable order (by kind, then text)."""
-        rules = [self._state.rules[i] for i in self._state.index.rules_for_category(category_id)]
-        return sorted(rules, key=lambda r: (type(r.spec).__name__, describe_rule(r)))
 
     # =========================================================================
     # Refresh
@@ -345,82 +297,26 @@ class CategoriesPage(ReloadingPage):
         return self._expanded.get(category_id, self._default_expanded)
 
     def _rebuild_tree(self) -> None:
+        """Draw the tree again: a header and the categories of each type that is on, then the uncategorized bucket."""
         clear_layout(self._tree_layout)
 
         if self._state is None:
             self._tree_layout.addStretch()
             return
 
-        app = BudgieApp.instance()
-        p = self._p
-        by_node, by_type, uncat_count = self._assigned_counts()
+        by_node, by_type, uncat_count = assigned_counts(self._rows)
         needle = self._search.text().strip().lower()
         groups = self._view.groups()
 
         for cat_type in CategoryType:
             if not self._chips[cat_type].isChecked():
                 continue
-            visible: list[tuple[CategoryGroup, list[tuple[CategoryId, str]]]] = []
-            for group in (g for g in groups if g.cat_type == cat_type):
-                subs = list(group.subs)
-                if needle and needle not in group.name.lower():
-                    subs = [s for s in subs if needle in s[1].lower()]
-                    if not subs:
-                        continue
-                visible.append((group, subs))
+            visible = self._visible_groups([g for g in groups if g.cat_type == cat_type], needle, by_node)
             if not visible:
                 continue
-
-            if self._sort_key == "count":
-                visible.sort(key=lambda gs: self._cat_rollup(gs[0], by_node), reverse=True)
-            else:
-                visible.sort(key=lambda gs: gs[0].name.lower())
-
-            # Type header: dot, tracked name, subtree count
-            head = QWidget()
-            head_layout = QHBoxLayout(head)
-            head_layout.setContentsMargins(14, 8, 14, 4)
-            head_layout.setSpacing(6)
-            dot = QLabel()
-            dot.setPixmap(dot_pixmap(color_of_type(cat_type), 6))
-            head_layout.addWidget(dot)
-            name = QLabel(cat_type.value.upper())
-            name.setStyleSheet(
-                f"color: {p.text_hint}; font-size: {app.typo.size_xs}pt;"
-                " font-weight: 600; letter-spacing: 1.0px;"
-            )
-            head_layout.addWidget(name)
-            head_layout.addStretch()
-            count = QLabel(f"{by_type[cat_type]} txn")
-            count.setStyleSheet(
-                f"color: {p.text_hint}; font-size: {app.typo.size_sm}pt;"
-            )
-            head_layout.addWidget(count)
-            self._tree_layout.addWidget(head)
-
+            self._tree_layout.addWidget(self._type_header(cat_type, by_type[cat_type]))
             for group, subs in visible:
-                expanded = self._is_expanded(group.id) or bool(needle)
-                row = TreeRow(
-                    "cat", group.name, self._cat_rollup(group, by_node),
-                    expandable=True, expanded=expanded,
-                )
-                row.set_selected(self._is_selected("cat", group.id))
-                row.clicked.connect(lambda _, g=group: self._select(("cat", g.id)))
-                row.toggled_expand.connect(lambda g=group: self._toggle_expanded(g.id))
-                self._tree_layout.addWidget(row)
-
-                if not expanded:
-                    continue
-                sorted_subs = sorted(
-                    subs,
-                    key=(lambda s: -by_node.get(s[0], 0)) if self._sort_key == "count"
-                    else (lambda s: s[1].lower()),
-                )
-                for sub_id, sub_name in sorted_subs:
-                    sub_row = TreeRow("sub", sub_name, by_node.get(sub_id, 0), indent=26)
-                    sub_row.set_selected(self._is_selected("sub", sub_id))
-                    sub_row.clicked.connect(lambda _, sid=sub_id: self._select(("sub", sid)))
-                    self._tree_layout.addWidget(sub_row)
+                self._add_category_rows(group, subs, by_node, needle)
 
         # Uncategorized bucket pinned at the bottom, italic amber
         if not needle or needle in "uncategorized":
@@ -431,6 +327,90 @@ class CategoriesPage(ReloadingPage):
             self._tree_layout.addSpacing(8)
             self._tree_layout.addWidget(uncat_row)
         self._tree_layout.addStretch()
+
+    def _visible_groups(self, groups: list[CategoryGroup], needle: str,
+                        by_node: dict[CategoryId, int]) -> list[tuple[CategoryGroup, list[tuple[CategoryId, str]]]]:
+        """The categories of one type that the search lets through, in the order of the sort.
+
+        Parameters
+        ----------
+        groups : list[CategoryGroup]
+            The categories of the type.
+        needle : str
+            The search text, lower case (empty for no search). A category whose name does not match stays with only the
+            subcategories that do, and goes when there are none.
+        by_node : dict[CategoryId, int]
+            The transactions assigned to each node (the "count" sort uses it).
+
+        Returns
+        -------
+        list[tuple[CategoryGroup, list[tuple[CategoryId, str]]]]
+            Each category with the ``(id, name)`` of the subcategories to show.
+        """
+        visible: list[tuple[CategoryGroup, list[tuple[CategoryId, str]]]] = []
+        for group in groups:
+            subs = list(group.subs)
+            if needle and needle not in group.name.lower():
+                subs = [s for s in subs if needle in s[1].lower()]
+                if not subs:
+                    continue
+            visible.append((group, subs))
+        if self._sort_key == "count":
+            visible.sort(key=lambda gs: self._cat_rollup(gs[0], by_node), reverse=True)
+        else:
+            visible.sort(key=lambda gs: gs[0].name.lower())
+        return visible
+
+    def _type_header(self, cat_type: CategoryType, count_of_type: int) -> QWidget:
+        """The header of a type: dot, tracked name, subtree count."""
+        app = BudgieApp.instance()
+        p = self._p
+        head = QWidget()
+        head_layout = QHBoxLayout(head)
+        head_layout.setContentsMargins(14, 8, 14, 4)
+        head_layout.setSpacing(6)
+        dot = QLabel()
+        dot.setPixmap(dot_pixmap(color_of_type(cat_type), 6))
+        head_layout.addWidget(dot)
+        name = QLabel(cat_type.value.upper())
+        name.setStyleSheet(
+            f"color: {p.text_hint}; font-size: {app.typo.size_xs}pt;"
+            " font-weight: 600; letter-spacing: 1.0px;"
+        )
+        head_layout.addWidget(name)
+        head_layout.addStretch()
+        count = QLabel(f"{count_of_type} txn")
+        count.setStyleSheet(
+            f"color: {p.text_hint}; font-size: {app.typo.size_sm}pt;"
+        )
+        head_layout.addWidget(count)
+        return head
+
+    def _add_category_rows(self, group: CategoryGroup, subs: list[tuple[CategoryId, str]],
+                           by_node: dict[CategoryId, int], needle: str) -> None:
+        """Add the row of a category to the tree and, when it is open (or a search is on), the rows of its subcategories."""
+        expanded = self._is_expanded(group.id) or bool(needle)
+        row = TreeRow(
+            "cat", group.name, self._cat_rollup(group, by_node),
+            expandable=True, expanded=expanded,
+        )
+        row.set_selected(self._is_selected("cat", group.id))
+        row.clicked.connect(lambda _, g=group: self._select(("cat", g.id)))
+        row.toggled_expand.connect(lambda g=group: self._toggle_expanded(g.id))
+        self._tree_layout.addWidget(row)
+
+        if not expanded:
+            return
+        sorted_subs = sorted(
+            subs,
+            key=(lambda s: -by_node.get(s[0], 0)) if self._sort_key == "count"
+            else (lambda s: s[1].lower()),
+        )
+        for sub_id, sub_name in sorted_subs:
+            sub_row = TreeRow("sub", sub_name, by_node.get(sub_id, 0), indent=26)
+            sub_row.set_selected(self._is_selected("sub", sub_id))
+            sub_row.clicked.connect(lambda _, sid=sub_id: self._select(("sub", sid)))
+            self._tree_layout.addWidget(sub_row)
 
     def _is_selected(self, kind: str, category_id: CategoryId) -> bool:
         return (self._selection is not None
@@ -466,538 +446,26 @@ class CategoriesPage(ReloadingPage):
     # Detail pane
     # =========================================================================
 
-    def _rebuild_detail(self) -> None:
-        app = BudgieApp.instance()
-        panel = QWidget()
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(22, 18, 22, 18)
-        layout.setSpacing(0)
-
-        if self._state is None or self._selection is None:
-            hint = QLabel(
-                "No project open" if self._state is None
-                else "Select a node in the tree to inspect and edit it"
-            )
-            hint.setAlignment(Qt.AlignCenter)
-            hint.setStyleSheet(
-                f"color: {self._p.text_hint}; font-size: {app.typo.size_lg}pt;"
-            )
-            layout.addSpacing(80)
-            layout.addWidget(hint)
-            layout.addStretch()
-        else:
-            kind, node_id = self._selection
-            if kind == "sub":
-                self._detail_subcategory(layout, self._state.categories[node_id])
-            elif kind == "cat":
-                self._detail_category(layout, self._state.categories[node_id])
-            elif kind == "uncat":
-                self._detail_uncategorized(layout)
-            layout.addStretch()
-
-        self._detail_scroll.setWidget(panel)
 
     # ── Shared detail fragments ──────────────────────────────────────────────
 
-    def _muted(self, text: str, size: int | None = None) -> QLabel:
-        app = BudgieApp.instance()
-        lbl = QLabel(text)
-        lbl.setStyleSheet(
-            f"color: {self._p.text_muted};"
-            f" font-size: {size or app.typo.size_sm}pt;"
-        )
-        return lbl
-
-    def _crumb(self, layout: QVBoxLayout, segments: list[str]) -> None:
-        app = BudgieApp.instance()
-        p = self._p
-        row = QHBoxLayout()
-        row.setSpacing(5)
-        for i, segment in enumerate(segments):
-            lbl = QLabel(segment)
-            color = p.text_primary if i == len(segments) - 1 else p.text_muted
-            lbl.setStyleSheet(f"color: {color}; font-size: {app.typo.size_sm + 1}pt;")
-            row.addWidget(lbl)
-            if i < len(segments) - 1:
-                sep = QLabel("›")
-                sep.setStyleSheet(f"color: {p.text_hint};")
-                row.addWidget(sep)
-        row.addStretch()
-        layout.addLayout(row)
-        layout.addSpacing(6)
-
-    def _icon_action(self, kind: str, tooltip: str, callback: Callable,
-                     danger: bool = False) -> QToolButton:
-        p = self._p
-        btn = QToolButton()
-        btn.setProperty("role", "tool")
-        if danger:
-            btn.setProperty("danger", "true")
-        color = p.expense if danger else p.text_muted
-        btn.setIcon(painted_icon(kind, color, 14))
-        btn.setIconSize(QSize(14, 14))
-        btn.setFixedSize(28, 28)
-        btn.setCursor(Qt.PointingHandCursor)
-        btn.setToolTip(tooltip)
-        btn.clicked.connect(callback)
-        return btn
-
-    def _title_row(self, layout: QVBoxLayout, name: str,
-                   actions: list[QToolButton], color: str | None = None,
-                   on_rename: Optional[Callable[[str], None]] = None) -> None:
-        """Big node title; swaps to an inline QLineEdit while renaming."""
-        app = BudgieApp.instance()
-        row = QHBoxLayout()
-        row.setSpacing(10)
-        if self._renaming and on_rename is not None:
-            edit = QLineEdit(name)
-            edit.setStyleSheet(f"font-size: {app.typo.size_h1}pt; font-weight: 600;")
-            edit.setMaximumWidth(320)
-
-            def _commit() -> None:
-                # returnPressed also triggers editingFinished — commit once.
-                if not self._renaming:
-                    return
-                self._renaming = False
-                new_name = edit.text().strip()
-                if new_name and new_name != name:
-                    on_rename(new_name)
-                else:
-                    self._rebuild_detail()
-            edit.editingFinished.connect(_commit)
-            row.addWidget(edit)
-            edit.setFocus()
-            edit.selectAll()
-        else:
-            title = QLabel(name)
-            title.setStyleSheet(
-                f"font-size: {app.typo.size_h1 + 4}pt; font-weight: 600;"
-                + (f" color: {color};" if color else "")
-            )
-            row.addWidget(title)
-        row.addStretch()
-        for btn in actions:
-            row.addWidget(btn)
-        layout.addLayout(row)
-        layout.addSpacing(14)
-
-    def _stat_strip(self, layout: QVBoxLayout,
-                    stats: list[tuple[str, str, str | None]]) -> None:
-        """Three compact stat cards: (label, value, value color)."""
-        app = BudgieApp.instance()
-        grid = QGridLayout()
-        grid.setSpacing(8)
-        for col, (label, value, color) in enumerate(stats):
-            card = QFrame()
-            card.setProperty("role", "row-card")
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(12, 10, 12, 10)
-            card_layout.setSpacing(2)
-            card_layout.addWidget(self._muted(label))
-            value_lbl = QLabel(value)
-            value_lbl.setStyleSheet(
-                f"font-size: {app.typo.size_h2 + 2}pt; font-weight: 600;"
-                + (f" color: {color};" if color else "")
-            )
-            card_layout.addWidget(value_lbl)
-            grid.addWidget(card, 0, col)
-        layout.addLayout(grid)
-        layout.addSpacing(20)
-
-    def _section_head(self, layout: QVBoxLayout, title: str, hint: str = "") -> None:
-        app = BudgieApp.instance()
-        p = self._p
-        row = QHBoxLayout()
-        lbl = QLabel(title.upper())
-        lbl.setStyleSheet(
-            f"color: {p.text_muted}; font-size: {app.typo.size_xs + 1}pt;"
-            " font-weight: 600; letter-spacing: 0.8px;"
-        )
-        row.addWidget(lbl)
-        row.addStretch()
-        if hint:
-            hint_lbl = QLabel(hint)
-            hint_lbl.setStyleSheet(
-                f"color: {p.text_hint}; font-size: {app.typo.size_sm}pt;"
-            )
-            row.addWidget(hint_lbl)
-        layout.addLayout(row)
-        layout.addSpacing(8)
-
-    def _sample_section(self, layout: QVBoxLayout, matched: list, view_all_key) -> None:
-        """Compact recent-matches list with a cross-page "view all" link."""
-        app = BudgieApp.instance()
-        p = self._p
-        self._section_head(layout, "Sample matches", "most recent")
-        for txn in matched[: self.SAMPLE_LIMIT]:
-            row = QFrame()
-            row.setProperty("role", "row-card")
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(10, 6, 10, 6)
-            row_layout.setSpacing(10)
-            date = QLabel(txn.date.strftime("%b %d"))
-            date.setStyleSheet(
-                f"color: {p.text_hint}; font-size: {app.typo.size_sm}pt;"
-            )
-            date.setFixedWidth(52)
-            row_layout.addWidget(date)
-            desc = QLabel(txn.description)
-            desc.setStyleSheet(
-                f"color: {p.text_muted}; font-family: {MONO};"
-                f" font-size: {app.typo.size_sm + 1}pt;"
-            )
-            row_layout.addWidget(desc, stretch=1)
-            sign = "-" if txn.amount < 0 else "+"
-            amount = QLabel(f"{sign}${abs(txn.amount):,.2f}")
-            amount.setStyleSheet(
-                f"color: {p.signed_amount_color(float(txn.amount))}; font-weight: 600;"
-            )
-            row_layout.addWidget(amount)
-            layout.addWidget(row)
-            layout.addSpacing(4)
-        if not matched:
-            layout.addWidget(self._muted("Nothing matches the current patterns."))
-
-        if matched and view_all_key is not None:
-            link = QPushButton(f"View all {len(matched)} matches →")
-            link.setProperty("role", "ghost")
-            link.setCursor(Qt.PointingHandCursor)
-            link.clicked.connect(lambda: self.showTransactions.emit(view_all_key))
-            layout.addWidget(link, alignment=Qt.AlignHCenter)
-
-    @staticmethod
-    def _money(amount: Decimal | float) -> str:
-        sign = "−" if amount < 0 else ""
-        return f"{sign}${abs(float(amount)):,.2f}"
-
-    @staticmethod
-    def _total_and_average(amounts: list[Decimal]) -> tuple[Decimal, Decimal]:
-        total = sum(amounts, Decimal(0))
-        return total, (total / len(amounts) if amounts else Decimal(0))
 
     # ── Rules ────────────────────────────────────────────────────────────────
 
-    def _rules_section(self, layout: QVBoxLayout, category: CategoryRecord) -> list:
-        """The rule editor of a category: one row per rule, an add row, live hit counts.
-
-        Returns
-        -------
-        list[TransactionRecord]
-            The transactions the rules match, newest first.
-        """
-        rules = self._rules_of(category.id)
-        result = rule_matches(self._state, rules)
-        matched = [self._state.transactions[i] for i in result.transactions]
-
-        n_rules = len(rules)
-        self._section_head(
-            layout, "Match rules",
-            f"{n_rules} rules · {len(matched)} matched" if n_rules else "",
-        )
-        for rule, hits in zip(rules, result.hits):
-            label, tag_role = rule_tag(rule.spec)
-            row = PatternRow(label, tag_role, describe_rule(rule), hits)
-            row.deleteRequested.connect(lambda r=rule: self._remove_rule(r))
-            layout.addWidget(row)
-            layout.addSpacing(6)
-
-        if self._adding_pattern:
-            layout.addWidget(self._build_add_pattern_editor(category))
-        else:
-            add_btn = QPushButton("  Add rule")
-            add_btn.setProperty("role", "add-dashed")
-            add_btn.setCursor(Qt.PointingHandCursor)
-            add_btn.setIcon(painted_icon("plus", self._p.text_hint, 13))
-            add_btn.clicked.connect(lambda _, c=category: self._show_add_rule_menu(c))
-            layout.addWidget(add_btn)
-        layout.addSpacing(20)
-        return matched
 
     # ── Subcategory detail ───────────────────────────────────────────────────
 
-    def _detail_subcategory(self, layout: QVBoxLayout, sub: CategoryRecord) -> None:
-        parent_cat = self._state.categories.get(sub.parent_id)
-        cat_type = self._view.type_of(sub.id)
-        type_name = cat_type.value if cat_type else "?"
-        self._crumb(layout, [type_name, parent_cat.name if parent_cat else "?", sub.name])
-
-        actions = [
-            self._icon_action("pencil", "Rename", self._start_rename),
-            self._icon_action("arrow_right", "Move to another category",
-                              lambda: self._move_subcategory(sub)),
-            self._icon_action("close", "Delete",
-                              lambda: self._delete_category_record(sub), danger=True),
-        ]
-        self._title_row(layout, sub.name, actions,
-                        on_rename=lambda name, sb=sub: self._rename(sb, name))
-
-        rules = self._rules_of(sub.id)
-        result = rule_matches(self._state, rules)
-        matched = [self._state.transactions[i] for i in result.transactions]
-        total, avg = self._total_and_average([t.amount for t in matched])
-        type_color = color_of_type(cat_type) if cat_type else None
-        self._stat_strip(layout, [
-            ("Transactions matched", str(len(matched)), None),
-            ("Total", self._money(total), type_color),
-            ("Avg per txn", self._money(avg), None),
-        ])
-
-        self._rules_section(layout, sub)
-        key = ("cat", parent_cat.id) if parent_cat else None
-        self._sample_section(layout, matched, key)
-
-    def _show_add_rule_menu(self, category: CategoryRecord) -> None:
-        """Menu of every supported rule kind for the dashed add row."""
-        menu = ShadowLessQMenu(self)
-        menu.addAction("Keyword…").triggered.connect(
-            lambda: self._start_add_pattern("keyword"))
-        menu.addAction("Regex pattern…").triggered.connect(
-            lambda: self._start_add_pattern("regex"))
-        menu.addSeparator()
-        menu.addAction("Composite rule (and / or / not)…").triggered.connect(
-            lambda _, c=category: self._add_composite_rule(c))
-        menu.exec_(QCursor.pos())
-
-    def _add_composite_rule(self, category: CategoryRecord) -> None:
-        """Open the form dialog for a composite rule and attach the result."""
-        # Imported here to keep page start-up light.
-        from budgie.gui.dialogs.rule_editor import RuleEditorDialog
-        dialog = RuleEditorDialog(parent=self.window())
-        if dialog.exec_() != QDialog.Accepted:
-            return
-        built = dialog.built_rule()
-        if built is not None:
-            rule = built.to_record(uuid4(), category.id)
-            self._edit(lambda s: s.with_rules([rule]), f"Add rule {describe_rule(rule)} to {category.name}")
-
-    def _build_add_pattern_editor(self, category: CategoryRecord) -> QWidget:
-        """Inline editor for the quick text kinds: kind combo + expression."""
-        row = QFrame()
-        row.setProperty("role", "row-card")
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(8, 5, 8, 5)
-        layout.setSpacing(8)
-
-        kind = QComboBox()
-        kind.addItems(["keyword", "regex"])
-        if self._adding_pattern in ("keyword", "regex"):
-            kind.setCurrentText(self._adding_pattern)
-        layout.addWidget(kind)
-        expr = QLineEdit()
-        expr.setPlaceholderText("Expression…")
-        expr.setStyleSheet(f"font-family: {MONO};")
-        layout.addWidget(expr, stretch=1)
-
-        def _commit() -> None:
-            text = expr.text().strip()
-            if not text:
-                return
-            spec = RegexSpec(text) if kind.currentText() == "regex" else KeywordSpec(text)
-            problems = errors(spec)
-            if problems:
-                QMessageBox.warning(self, "Invalid rule", problems[0])
-                return
-            rule = RuleRecord(uuid4(), category.id, spec)
-            self._edit(lambda s: s.with_rules([rule]), f"Add rule {describe(spec)} to {category.name}")
-
-        def _cancel() -> None:
-            self._adding_pattern = None
-            self._rebuild_detail()
-
-        expr.returnPressed.connect(_commit)
-        ok_btn = self._icon_action("check", "Add", _commit)
-        cancel_btn = self._icon_action("close", "Cancel", _cancel)
-        layout.addWidget(ok_btn)
-        layout.addWidget(cancel_btn)
-        expr.setFocus()
-        return row
 
     # ── Category detail ──────────────────────────────────────────────────────
 
-    def _detail_category(self, layout: QVBoxLayout, category: CategoryRecord) -> None:
-        cat_type = self._view.type_of(category.id)
-        self._crumb(layout, [cat_type.value if cat_type else "?", category.name])
-
-        actions = [
-            self._icon_action("pencil", "Rename", self._start_rename),
-            self._icon_action("close", "Delete",
-                              lambda: self._delete_category_record(category), danger=True),
-        ]
-        self._title_row(layout, category.name, actions,
-                        on_rename=lambda name, c=category: self._rename(c, name))
-
-        by_node, _, _ = self._assigned_counts()
-        group = next(g for g in self._view.groups() if g.id == category.id)
-        nodes = {category.id} | {sub_id for sub_id, _ in group.subs}
-        assigned = [r.txn for r in self._rows if r.target is not None and r.target.id in nodes]
-        total, avg = self._total_and_average([t.amount for t in assigned])
-        self._stat_strip(layout, [
-            ("Transactions", str(len(assigned)), None),
-            ("Total", self._money(total), color_of_type(cat_type) if cat_type else None),
-            ("Avg per txn", self._money(avg), None),
-        ])
-
-        self._rules_section(layout, category)
-
-        self._section_head(layout, "Subcategories", f"{len(group.subs)} total")
-        for sub_id, sub_name in group.subs:
-            row = QFrame()
-            row.setProperty("role", "row-card")
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(10, 7, 10, 7)
-            row_layout.setSpacing(8)
-            name = QLabel(sub_name)
-            row_layout.addWidget(name)
-            n_rules = len(self._state.index.rules_for_category(sub_id))
-            if n_rules:
-                row_layout.addWidget(self._muted(f"{n_rules} rule{'s' if n_rules != 1 else ''}"))
-            row_layout.addStretch()
-            row_layout.addWidget(self._muted(str(by_node.get(sub_id, 0))))
-            open_btn = self._icon_action(
-                "arrow_right", "Open", lambda _=None, sid=sub_id: self._select(("sub", sid)))
-            row_layout.addWidget(open_btn)
-            layout.addWidget(row)
-            layout.addSpacing(6)
-
-        if self._adding_sub:
-            layout.addWidget(self._build_add_sub_editor(category))
-        else:
-            add_btn = QPushButton("  Add subcategory")
-            add_btn.setProperty("role", "add-dashed")
-            add_btn.setCursor(Qt.PointingHandCursor)
-            add_btn.setIcon(painted_icon("plus", self._p.text_hint, 13))
-            add_btn.clicked.connect(self._start_add_sub)
-            layout.addWidget(add_btn)
-
-    def _build_add_sub_editor(self, category: CategoryRecord) -> QWidget:
-        row = QFrame()
-        row.setProperty("role", "row-card")
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(8, 5, 8, 5)
-        layout.setSpacing(8)
-        name = QLineEdit()
-        name.setPlaceholderText("Subcategory name…")
-        layout.addWidget(name, stretch=1)
-
-        def _commit() -> None:
-            text = name.text().strip()
-            if not text:
-                return
-            if sibling_name_taken(self._state, category.id, text):
-                QMessageBox.warning(self, "Cannot create subcategory",
-                                    f"“{category.name}” already has a subcategory named “{text}”.")
-                return
-            sub = CategoryRecord(uuid4(), text, CategoryLevel.Three, category.id)
-            self._selection = ("sub", sub.id)   # jump straight into pattern editing
-            self._edit(lambda s: s.with_categories([sub]), f"Add subcategory {text}")
-
-        def _cancel() -> None:
-            self._adding_sub = False
-            self._rebuild_detail()
-
-        name.returnPressed.connect(_commit)
-        layout.addWidget(self._icon_action("check", "Create", _commit))
-        layout.addWidget(self._icon_action("close", "Cancel", _cancel))
-        name.setFocus()
-        return row
 
     # ── Uncategorized detail ─────────────────────────────────────────────────
 
-    def _detail_uncategorized(self, layout: QVBoxLayout) -> None:
-        self._crumb(layout, ["Uncategorized"])
-        self._title_row(layout, "Uncategorized", [], color=self._p.amber)
-
-        unmatched = sorted((r.txn for r in self._rows if not r.is_categorized),
-                           key=lambda t: t.date, reverse=True)
-        total, avg = self._total_and_average([t.amount for t in unmatched])
-        self._stat_strip(layout, [
-            ("Transactions", str(len(unmatched)), self._p.amber),
-            ("Total", self._money(total), None),
-            ("Avg per txn", self._money(avg), None),
-        ])
-
-        self._sample_section(layout, unmatched, "uncat")
 
     # =========================================================================
     # Mutations
     # =========================================================================
 
-    def _start_rename(self) -> None:
-        self._renaming = True
-        self._rebuild_detail()
-
-    def _start_add_pattern(self, kind: str = "keyword") -> None:
-        self._adding_pattern = kind
-        self._rebuild_detail()
-
-    def _start_add_sub(self) -> None:
-        self._adding_sub = True
-        self._rebuild_detail()
-
-    def _rename(self, category: CategoryRecord, name: str) -> None:
-        if sibling_name_taken(self._state, category.parent_id, name, keep=category.id):
-            QMessageBox.warning(self, "Cannot rename", f"A category named “{name}” already exists here.")
-            self._rebuild_detail()
-            return
-        renamed = replace(category, name=name)
-        self._edit(lambda s: s.with_categories([renamed]), f"Rename {category.name} to {name}")
-
-    def _remove_rule(self, rule: RuleRecord) -> None:
-        # The categorizations the rule made keep their category and lose only the link to the rule.
-        self._edit(lambda s: s.without_rules([rule.id]), f"Remove rule {describe_rule(rule)}")
-
-    def _move_subcategory(self, sub: CategoryRecord) -> None:
-        """Reparent via a light menu of every other category, grouped label."""
-        menu = ShadowLessQMenu(self)
-        for group in self._view.groups():
-            if group.id == sub.parent_id:
-                continue
-            type_name = group.cat_type.value if group.cat_type else "?"
-            action = menu.addAction(f"{type_name} › {group.name}")
-            action.setData(group.id)
-        chosen = menu.exec_(QCursor.pos())
-        if chosen is None:
-            return
-        target = self._state.categories[chosen.data()]
-        if sibling_name_taken(self._state, target.id, sub.name):
-            QMessageBox.warning(
-                self, "Cannot move",
-                f"“{target.name}” already has a subcategory named “{sub.name}”.",
-            )
-            return
-        # The record keeps its id, so its transactions and rules follow it.
-        moved = replace(sub, parent_id=target.id)
-        self._edit(lambda s: s.with_categories([moved]), f"Move {sub.name} to {target.name}")
-
-    def _delete_category_record(self, category: CategoryRecord) -> None:
-        """Delete a category (with its subcategories); what depended on it is cleared or kept."""
-        is_sub = category.level == CategoryLevel.Three
-        noun = "subcategory" if is_sub else "category"
-        subtree = {category.id} | {c.id for c in self._state.categories.values()
-                                   if c.parent_id == category.id}
-        n_subs = len(subtree) - 1
-        affected = sum(1 for r in self._rows if r.target is not None and r.target.id in subtree)
-        n_rules = sum(len(self._state.index.rules_for_category(i)) for i in subtree)
-
-        message = f"Delete {noun} “{category.name}”?"
-        details = []
-        if n_subs:
-            details.append(f"{n_subs} subcategorie(s)")
-        if affected:
-            details.append(f"the category of {affected} transaction(s), which become uncategorized")
-        if details:
-            message += "\n\nThis removes " + " and ".join(details) + "."
-        if n_rules:
-            message += (f"\n\n{n_rules} rule(s) stay in the project, detached: they do nothing"
-                        " until they are pointed at another category.")
-        confirm = QMessageBox.question(
-            self, f"Delete {noun}", message,
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-        )
-        if confirm != QMessageBox.Yes:
-            return
-        self._selection = ("cat", category.parent_id) if is_sub else None
-        self._edit(lambda s: s.without_categories([category.id]), f"Delete {noun} {category.name}")
 
     # =========================================================================
     # Topbar actions

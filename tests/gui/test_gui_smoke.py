@@ -24,6 +24,7 @@ except ImportError:   # pragma: no cover
     HAVE_QT = False
 
 from budgie.ledger.records.categorization import Categorization
+from budgie.gui.logic.category_ops import rules_of
 from budgie.analysis.entries import build_entries
 from budgie.ledger.grouping import create_group_with, members_of
 from budgie.project import ProjectFile
@@ -246,7 +247,7 @@ class TestCategoriesPage(GuiCase):
         page._select(("sub", self.coffee.id))
         flush()
         from budgie.gui.logic.category_ops import rule_matches
-        result = rule_matches(self.projects.state, page._rules_of(self.coffee.id))
+        result = rule_matches(self.projects.state, rules_of(self.projects.state, self.coffee.id))
         self.assertEqual((1,), result.hits)
 
     def test_a_deleted_selection_clears_itself(self):
@@ -266,12 +267,12 @@ class TestCategoriesPage(GuiCase):
         self.seed()
         page = self.page("Categories")
         page._select(("sub", self.coffee.id))
-        page._rename(self.coffee, "Cafe")
+        page._detail._rename(self.coffee, "Cafe")
         self.assertEqual("Cafe", self.projects.state.categories[self.coffee.id].name)
         page._edit(lambda s: s.with_rules([RuleRecord(uuid4(), self.coffee.id, KeywordSpec("starbucks"))]), "Add rule")
-        self.assertEqual(2, len(page._rules_of(self.coffee.id)))
+        self.assertEqual(2, len(rules_of(self.projects.state, self.coffee.id)))
         self.window._undo()
-        self.assertEqual(1, len(page._rules_of(self.coffee.id)))
+        self.assertEqual(1, len(rules_of(self.projects.state, self.coffee.id)))
 
 
 class TestUpdateCategoriesFromFile(GuiCase):
@@ -338,11 +339,11 @@ class TestUpdateCategoriesFromFile(GuiCase):
         self.addCleanup(setattr, ImportCategoriesDialog, "exec_", original)
         page._import_json()
         state = self.projects.state
-        self.assertEqual(2, len(page._rules_of(self.coffee.id)))
+        self.assertEqual(2, len(rules_of(self.projects.state, self.coffee.id)))
         self.assertEqual("Coffee shops", state.categories[self.coffee.id].description)
         self.assertIn("Bakery", {c.name for c in state.categories.values()})
         self.window._undo()
-        self.assertEqual(1, len(page._rules_of(self.coffee.id)))
+        self.assertEqual(1, len(rules_of(self.projects.state, self.coffee.id)))
         self.assertNotIn("Bakery", {c.name for c in self.projects.state.categories.values()})
 
 

@@ -61,36 +61,6 @@ from budgie.gui.logic.drill import Drill, drill_criteria, period_text
 from budgie.gui.widgets.edits import apply_or_warn
 
 
-
-
-
-
-
-# ── Small display widgets ──────────────────────────────────────────────────────
-
-
-
-
-
-
-
-# ── Transaction card ───────────────────────────────────────────────────────────
-
-
-
-# ── Filter widgets ─────────────────────────────────────────────────────────────
-
-
-
-
-
-
-# ── Transaction editor ─────────────────────────────────────────────────────────
-
-
-
-# ── Page ───────────────────────────────────────────────────────────────────────
-
 class TransactionsPage(ReloadingPage):
     """
     The transactions working view (§2 of the design spec).
