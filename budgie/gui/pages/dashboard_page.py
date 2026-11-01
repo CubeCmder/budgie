@@ -16,10 +16,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
 from functools import partial
 from heapq import nlargest
-from typing import Optional, Union
+from typing import Optional
 
 from PyQt5.QtWidgets import (
     QWidget,
@@ -54,11 +53,8 @@ from budgie.analysis.entries import CategoryView, Entry, build_entries
 from budgie.gui.style import painted_icon
 from budgie.gui.widgets.transparent import make_transparent
 from budgie.gui.widgets.lazy import ReloadingPage
-from budgie.gui.pages.transactions_page import (
-    FilterPanel,
-    _ElideLabel,
-    _type_bubble,
-)
+from budgie.gui.pages.transactions_page import FilterPanel
+from budgie.gui.widgets.transaction_card import ElideLabel, type_bubble
 from budgie.ledger.ids import CategoryId
 from budgie.ledger.records.categories import CategoryType
 from budgie.ledger.state import LedgerState
@@ -608,7 +604,7 @@ class RecentList(QWidget):
             line_layout.setSpacing(10)
 
             bubble = QLabel()
-            bubble.setPixmap(_type_bubble(entry.cat_type, 20))
+            bubble.setPixmap(type_bubble(entry.cat_type, 20))
             line_layout.addWidget(bubble)
 
             label = QLabel(pill_text(entry))
@@ -929,7 +925,7 @@ class _LegendRow(QWidget):
         )
         layout.addWidget(dot)
 
-        name = _ElideLabel(s.label)
+        name = ElideLabel(s.label)
         name.setStyleSheet(
             f"color: {p.text_primary}; font-size: {t.size_sm}pt; border: none;"
         )
