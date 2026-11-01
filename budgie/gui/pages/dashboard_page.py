@@ -53,7 +53,7 @@ from budgie.analysis.entries import CategoryView, Entry, build_entries
 from budgie.gui.style import painted_icon
 from budgie.gui.widgets.transparent import make_transparent
 from budgie.gui.widgets.lazy import ReloadingPage
-from budgie.gui.pages.transactions_page import FilterPanel
+from budgie.gui.widgets.filter_panel import FilterPanel
 from budgie.gui.widgets.transaction_card import ElideLabel, type_bubble
 from budgie.ledger.ids import CategoryId
 from budgie.ledger.records.categories import CategoryType

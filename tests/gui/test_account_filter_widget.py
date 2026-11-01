@@ -145,7 +145,7 @@ class TestAccountFilter(WidgetCase):
 class TestPanel(WidgetCase):
     def make_panel(self, state):
         from budgie.analysis.entries import CategoryView
-        from budgie.gui.pages.transactions_page import FilterPanel
+        from budgie.gui.widgets.filter_panel import FilterPanel
         panel = FilterPanel()
         self.addCleanup(panel.deleteLater)
         panel.set_data(build_entries(state), list(state.persons.values()), CategoryView(state).groups(),

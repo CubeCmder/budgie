@@ -41,7 +41,7 @@ class TestTransactions(SharedNames):
 
     def test_editing_a_transaction_of_the_second_account_does_not_pick_the_first(self):
         from budgie.analysis.entries import build_entries
-        from budgie.gui.pages.transactions_page import TransactionEditor
+        from budgie.gui.dialogs.transaction_editor import TransactionEditor
         from budgie.ledger.accounts import account_labels
         page = self.page("Transactions")
         entry = next(e for e in build_entries(self.projects.state) if e.id == self.t_theirs.id)

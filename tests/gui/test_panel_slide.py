@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from PyQt5.QtTest import QTest
 
-from budgie.gui.pages.transactions_page import FilterPanel
+from budgie.gui.widgets.filter_panel import FilterPanel
 from tests.gui.test_gui_smoke import GuiCase
 
 pytestmark = pytest.mark.integration
@@ -68,6 +68,6 @@ class TestNoCopies:
         for name in ("dashboard_page.py", "transactions_page.py"):
             text = (PAGES / name).read_text(encoding="utf-8")
             assert "_toggle_panel" not in text, name
-            assert "QPropertyAnimation(self._panel" not in text, name
+            assert "QPropertyAnimation(" not in text, name
             assert "side_panel_layout(self, self._panel)" in text, name
             assert re.search(r"\._panel\.make_toggle\(\)", text), name

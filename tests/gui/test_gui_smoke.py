@@ -1012,17 +1012,18 @@ class TestCategoryFilterWindow(GuiCase):
 
     def apply_through_the_panel(self, change):
         """Open the window from the panel, let ``change(dialog)`` act, and press Apply."""
-        from budgie.gui.pages import transactions_page
-        original = transactions_page.CategoryFilterDialog.exec_
+        from PyQt5.QtWidgets import QDialog
+        from budgie.gui.dialogs.category_filter_dialog import CategoryFilterDialog
+        original = CategoryFilterDialog.exec_
 
         def run(dialog):
             change(dialog)
-            return transactions_page.QDialog.Accepted
-        transactions_page.CategoryFilterDialog.exec_ = run
+            return QDialog.Accepted
+        CategoryFilterDialog.exec_ = run
         try:
             self.panel._open_categories()
         finally:
-            transactions_page.CategoryFilterDialog.exec_ = original
+            CategoryFilterDialog.exec_ = original
 
     def leaf(self, dialog, key):
         return next(item for item, node in dialog._leaves if node.key == key)

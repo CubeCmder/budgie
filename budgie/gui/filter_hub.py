@@ -17,7 +17,7 @@ from PyQt5 import sip
 from PyQt5.QtCore import QObject, pyqtSignal
 
 if TYPE_CHECKING:
-    from budgie.gui.pages.transactions_page import FilterPanel
+    from budgie.gui.widgets.filter_panel import FilterPanel
 
 
 class FilterHub(QObject):

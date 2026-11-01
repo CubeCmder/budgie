@@ -64,7 +64,7 @@ class TestNoGhostInThePanel(unittest.TestCase):
     def test_the_old_rows_are_not_on_screen_after_a_reload(self):
         from PyQt5.QtWidgets import QCheckBox
         from budgie.gui.logic.group_filter import GroupLine
-        from budgie.gui.pages.transactions_page import FilterPanel
+        from budgie.gui.widgets.filter_panel import FilterPanel
         from uuid import uuid4
         panel = FilterPanel()
         panel.resize(300, 800)

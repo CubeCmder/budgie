@@ -138,7 +138,7 @@ class WidgetCase(unittest.TestCase):
 
     def panel(self, state=None):
         from budgie.analysis.entries import CategoryView
-        from budgie.gui.pages.transactions_page import FilterPanel
+        from budgie.gui.widgets.filter_panel import FilterPanel
         state = state or ledger()
         panel = FilterPanel()
         self.addCleanup(panel.deleteLater)
@@ -251,7 +251,7 @@ class TestSharedPanels(WidgetCase):
 
     def test_a_deleted_panel_is_skipped(self):
         from PyQt5 import sip
-        from budgie.gui.pages.transactions_page import FilterPanel
+        from budgie.gui.widgets.filter_panel import FilterPanel
         gone = FilterPanel()                             # not cleaned up by the test: it is deleted here
         sip.delete(gone)
         self.a._search.setText("x")                      # no error
