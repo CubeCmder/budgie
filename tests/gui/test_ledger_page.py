@@ -435,7 +435,8 @@ class TestTheListIsAWindow(GuiCase):
         self.projects.apply(lambda s: s.with_transactions(extra), "Many")
         self.ledger = self.page("Ledger")
         self.list = self.ledger.transactions
-        self.bar = self.list._scroll.verticalScrollBar()
+        self.cw = self.list._window
+        self.bar = self.cw.verticalScrollBar()
         self.window.resize(1200, 800)
         self.window.show()
         self.ledger.show_view("transactions")
@@ -453,44 +454,44 @@ class TestTheListIsAWindow(GuiCase):
         """Scroll down, as a user would, until the last row has its card."""
         for _ in range(200):
             self.scroll_to(self.bar.maximum(), 4)
-            if self.list._cards and self.list._cards[-1].index == self.ROWS - 1:
+            if self.cw._cards and self.cw._cards[-1].index == self.ROWS - 1:
                 return
         self.fail("the last row was never drawn")
 
     def indexes(self):
-        return [card.index for card in self.list._cards]
+        return [card.index for card in self.cw._cards]
 
     def card_of(self, row):
-        return next((card for card in self.list._cards if card.index == row), None)
+        return next((card for card in self.cw._cards if card.index == row), None)
 
     def assertViewCovered(self):
         """Some card is in the view (no blank screen), unless the view is in the blank above, which is then replaced."""
         top, page = self.bar.value(), self.bar.pageStep()
-        self.assertTrue(any(card.y() < top + page and card.y() + card.height() > top for card in self.list._cards))
+        self.assertTrue(any(card.y() < top + page and card.y() + card.height() > top for card in self.cw._cards))
 
     def test_only_a_first_batch_is_drawn_at_first(self):
         self.assertEqual(self.ROWS, len(self.list._visible))
-        self.assertGreaterEqual(len(self.list._cards), self.list._FIRST)
-        self.assertLess(len(self.list._cards), self.ROWS)
-        self.assertEqual(0, self.list._lo)
+        self.assertGreaterEqual(len(self.cw._cards), self.cw._FIRST)
+        self.assertLess(len(self.cw._cards), self.ROWS)
+        self.assertEqual(0, self.cw._lo)
 
     def test_scrolling_to_the_end_reaches_the_last_row_with_a_bounded_window(self):
         self.to_the_end()
-        self.assertLessEqual(len(self.list._cards), self.list._MAX_DRAWN + self.list._CHUNK)
-        self.assertGreater(self.list._lo, 0)
+        self.assertLessEqual(len(self.cw._cards), self.cw._MAX_DRAWN + self.cw._CHUNK)
+        self.assertGreater(self.cw._lo, 0)
         rows = self.indexes()
         self.assertEqual(list(range(rows[0], rows[0] + len(rows))), rows)                 # in order, none twice, no gap
-        self.assertEqual(self.list._lo, rows[0])
-        self.assertEqual(self.ROWS, self.list._shown)
+        self.assertEqual(self.cw._lo, rows[0])
+        self.assertEqual(self.ROWS, self.cw._shown)
         self.assertViewCovered()
 
     def test_the_blank_above_has_the_height_of_the_rows_that_lost_their_card(self):
         self.to_the_end()
-        gap = self.list._list_layout.spacing()
-        rows = range(self.list._lo)
-        self.assertEqual(round(sum(self.list._height_of(row) for row in rows) + gap * (self.list._lo - 1)),
-                         self.list._top.height())
-        self.assertGreater(self.list._top.height(), 0)
+        gap = self.cw._list_layout.spacing()
+        rows = range(self.cw._lo)
+        self.assertEqual(round(sum(self.cw._height_of(row) for row in rows) + gap * (self.cw._lo - 1)),
+                         self.cw._top.height())
+        self.assertGreater(self.cw._top.height(), 0)
 
     def test_a_row_is_where_it_was_when_it_comes_back(self):
         row = 40
@@ -506,53 +507,53 @@ class TestTheListIsAWindow(GuiCase):
             if self.card_of(row) is not None:
                 break
         self.assertIsNotNone(self.card_of(row))
-        self.assertGreater(self.list._lo, 0)                                              # through the blank, not from the top
+        self.assertGreater(self.cw._lo, 0)                                              # through the blank, not from the top
         self.assertAlmostEqual(before, self.card_of(row).y(), delta=3)
 
     def test_scrolling_back_up_draws_the_rows_again_down_to_the_first(self):
         self.to_the_end()
         for _ in range(200):
             self.scroll_to(max(0, self.bar.value() - 600), 4)
-            if self.bar.value() == 0 and self.list._lo == 0:
+            if self.bar.value() == 0 and self.cw._lo == 0:
                 break
-        self.assertEqual(0, self.list._lo)
-        self.assertEqual(0, self.list._cards[0].index)
-        self.assertTrue(self.list._top.isHidden())
-        self.assertLessEqual(len(self.list._cards), self.list._MAX_DRAWN + self.list._CHUNK)
+        self.assertEqual(0, self.cw._lo)
+        self.assertEqual(0, self.cw._cards[0].index)
+        self.assertTrue(self.cw._top.isHidden())
+        self.assertLessEqual(len(self.cw._cards), self.cw._MAX_DRAWN + self.cw._CHUNK)
         self.assertViewCovered()
 
     def test_a_jump_from_the_end_to_the_top_puts_the_window_at_the_top_at_once(self):
         self.to_the_end()
         self.bar.setValue(0)
-        self.assertEqual(0, self.list._lo)                                                # no event loop in between
+        self.assertEqual(0, self.cw._lo)                                                # no event loop in between
         self.settle(60)
-        self.assertEqual(0, self.list._lo)
-        self.assertEqual(0, self.list._cards[0].index)
+        self.assertEqual(0, self.cw._lo)
+        self.assertEqual(0, self.cw._cards[0].index)
         self.assertViewCovered()
 
     def test_a_jump_to_the_middle_of_what_was_scrolled_shows_the_rows_there(self):
         self.to_the_end()
-        middle = self.list._top.height() // 2
+        middle = self.cw._top.height() // 2
         self.scroll_to(middle, 60)
         self.assertViewCovered()
         view_top = self.bar.value()
-        shown = [card for card in self.list._cards if card.y() <= view_top + 10 and card.y() + card.height() >= view_top]
+        shown = [card for card in self.cw._cards if card.y() <= view_top + 10 and card.y() + card.height() >= view_top]
         self.assertTrue(shown)
-        self.assertLess(shown[0].index, self.list._lo + 30)
+        self.assertLess(shown[0].index, self.cw._lo + 30)
 
     # ── The view stays where it was ──────────────────────────────────────────
 
     def top_entry(self):
         """The transaction at the top of the view, and how far into its card the view starts."""
         value = self.bar.value()
-        card = next(card for card in self.list._cards if card.y() + card.height() > value)
+        card = next(card for card in self.cw._cards if card.y() + card.height() > value)
         return card.entry.id, value - card.y()
 
     def scroll_into_the_list(self, rows=120):
         """Scroll down, a little at a time, until the view is about ``rows`` rows from the top."""
         for _ in range(200):
             self.scroll_to(self.bar.value() + 250, 3)
-            if self.list._cards and self.list._cards[0].index + len(self.list._cards) // 2 >= rows:
+            if self.cw._cards and self.cw._cards[0].index + len(self.cw._cards) // 2 >= rows:
                 break
         self.settle(10)
 
@@ -606,7 +607,7 @@ class TestTheListIsAWindow(GuiCase):
         self.list._panel._search.setText("shop 001")
         self.settle(20)
         self.assertEqual(0, self.bar.value())
-        self.assertGreaterEqual(len(self.list._cards), 1)
+        self.assertGreaterEqual(len(self.cw._cards), 1)
 
     def test_a_new_sort_a_drill_and_another_project_start_from_the_top(self):
         for change in (lambda: self.list._set_sort("date_asc"),
@@ -617,7 +618,7 @@ class TestTheListIsAWindow(GuiCase):
             change()
             self.settle(20)
             self.assertEqual(0, self.bar.value())
-            self.assertEqual(0, self.list._lo)
+            self.assertEqual(0, self.cw._lo)
 
     def test_a_change_of_density_keeps_the_transaction_at_the_top_of_the_view(self):
         self.scroll_into_the_list()
@@ -630,12 +631,12 @@ class TestTheListIsAWindow(GuiCase):
         self.list._selected_ids = {e.id for e in self.list._visible}                      # "Select All"
         self.list._sync_selection_visuals()
         self.to_the_end()
-        self.assertTrue(all(card.property("selected") == "true" for card in self.list._cards))
+        self.assertTrue(all(card.property("selected") == "true" for card in self.cw._cards))
 
     def test_a_window_taller_than_the_first_batch_still_fills_the_screen(self):
         self.window.resize(1200, 2400)
         self.settle(20)
-        self.assertGreater(len(self.list._cards), self.list._FIRST)
+        self.assertGreater(len(self.cw._cards), self.cw._FIRST)
         self.assertViewCovered()
 
     # ── The scrollbar stands for the whole list ──────────────────────────────
@@ -664,13 +665,13 @@ class TestTheListIsAWindow(GuiCase):
             self.assertViewCovered()
 
     def test_a_fast_drag_waits_for_the_handle_to_stop_before_it_moves_the_window(self):
-        window = (self.list._lo, len(self.list._cards))
+        window = (self.cw._lo, len(self.cw._cards))
         self.bar.setSliderDown(True)
         for share in (0.2, 0.4, 0.6, 0.8, 0.95):                                          # a quick motion
             self.bar.setValue(int(self.bar.maximum() * share))
-        self.assertEqual(window, (self.list._lo, len(self.list._cards)))                  # nothing was rebuilt on the way
+        self.assertEqual(window, (self.cw._lo, len(self.cw._cards)))                  # nothing was rebuilt on the way
         self.bar.setSliderDown(False)                                                      # released
-        self.assertGreater(self.list._lo, 0)
+        self.assertGreater(self.cw._lo, 0)
         self.settle(40)
         self.assertViewCovered()
         self.assertAlmostEqual(int(self.bar.maximum() * 0.95), self.bar.value(), delta=3)

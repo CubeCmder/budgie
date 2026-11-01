@@ -35,7 +35,7 @@ class SharedNames(GuiCase):
 class TestTransactions(SharedNames):
     def test_the_cards_show_which_account_each_belongs_to(self):
         page = self.page("Transactions")
-        texts = {label.text() for card in page._cards for label in card.findChildren(QLabel)}
+        texts = {label.text() for card in page._window.cards for label in card.findChildren(QLabel)}
         self.assertIn("Chequing (Ana)", texts)
         self.assertIn("Chequing (Ben)", texts)
 

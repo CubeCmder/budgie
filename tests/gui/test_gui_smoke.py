@@ -228,7 +228,7 @@ class TestTransactionsPage(GuiCase):
     def test_a_short_list_is_drawn_whole(self):
         self.seed()
         page = self.page("Transactions")
-        self.assertEqual(4, len(page._cards))
+        self.assertEqual(4, len(page._window.cards))
 
 
 class TestCategoriesPage(GuiCase):
@@ -1236,7 +1236,7 @@ class TestGroupsUi(GuiCase):
         self.make_group("Condo", self.tim)
         self.window.show()
         flush()
-        texts = {label.text() for card in self.transactions._cards for label in card.findChildren(QLabel) if card.entry.id == self.tim.id}
+        texts = {label.text() for card in self.transactions._window.cards for label in card.findChildren(QLabel) if card.entry.id == self.tim.id}
         self.assertIn("▪ Condo", texts)
 
     def test_the_groups_page_summarizes_the_chosen_group(self):
