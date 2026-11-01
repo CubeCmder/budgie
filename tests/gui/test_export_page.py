@@ -70,6 +70,20 @@ class TestThePanel(ExportCase):
             return panel.findChild(QScrollArea).widget().minimumSizeHint().width()
         self.assertLessEqual(needed(self.panel), needed(self.page("Transactions")._panel))
 
+    def test_every_include_box_says_what_it_does(self):
+        boxes = {"Transactions": self.panel._keep_transactions, "Category assignments": self.panel._keep_categorizations,
+                 "Rules of the categories": self.panel._keep_rules, "Groups": self.panel._keep_groups}
+        for label, box in boxes.items():
+            with self.subTest(label):
+                self.assertEqual(label, box.text())
+                self.assertGreater(len(box.toolTip()), 40)          # a sentence, not a repeat of the label
+
+    def test_the_tooltips_name_what_clearing_the_box_does(self):
+        for box in (self.panel._keep_transactions, self.panel._keep_categorizations, self.panel._keep_rules,
+                    self.panel._keep_groups):
+            with self.subTest(box.text()):
+                self.assertIn("Clear it", box.toolTip())
+
     def test_the_panel_keeps_a_filter_of_its_own(self):
         ledger_panel = self.page("Transactions")._panel
         self.assertNotIn(self.panel, self.app.filters.panels())

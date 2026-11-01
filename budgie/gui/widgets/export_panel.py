@@ -27,11 +27,26 @@ class ExportFilterPanel(FilterPanel):
     def _add_sections(self, layout: QVBoxLayout, section: Callable[[str], None]) -> None:
         """Add the "Include" boxes below the categories (see ``FilterPanel._add_sections``)."""
         section("Include")
-        self._keep_transactions = QCheckBox("Transactions")
-        self._keep_categorizations = QCheckBox("Category of each transaction")
-        self._keep_rules = QCheckBox("Rules of the categories")
-        self._keep_groups = QCheckBox("Groups")
-        for box in (self._keep_transactions, self._keep_categorizations, self._keep_rules, self._keep_groups):
+        boxes = (
+            ("_keep_transactions", "Transactions",
+             "Copy the transactions that the filter lets through.\n"
+             "Clear it to copy only the accounts, categories and rules, with no transaction data."),
+            ("_keep_categorizations", "Category assignments",
+             "Keep the category that each exported transaction is filed under, and how it got there\n"
+             "(by hand, by a rule or by import).\n"
+             "Clear it and every exported transaction arrives uncategorized. The categories themselves\n"
+             "and the choice of transactions do not change."),
+            ("_keep_rules", "Rules of the categories",
+             "Copy the rules (the patterns that file transactions) of the categories that are exported.\n"
+             "Clear it to leave the rules out. A transaction keeps its category but forgets which rule filed it."),
+            ("_keep_groups", "Groups",
+             "Copy the groups that still have a transaction in the export, with those transactions as members.\n"
+             "Clear it to leave the groups out."),
+        )
+        for attribute, text, tip in boxes:
+            box = QCheckBox(text)
+            box.setToolTip(tip)
+            setattr(self, attribute, box)
             box.setChecked(True)
             # The panel has no horizontal bar. A label that is too wide would push every control out of view on the right,
             # so the box does not ask for its text's width: a long label is cut short instead.
