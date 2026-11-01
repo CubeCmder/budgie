@@ -16,7 +16,7 @@ class TestRankedBars(unittest.TestCase):
         cls.app = BudgieApp.instance() or BudgieApp([])
 
     def test_a_bar_is_rounded_at_both_ends_and_solid_between(self):
-        from budgie.gui.pages.dashboard_page import ProportionBar
+        from budgie.gui.widgets.dashboard_charts import ProportionBar
         bar = ProportionBar("#D85A30")
         self.addCleanup(bar.deleteLater)
         bar.resize(200, 8)
@@ -30,7 +30,7 @@ class TestRankedBars(unittest.TestCase):
 
     def test_a_long_name_is_elided_and_keeps_its_full_text_in_the_tip(self):
         from PyQt5.QtWidgets import QLabel
-        from budgie.gui.pages.dashboard_page import RankedBarList
+        from budgie.gui.widgets.dashboard_charts import RankedBarList
         widget = RankedBarList("#D85A30")
         self.addCleanup(widget.deleteLater)
         name = "Shopping & Entertainment and much more"

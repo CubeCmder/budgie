@@ -138,8 +138,8 @@ class TestClickThrough(GuiCase):
         QTest.mouseClick(chart, Qt.LeftButton, pos=QPoint(int((x0 + x1) / 2), 100))
 
     def click_first_category(self):
-        from budgie.gui.pages.dashboard_page import _ClickableRow
-        clickable = self.dashboard._top_list.findChildren(_ClickableRow)
+        from budgie.gui.widgets.dashboard_charts import ClickableRow
+        clickable = self.dashboard._top_list.findChildren(ClickableRow)
         self.assertTrue(clickable)
         QTest.mouseClick(clickable[0], Qt.LeftButton)
 
@@ -265,24 +265,24 @@ class TestClickThrough(GuiCase):
         self.assertEqual(["IGA EXTRA", "TIM HORTONS #1"], sorted(e.txn.description for e in self.transactions._visible))
 
     def test_the_ranked_list_reports_the_keys_of_the_row_that_was_clicked(self):
-        from budgie.gui.pages.dashboard_page import RankedBarList, _ClickableRow
+        from budgie.gui.widgets.dashboard_charts import RankedBarList, ClickableRow
         lst = RankedBarList("#D85A30")
         self.addCleanup(lst.deleteLater)
         got = []
         lst.rowClicked.connect(got.append)
         lst.set_data([("A", 2.0), ("B", 1.0)], [frozenset({"ka"}), frozenset({"kb"})])
-        rows = lst.findChildren(_ClickableRow)
+        rows = lst.findChildren(ClickableRow)
         QTest.mouseClick(rows[1], Qt.LeftButton)
         self.assertEqual([frozenset({"kb"})], got)
 
     def test_a_ranked_list_without_keys_cannot_be_clicked(self):
-        from budgie.gui.pages.dashboard_page import RankedBarList, _ClickableRow
+        from budgie.gui.widgets.dashboard_charts import RankedBarList, ClickableRow
         lst = RankedBarList("#D85A30")
         self.addCleanup(lst.deleteLater)
         got = []
         lst.rowClicked.connect(got.append)
         lst.set_data([("A", 2.0)])
-        QTest.mouseClick(lst.findChildren(_ClickableRow)[0], Qt.LeftButton)
+        QTest.mouseClick(lst.findChildren(ClickableRow)[0], Qt.LeftButton)
         self.assertEqual([], got)
 
     def test_a_click_outside_every_period_does_nothing(self):
