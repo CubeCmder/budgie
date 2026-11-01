@@ -59,6 +59,7 @@ from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.dots import dot_icon, dot_pixmap
 from budgie.gui.widgets.edits import apply_or_warn
+from budgie.gui.widgets.master_detail import page_header
 
 _MONO = "Consolas"
 
@@ -433,16 +434,7 @@ class CategoriesPage(ReloadingPage):
         topbar.setContentsMargins(s.spacing_lg, 12, s.spacing_lg, 12)
         topbar.setSpacing(s.spacing_sm)
 
-        title_box = QVBoxLayout()
-        title_box.setSpacing(2)
-        title = QLabel("Categories")
-        title.setProperty("role", "page-title")
-        title_box.addWidget(title)
-        self._subtitle = QLabel("No project open")
-        self._subtitle.setProperty("role", "page-subtitle")
-        title_box.addWidget(self._subtitle)
-        topbar.addLayout(title_box)
-        topbar.addStretch()
+        _, self._subtitle = page_header("Categories", topbar)
 
         import_btn = QPushButton("Import / update")
         import_btn.setCursor(Qt.PointingHandCursor)

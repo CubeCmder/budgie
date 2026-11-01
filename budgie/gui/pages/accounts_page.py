@@ -47,6 +47,7 @@ from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.dots import dot_icon
 from budgie.gui.widgets.edits import apply_or_warn
+from budgie.gui.widgets.master_detail import page_header
 
 # Rotation used when creating persons, so avatars land on palette colors
 # instead of Person's random default.
@@ -346,18 +347,8 @@ class AccountsPage(ReloadingPage):
         layout.setSpacing(s.spacing_sm)
 
         # ── Topbar ───────────────────────────────────────────────────────────
-        topbar = QHBoxLayout()
+        topbar, self._subtitle = page_header("Accounts & Persons")
         topbar.setSpacing(s.spacing_sm)
-        title_box = QVBoxLayout()
-        title_box.setSpacing(2)
-        title = QLabel("Accounts & Persons")
-        title.setProperty("role", "page-title")
-        title_box.addWidget(title)
-        self._subtitle = QLabel("No project open")
-        self._subtitle.setProperty("role", "page-subtitle")
-        title_box.addWidget(self._subtitle)
-        topbar.addLayout(title_box)
-        topbar.addStretch()
 
         import_btn = QPushButton("Import Data")
         import_btn.setCursor(Qt.PointingHandCursor)

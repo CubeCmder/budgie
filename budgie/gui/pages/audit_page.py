@@ -18,7 +18,6 @@ from PyQt5.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
-    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -43,6 +42,7 @@ from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.transaction_table import EntryTable, TransactionTable
 from budgie.gui.logic.text import plural
 from budgie.gui.widgets.edits import apply_or_warn
+from budgie.gui.widgets.master_detail import SelectableRow, hint_label, master_detail, page_header
 from budgie.ledger.ids import AccountId
 from budgie.ledger.state import LedgerState
 
@@ -76,48 +76,28 @@ class _Check:
     fixable: bool
 
 
-class _CheckItem(QFrame):
+class _CheckItem(SelectableRow):
     """One check in the list: its name, what it found and a count; click to choose it."""
 
     def __init__(self, check: _Check, selected: bool, on_click: Callable[[], None], parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
+        super().__init__(selected, on_click, parent)
         app = BudgieApp.instance()
         p = app.palette
-        self._on_click = on_click
-        self.setObjectName("checkItem")
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setCursor(Qt.PointingHandCursor)
-        border = p.accent if selected else "transparent"
-        self.setStyleSheet(
-            f"#checkItem {{ background: {p.surface if selected else 'transparent'};"
-            f" border: 1px solid {p.border if selected else 'transparent'}; border-left: 3px solid {border};"
-            f" border-radius: 8px; }}"
-            f"#checkItem:hover {{ background: {p.surface}; }}"
-        )
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 8, 12, 8)
-        layout.setSpacing(8)
         texts = QVBoxLayout()
         texts.setSpacing(1)
         name = QLabel(check.title)
-        name.setStyleSheet(f"color: {p.text_primary}; font-weight: {600 if selected else 500}; background: transparent;")
+        name.setStyleSheet(self.title_style())
         detail = QLabel(check.summary)
         detail.setWordWrap(True)
         detail.setStyleSheet(f"color: {p.text_hint}; font-size: {app.typo.size_sm}pt; background: transparent;")
         texts.addWidget(name)
         texts.addWidget(detail)
-        layout.addLayout(texts, stretch=1)
+        self.row.addLayout(texts, stretch=1)
         # amber is for "needs attention"; a check that passed is quiet
         badge = QLabel(str(check.count) if check.count else "✓")
         badge.setStyleSheet(f"color: {p.amber if check.count else p.text_hint}; font-weight: 600; background: transparent;")
-        layout.addWidget(badge, alignment=Qt.AlignVCenter)
-        for child in self.findChildren(QWidget):
-            child.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-
-    def mouseReleaseEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton and self.rect().contains(event.pos()):
-            self._on_click()
-        super().mouseReleaseEvent(event)
+        self.row.addWidget(badge, alignment=Qt.AlignVCenter)
+        self.seal()
 
 
 class AuditPage(ReloadingPage):
@@ -143,47 +123,12 @@ class AuditPage(ReloadingPage):
         layout.setContentsMargins(s.spacing_lg, s.spacing_md, s.spacing_lg, s.spacing_md)
         layout.setSpacing(s.spacing_sm)
 
-        title_box = QVBoxLayout()
-        title_box.setSpacing(2)
-        title = QLabel("Audit")
-        title.setProperty("role", "page-title")
-        title_box.addWidget(title)
-        self._subtitle = QLabel("No project open")
-        self._subtitle.setProperty("role", "page-subtitle")
-        title_box.addWidget(self._subtitle)
-        layout.addLayout(title_box)
+        topbar, self._subtitle = page_header("Audit")
+        layout.addLayout(topbar)
 
-        body = QHBoxLayout()
-        body.setSpacing(s.spacing_md)
-        list_scroll = QScrollArea()
-        list_scroll.setWidgetResizable(True)
-        list_scroll.setFrameShape(QFrame.NoFrame)
-        list_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        list_scroll.setFixedWidth(self.LIST_WIDTH)
-        list_scroll.setStyleSheet("QScrollArea { background: transparent; }")
-        list_host = QWidget()
-        list_host.setObjectName("auditListHost")
-        list_host.setStyleSheet("#auditListHost { background: transparent; }")
-        self._list = QVBoxLayout(list_host)
-        self._list.setContentsMargins(0, 0, 4, 0)
-        self._list.setSpacing(4)
-        list_scroll.setWidget(list_host)
-        body.addWidget(list_scroll)
-
-        detail_scroll = QScrollArea()
-        detail_scroll.setWidgetResizable(True)
-        detail_scroll.setFrameShape(QFrame.NoFrame)
-        detail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        detail_scroll.setStyleSheet("QScrollArea { background: transparent; }")
-        detail_host = QWidget()
-        detail_host.setObjectName("auditDetailHost")
-        detail_host.setStyleSheet("#auditDetailHost { background: transparent; }")
-        self._detail = QVBoxLayout(detail_host)
-        self._detail.setContentsMargins(0, 0, 6, 0)
-        self._detail.setSpacing(s.spacing_md)
-        detail_scroll.setWidget(detail_host)
-        body.addWidget(detail_scroll, stretch=1)
-        layout.addLayout(body, stretch=1)
+        columns = master_detail(self.LIST_WIDTH)
+        self._list, self._detail = columns.master, columns.detail
+        layout.addLayout(columns.body, stretch=1)
 
         app.projects.projectChanged.connect(self._request_reload)
         app.projects.stateChanged.connect(self._request_reload)
@@ -253,11 +198,7 @@ class AuditPage(ReloadingPage):
         self._detail.addStretch()
 
     def _hint(self, text: str) -> None:
-        label = QLabel(text)
-        label.setWordWrap(True)
-        label.setAlignment(Qt.AlignCenter)
-        label.setStyleSheet(f"color: {self._p.text_hint}; padding: 60px 40px;")
-        self._detail.addWidget(label)
+        hint_label(self._detail, text)
 
     def _heading(self, title: str, text: str) -> None:
         """The title of a check and a few words on what it looks for."""
