@@ -82,6 +82,7 @@ def build_groups(
     persons: Iterable[PersonRecord],
     accounts: Iterable[AccountRecord],
     counts: dict[AccountId, int],
+    keep_empty: bool = False,
 ) -> list[OwnerGroup]:
     """Group the accounts by their owner.
 
@@ -93,12 +94,15 @@ def build_groups(
         Every account of the ledger, also the ones with no transaction.
     counts : dict[AccountId, int]
         Transactions in each account; an account that is missing has none.
+    keep_empty : bool, optional
+        Keep a group none of whose accounts has a transaction. Default false: there is nothing in it to filter. An
+        export wants them, because an account is worth copying without its transactions.
 
     Returns
     -------
     list[OwnerGroup]
-        One group for each person by name (ignoring case), then one for the unassigned accounts. A group is left
-        out when none of its accounts has a transaction: there is nothing in it to filter.
+        One group for each person by name (ignoring case), then one for the unassigned accounts. A group with no
+        account is always left out.
     """
     by_owner: dict[Optional[PersonId], list[AccountLine]] = {}
     for account in accounts:
@@ -107,7 +111,7 @@ def build_groups(
 
     def group(owner_id: Optional[PersonId], name: str, color: Optional[str]) -> Optional[OwnerGroup]:
         lines = sorted(by_owner.get(owner_id, ()), key=lambda line: (line.name.lower(), str(line.id)))
-        if not any(line.count for line in lines):
+        if not lines or not (keep_empty or any(line.count for line in lines)):
             return None
         return OwnerGroup(owner_id, name, color, tuple(lines))
 

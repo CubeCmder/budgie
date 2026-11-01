@@ -195,6 +195,7 @@ class MainWindow(QMainWindow):
         from budgie.gui.pages.categories_page import CategoriesPage
         from budgie.gui.pages.groups_page import GroupsPage
         from budgie.gui.pages.audit_page import AuditPage
+        from budgie.gui.pages.export_page import ExportPage
         from budgie.gui.pages.ledger_page import LedgerPage
         self._page_factories: dict[str, type] = {
             "Ledger": LedgerPage,
@@ -202,6 +203,7 @@ class MainWindow(QMainWindow):
             "Groups": GroupsPage,
             "Accounts & Persons": AccountsPage,
             "Import": ImportPage,
+            "Export": ExportPage,
             "Audit": AuditPage,
         }
         super().__init__()
