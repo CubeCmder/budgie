@@ -8,22 +8,26 @@ asked for, adds what they cannot do without (the owners of the accounts, the par
 point at something that is left out. It changes nothing and writes nothing, so a page can call it for every click to show
 what an export would hold. ``export_project`` writes the result as a project file.
 
+What to take is one ``Scope``, the same conditions that filter the transactions of the Transactions page, and it decides
+three things at once: which transactions are taken, which accounts (the ones it names, with or without transactions in
+them) and which category definitions (the ones it names). So there is one choice of accounts and one of categories, and the
+export is never a set of transactions whose account or category is missing.
+
 Ids are kept, so a record in the export is the same record as in the source.
 """
 from __future__ import annotations
 
 import os
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, replace
-from datetime import date
 from pathlib import Path
 from typing import Optional
+from uuid import UUID
 
-from budgie.analysis.entries import build_entries
-from budgie.analysis.scope import Criterion, DateRange, InAccounts, Scope
-from budgie.ledger.ids import AccountId, CategoryId, GroupId, RuleId, TransactionId
-from budgie.ledger.records.account import AccountRecord
+from budgie.analysis.entries import CategoryKey, CategoryView, build_entries
+from budgie.analysis.scope import InCategories, Scope, UnderCategory
+from budgie.ledger.ids import CategoryId, GroupId, RuleId, TransactionId
 from budgie.ledger.records.categories import CategoryRecord
 from budgie.ledger.records.categorization import Categorization
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
@@ -39,31 +43,25 @@ class ExportSelection:
 
     Attributes
     ----------
-    accounts : frozenset[AccountId], optional
-        The accounts to take, with their transactions and their owners. ``None`` takes all of them, and all persons
-        too, also one who owns no account; an empty set takes none (and so no transaction and no person).
-    first, last : date, optional
-        The first and the last UTC day of the transactions to take, both included. ``None`` leaves that side open.
-    categories : frozenset[CategoryId], optional
-        The category definitions to take, exactly these: choosing a category does not choose the ones below it. The
-        parents of a chosen category come too, because a category cannot exist without them. ``None`` takes all of
-        them; an empty set takes none. The choice is of definitions only: a transaction that is filed under a category
-        that is left out stays in the export, without a category.
     scope : Scope
-        More conditions on the transactions, all of which must hold (the filter of the Transactions page is one).
+        The conditions on the transactions, all of which must hold. It also says which accounts and which categories come:
+        the accounts that an ``InAccounts`` criterion names (also those that no transaction is left in), the categories
+        that an ``InCategories`` or ``UnderCategory`` criterion names, and every account and every category when no
+        criterion names any. The parents of a category that is named come too, because a category cannot exist without
+        them, and the owners of the accounts come with them.
+    keep_transactions : bool
+        Whether the transactions come. When false the export holds accounts, categories and rules only (to share a
+        category tree with its rules, for instance).
     keep_categorizations : bool
         Whether the transactions keep their category. When false they are all uncategorized.
     keep_rules : bool
-        Whether the rules of the chosen categories come with them.
+        Whether the rules of the categories that come with them.
     keep_groups : bool
-        Whether the groups come with the members that are left.
+        Whether the groups come, with the members that are left.
     """
 
-    accounts: Optional[frozenset[AccountId]] = None
-    first: Optional[date] = None
-    last: Optional[date] = None
-    categories: Optional[frozenset[CategoryId]] = None
     scope: Scope = Scope()
+    keep_transactions: bool = True
     keep_categorizations: bool = True
     keep_rules: bool = True
     keep_groups: bool = True
@@ -122,14 +120,14 @@ def extract(state: LedgerState, selection: ExportSelection) -> Extraction:
         # nothing is narrowed and nothing dropped, so the part is the whole: no need to build a copy of it
         return Extraction(state, _count(state))
     notes: list[str] = []
-    accounts = {a.id: a for a in state.accounts.values() if selection.accounts is None or a.id in selection.accounts}
+    named_accounts = selection.scope.named_accounts()
+    accounts = {a.id: a for a in state.accounts.values() if named_accounts is None or a.id in named_accounts}
     owners = {a.owner_id for a in accounts.values()}
-    persons = {p.id: p for p in state.persons.values() if selection.accounts is None or p.id in owners}
-    transactions = _transactions(state, selection, accounts)
-    categories = _categories(state, selection, notes)
-    rules = ({r.id: r for r in state.rules.values() if selection.categories is None or r.category_id in categories}
-             if selection.keep_rules else {})
-    categorizations = _categorizations(state, selection, transactions, categories, rules, notes)
+    persons = {p.id: p for p in state.persons.values() if named_accounts is None or p.id in owners}
+    categories = _categories(state, selection.scope, notes)
+    transactions = _transactions(state, selection)
+    rules = ({r.id: r for r in state.rules.values() if r.category_id in categories} if selection.keep_rules else {})
+    categorizations = _categorizations(state, selection, transactions, rules, notes)
     groups, memberships = (_groups(state, transactions) if selection.keep_groups else ({}, []))
     _note_split_transfers(state, transactions, notes)
 
@@ -234,9 +232,8 @@ def _same_file(a: Path, b: Path) -> bool:
     return os.path.normcase(a.resolve()) == os.path.normcase(b.resolve())
 
 
-def _transactions(state: LedgerState, selection: ExportSelection,
-                  accounts: dict[AccountId, AccountRecord]) -> dict[TransactionId, TransactionRecord]:
-    """The transactions of the chosen accounts that meet the date range and the scope.
+def _transactions(state: LedgerState, selection: ExportSelection) -> dict[TransactionId, TransactionRecord]:
+    """The transactions that meet the scope, or none when the selection leaves them out.
 
     Parameters
     ----------
@@ -244,56 +241,137 @@ def _transactions(state: LedgerState, selection: ExportSelection,
         The ledger to read.
     selection : ExportSelection
         What to take.
-    accounts : dict[AccountId, AccountRecord]
-        The accounts that were chosen, by id.
 
     Returns
     -------
     dict[TransactionId, TransactionRecord]
         The transactions to take, by id.
     """
-    criteria: list[Criterion] = [InAccounts(frozenset(accounts))]
-    if selection.first is not None or selection.last is not None:
-        criteria.append(DateRange(selection.first, selection.last))
-    scope = Scope(tuple(criteria)).and_(*selection.scope.criteria)
-    return {entry.txn.id: entry.txn for entry in scope.select(build_entries(state))}
+    if not selection.keep_transactions:
+        return {}
+    if not selection.scope.criteria:
+        return dict(state.transactions.items())
+    return {entry.txn.id: entry.txn for entry in selection.scope.select(build_entries(state))}
 
 
-def _categories(state: LedgerState, selection: ExportSelection, notes: list[str]) -> dict[CategoryId, CategoryRecord]:
-    """The chosen categories and their parents.
+def _categories(state: LedgerState, scope: Scope, notes: list[str]) -> dict[CategoryId, CategoryRecord]:
+    """The categories that the scope names, with their parents.
 
     Parameters
     ----------
     state : LedgerState
         The ledger to read.
-    selection : ExportSelection
-        What to take.
+    scope : Scope
+        The conditions. Every ``InCategories`` and ``UnderCategory`` criterion names categories; the ones that all of them
+        name come. With none, every category comes.
     notes : list[str]
-        Gets a note when parents were added to the choice.
+        Gets a note when parents were added to what the scope names.
 
     Returns
     -------
     dict[CategoryId, CategoryRecord]
         The categories to take, by id.
     """
-    if selection.categories is None:
+    named = categories_named_by(state, scope)
+    if named is None:
         return dict(state.categories.items())
-    chosen = {cid for cid in selection.categories if cid in state.categories}
-    wanted = set(chosen)
-    for cid in chosen:
-        parent = state.categories[cid].parent_id
+    wanted = set(named)
+    for category_id in named:
+        parent = state.categories[category_id].parent_id
         while parent is not None and parent not in wanted:
             wanted.add(parent)
             parent = state.categories[parent].parent_id
-    if len(wanted) > len(chosen):
-        notes.append(f"{len(wanted) - len(chosen)} categories came with the ones you chose, because they are their parents.")
-    return {cid: state.categories[cid] for cid in wanted}
+    if len(wanted) > len(named):
+        notes.append(f"{len(wanted) - len(named)} categories came with the ones you chose, because they are their parents.")
+    return {category_id: state.categories[category_id] for category_id in wanted}
+
+
+def categories_named_by(state: LedgerState, scope: Scope) -> Optional[frozenset[CategoryId]]:
+    """The category records that the category criteria of a scope stand for.
+
+    A criterion names buckets of transactions (``Entry.filter_key``): ``("sub", id)`` and ``("cat", id)`` are the category
+    of that id, ``("type", name)`` is the type with that name, ``"uncat"`` is no category. ``UnderCategory`` of a category
+    also takes the subcategories.
+
+    Parameters
+    ----------
+    state : LedgerState
+        The ledger.
+    scope : Scope
+        The conditions to read.
+
+    Returns
+    -------
+    frozenset[CategoryId] or None
+        The categories that every category criterion allows, or ``None`` when the scope has no category criterion.
+    """
+    view = CategoryView(state)
+    named: list[frozenset[CategoryId]] = []
+    for criterion in scope.criteria:
+        if isinstance(criterion, InCategories):
+            named.append(_records_of(state, view, criterion.keys, below=False))
+        elif isinstance(criterion, UnderCategory):
+            named.append(_records_of(state, view, {criterion.key}, below=True))
+    return frozenset.intersection(*named) if named else None
+
+
+def _records_of(state: LedgerState, view: CategoryView, keys: Collection[CategoryKey], below: bool) -> frozenset[CategoryId]:
+    """The category records that some buckets stand for.
+
+    Parameters
+    ----------
+    state : LedgerState
+        The ledger.
+    view : CategoryView
+        Its categories, which know the type of a root.
+    keys : Collection[CategoryKey]
+        The buckets.
+    below : bool
+        Whether a category also stands for its subcategories (``UnderCategory``) or only for itself (``InCategories``).
+
+    Returns
+    -------
+    frozenset[CategoryId]
+        The ids of the records.
+    """
+    found: set[CategoryId] = set()
+    for key in keys:
+        if not isinstance(key, tuple):
+            continue                                    # "uncat": the transactions with no category name no record
+        kind, ref = key
+        if kind in ("cat", "sub") and isinstance(ref, UUID) and ref in state.categories:
+            found.add(ref)
+            if below and kind == "cat":
+                found.update(c.id for c in state.categories.values() if c.parent_id == ref)
+        elif kind == "type":
+            for record in state.categories.values():
+                if record.parent_id is None and _type_name(view, record) == ref:
+                    found.add(record.id)
+    return frozenset(found)
+
+
+def _type_name(view: CategoryView, record: CategoryRecord) -> str:
+    """The name of the type bucket of a root category: its ``CategoryType``, or its own name when it has none.
+
+    Parameters
+    ----------
+    view : CategoryView
+        The categories of the ledger.
+    record : CategoryRecord
+        A category without a parent.
+
+    Returns
+    -------
+    str
+        The name that ``Entry.category_key`` gives to a transaction filed at this root.
+    """
+    cat_type = view.type_of(record.id)
+    return cat_type.value if cat_type is not None else record.name
 
 
 def _categorizations(state: LedgerState, selection: ExportSelection, transactions: dict[TransactionId, TransactionRecord],
-                     categories: dict[CategoryId, CategoryRecord], rules: dict[RuleId, RuleRecord],
-                     notes: list[str]) -> dict[TransactionId, Categorization]:
-    """The categories of the transactions that are taken, without the ones that would point at something left out.
+                     rules: dict[RuleId, RuleRecord], notes: list[str]) -> dict[TransactionId, Categorization]:
+    """The categories of the transactions that are taken, without a link to a rule that is left out.
 
     Parameters
     ----------
@@ -303,12 +381,10 @@ def _categorizations(state: LedgerState, selection: ExportSelection, transaction
         What to take.
     transactions : dict[TransactionId, TransactionRecord]
         The transactions that were chosen.
-    categories : dict[CategoryId, CategoryRecord]
-        The categories that were chosen.
     rules : dict[RuleId, RuleRecord]
         The rules that were chosen.
     notes : list[str]
-        Gets a note for the transactions that lose their category, and for the ones that lose the link to their rule.
+        Gets a note for the transactions that lose the link to the rule that categorized them.
 
     Returns
     -------
@@ -318,22 +394,16 @@ def _categorizations(state: LedgerState, selection: ExportSelection, transaction
     if not selection.keep_categorizations:
         return {}
     kept: dict[TransactionId, Categorization] = {}
-    lost = 0
     unlinked = 0
     for txn_id in transactions:
         categorization = state.categorizations.get(txn_id)
         if categorization is None:
-            continue
-        if categorization.target_id not in categories:
-            lost += 1
             continue
         rule_id: Optional[RuleId] = categorization.matched_rule_id
         if rule_id is not None and rule_id not in rules:
             categorization = replace(categorization, matched_rule_id=None)
             unlinked += 1
         kept[txn_id] = categorization
-    if lost:
-        notes.append(f"{lost} transactions lose their category, because it is not in the export.")
     if unlinked:
         notes.append(f"{unlinked} transactions lose the link to the rule that categorized them, because it is not in the export.")
     return kept
@@ -386,4 +456,5 @@ def _note_split_transfers(state: LedgerState, transactions: dict[TransactionId, 
         notes.append(f"{split} transfers have only one side in the export.")
 
 
-__all__ = ["ExportCounts", "ExportSelection", "ExportedProject", "Extraction", "export_project", "extract"]
+__all__ = ["ExportCounts", "ExportSelection", "ExportedProject", "Extraction", "categories_named_by", "export_project",
+           "extract"]

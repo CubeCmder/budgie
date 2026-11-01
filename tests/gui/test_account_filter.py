@@ -73,3 +73,18 @@ class TestCheckState(TestCase):
         self.assertEqual(Check.SOME, check_state(group, [a.id]))
         self.assertEqual(Check.NONE, check_state(group, [a.id, b.id]))
         self.assertEqual(Check.ALL, check_state(group, [uuid4()]))     # an account of another group
+
+
+class TestAccountsWithoutTransactions(TestCase):
+    def setUp(self):
+        self.idle = account("Idle", ANA)
+
+    def test_a_group_with_no_transaction_is_left_out_of_the_filter(self):
+        self.assertEqual([], build_groups([ANA], [self.idle], {}))
+
+    def test_an_export_keeps_it(self):
+        (group,) = build_groups([ANA], [self.idle], {}, keep_empty=True)
+        self.assertEqual([self.idle.id], [line.id for line in group.accounts])
+
+    def test_a_person_with_no_account_is_still_left_out(self):
+        self.assertEqual([], build_groups([ANA], [], {}, keep_empty=True))

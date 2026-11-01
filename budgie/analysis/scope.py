@@ -174,6 +174,18 @@ class Scope:
         """The entries that meet every criterion, in their order."""
         return [entry for entry in entries if self.matches(entry)]
 
+    def named_accounts(self) -> Optional[frozenset[AccountId]]:
+        """The accounts that the scope limits the transactions to.
+
+        Returns
+        -------
+        frozenset[AccountId] or None
+            The accounts that every ``InAccounts`` criterion allows (the accounts they share when there are several), or
+            ``None`` when no criterion names accounts and so every account is in.
+        """
+        named = [criterion.accounts for criterion in self.criteria if isinstance(criterion, InAccounts)]
+        return frozenset.intersection(*named) if named else None
+
     def and_(self, *criteria: Criterion) -> Scope:
         """A scope with more criteria added."""
         return Scope((*self.criteria, *criteria))

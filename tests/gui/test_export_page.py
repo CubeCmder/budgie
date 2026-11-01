@@ -1,4 +1,4 @@
-"""The Export page: the boxes make a selection, the summary shows what it gives, and the button writes a project file."""
+"""The Export page: the filter panel makes a selection, the summary shows what it gives, and the button writes a project."""
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -6,9 +6,11 @@ from uuid import uuid4
 
 import pytest
 from PyQt5.QtCore import QDate
-from PyQt5.QtWidgets import QApplication, QFileDialog, QPushButton
+from PyQt5.QtWidgets import QApplication, QFileDialog, QPushButton, QScrollArea
 
 from budgie.gui.pages.export_page import ExportPage
+from budgie.gui.widgets.export_panel import ExportFilterPanel
+from budgie.gui.widgets.filter_panel import FilterPanel
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categorization import Categorization
 from budgie.project import ProjectFile
@@ -45,79 +47,123 @@ class ExportCase(GuiCase):
         return task
 
 
-class TestTheForm(ExportCase):
+class TestThePanel(ExportCase):
     def setUp(self):
         super().setUp()
         self.seed()
         flush()
         self.page_ = self.page("Export")
+        self.panel = self.page_._panel
 
-    def test_the_page_is_registered_and_is_no_placeholder(self):
+    def counts(self):
+        return self.page_._extraction.counts
+
+    def test_the_page_is_registered_and_filters_with_the_ledger_panel(self):
         self.assertIsInstance(self.page_, ExportPage)
+        self.assertIsInstance(self.panel, ExportFilterPanel)
+        self.assertIsInstance(self.panel, FilterPanel)
+
+    def test_the_boxes_of_the_panel_do_not_make_it_wider_than_the_ledgers(self):
+        # The panel has no horizontal bar: a label that is too long would push every control out of view on the right.
+        # Compared with the Ledger's panel and not with a number, so that it holds with any font.
+        def needed(panel):
+            return panel.findChild(QScrollArea).widget().minimumSizeHint().width()
+        self.assertLessEqual(needed(self.panel), needed(self.page("Transactions")._panel))
+
+    def test_the_panel_keeps_a_filter_of_its_own(self):
+        ledger_panel = self.page("Transactions")._panel
+        self.assertNotIn(self.panel, self.app.filters.panels())
+        self.panel._search.setText("payroll")
+        flush()
+        self.assertEqual("", ledger_panel.state().search)
+
+    def test_the_ledgers_filter_does_not_move_this_panel(self):
+        self.page("Transactions")._panel._search.setText("payroll")
+        flush()
+        self.assertEqual("", self.panel.state().search)
 
     def test_the_summary_starts_with_the_whole_ledger(self):
-        counts = self.page_._extraction.counts
         state = self.projects.state
         self.assertEqual((len(state.accounts), len(state.transactions), len(state.categories)),
-                         (counts.accounts, counts.transactions, counts.categories))
-        self.assertEqual(4, counts.transactions)
+                         (self.counts().accounts, self.counts().transactions, self.counts().categories))
+        self.assertEqual(4, self.counts().transactions)
 
-    def test_the_account_boxes_decide_the_accounts(self):
-        self.page_._accounts.apply(set())
+    def test_the_account_boxes_decide_the_accounts_and_the_transactions(self):
+        self.panel._owners.apply(set())
         self.page_._refresh_summary()
-        self.assertEqual(0, self.page_._extraction.counts.accounts)
-        self.assertEqual(0, self.page_._extraction.counts.transactions)
+        self.assertEqual((0, 0, 0), (self.counts().accounts, self.counts().transactions, self.counts().persons))
 
     def test_the_dates_limit_the_transactions_and_both_ends_are_included(self):
-        self.page_._first.setDate(QDate(2026, 1, 3))
-        self.page_._last.setDate(QDate(2026, 1, 4))
+        self.panel._date_from.setDate(QDate(2026, 1, 3))
+        self.panel._date_to.setDate(QDate(2026, 1, 4))
         self.page_._refresh_summary()
-        self.assertEqual(2, self.page_._extraction.counts.transactions)
+        self.assertEqual(2, self.counts().transactions)
+        self.assertEqual(1, self.counts().accounts)         # the account stays: no filter on accounts
 
-    def test_clearing_the_categories_leaves_the_transactions_without_one_and_says_so(self):
+    def test_the_search_limits_the_transactions_and_not_the_categories(self):
+        self.panel._search.setText("payroll")
+        self.page_._refresh_summary()
+        self.assertEqual(1, self.counts().transactions)
+        self.assertEqual(len(self.projects.state.categories), self.counts().categories)
+
+    def test_one_category_choice_narrows_both_the_transactions_and_the_definitions(self):
         tim = next(t for t in self.projects.state.transactions.values() if "TIM" in t.description)
         self.projects.apply(lambda s: s.with_categorizations({tim.id: Categorization(self.coffee.id)}), "File")
         flush()
-        self.page_._categories.check_none()
+        self.panel.focus_categories({("sub", self.coffee.id)})
         self.page_._refresh_summary()
-        counts = self.page_._extraction.counts
-        self.assertEqual((0, 0, 4), (counts.categories, counts.categorizations, counts.transactions))
-        self.assertTrue(any("lose their category" in note for note in self.page_._extraction.notes))
+        self.assertEqual({tim.id}, {t.id for t in self.page_._extraction.state.transactions.values()})
+        self.assertEqual({self.expense.id, self.food.id, self.coffee.id}, set(self.page_._extraction.state.categories))
+        self.assertEqual({self.rule.id}, set(self.page_._extraction.state.rules))
+        self.assertTrue(any("came with" in note for note in self.page_._extraction.notes))
 
-    def test_ticking_a_subcategory_ticks_what_is_above_it(self):
-        self.page_._categories.check_none()
-        line = self.page_._categories._items[self.coffee.id]
-        line.setCheckState(0, 2)         # Qt.Checked
-        self.assertEqual({self.expense.id, self.food.id, self.coffee.id}, set(self.page_._categories.checked_ids()))
+    def test_an_account_with_no_transaction_is_listed_and_can_be_exported(self):
+        idle = AccountRecord(uuid4(), "Idle", AccountType.SAVINGS, owner_id=self.person.id)
+        self.projects.apply(lambda s: s.with_accounts([idle]), "Add account")
+        flush()
+        self.assertIn(idle.id, self.panel._owners.all_ids())
+        self.panel._owners.apply({idle.id})
+        self.page_._refresh_summary()
+        self.assertEqual((1, 0), (self.counts().accounts, self.counts().transactions))
 
     def test_the_include_boxes_reach_the_selection(self):
-        self.page_._keep_rules.setChecked(False)
-        self.page_._keep_groups.setChecked(False)
+        self.panel._keep_rules.setChecked(False)
+        self.panel._keep_groups.setChecked(False)
         selection = self.page_._selection()
-        self.assertEqual((False, False, True), (selection.keep_rules, selection.keep_groups, selection.keep_categorizations))
+        self.assertEqual((True, True, False, False), (selection.keep_transactions, selection.keep_categorizations,
+                                                      selection.keep_rules, selection.keep_groups))
         self.page_._refresh_summary()
-        self.assertEqual(0, self.page_._extraction.counts.rules)
+        self.assertEqual(0, self.counts().rules)
 
-    def test_the_summary_waits_until_the_boxes_are_still(self):
-        self.page_._keep_rules.setChecked(False)
+    def test_without_transactions_the_accounts_and_the_categories_still_come(self):
+        self.panel._keep_transactions.setChecked(False)
+        self.page_._refresh_summary()
+        self.assertEqual((0, 1, 5), (self.counts().transactions, self.counts().accounts, self.counts().categories))
+
+    def test_a_panel_that_narrows_nothing_exports_the_ledger_itself(self):
+        self.assertIs(self.projects.state, self.page_._extraction.state)
+
+    def test_the_summary_waits_until_the_panel_is_still(self):
+        self.panel._keep_rules.setChecked(False)
         self.assertTrue(self.page_._build_timer.isActive())
-        self.assertEqual(1, self.page_._extraction.counts.rules)       # not redone yet
-        self.wait_for(lambda: self.page_._extraction.counts.rules == 0)
+        self.assertEqual(1, self.counts().rules)       # not redone yet
+        self.wait_for(lambda: self.counts().rules == 0)
 
     def test_nothing_chosen_leaves_the_export_button_off(self):
-        self.page_._accounts.apply(set())
-        self.page_._categories.check_none()
+        self.panel._owners.apply(set())
+        self.panel.focus_categories(set())
         self.page_._refresh_summary()
+        self.assertEqual((0, 0, 0), (self.counts().accounts, self.counts().transactions, self.counts().categories))
         self.assertFalse(self.button(self.page_, "Export to file").isEnabled())
 
     def test_a_change_of_the_ledger_keeps_the_choice(self):
-        self.page_._categories.check_none()
-        self.page_._accounts.apply(set())
+        self.panel._search.setText("payroll")
+        self.panel._owners.apply(set())
         extra = AccountRecord(uuid4(), "Extra", AccountType.SAVINGS)
         self.projects.apply(lambda s: s.with_accounts([extra]), "Add account")
         flush()
-        self.assertEqual(frozenset(), self.page_._categories.checked_ids())
-        self.assertEqual({extra.id}, self.page_._accounts.checked_ids())        # a new account is ticked, the old one stays off
+        self.assertEqual("payroll", self.panel.state().search)
+        self.assertEqual({extra.id}, self.panel._owners.checked_ids())        # a new account is ticked, the old one stays off
 
 
 class TestWithoutAProject(ExportCase):
@@ -144,8 +190,8 @@ class TestWriting(ExportCase):
         self.page_ = self.page("Export")
         self.sink = Path(self.folder.name) / "part.budgie"
 
-    def test_the_button_writes_a_project_with_what_the_boxes_say(self):
-        self.page_._first.setDate(QDate(2026, 1, 4))
+    def test_the_button_writes_a_project_with_what_the_panel_says(self):
+        self.page_._panel._date_from.setDate(QDate(2026, 1, 4))
         task = self.export_to(self.page_, self.sink)
         self.assertFalse(task.status.active)
         _, written = ProjectFile.open(self.sink)

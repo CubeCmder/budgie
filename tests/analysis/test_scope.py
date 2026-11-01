@@ -102,3 +102,19 @@ class TestFilterState(ScopeCase):
             with self.subTest(text):
                 entry = replace(self.entries[0], txn=replace(self.entries[0].txn, amount=Decimal(text)))
                 self.assertTrue(scope_of(FilterState(amount=(amount, amount))).matches(entry))
+
+
+class TestNamedAccounts(TestCase):
+    def test_a_scope_that_names_no_account_names_none(self):
+        self.assertIsNone(Scope().named_accounts())
+        self.assertIsNone(Scope((TextContains("x"), DateRange(date(2026, 1, 1)))).named_accounts())
+
+    def test_the_accounts_of_a_criterion_are_named(self):
+        self.assertEqual(frozenset({OWNED.id}), Scope((InAccounts(frozenset({OWNED.id})),)).named_accounts())
+
+    def test_an_empty_set_of_accounts_names_none_of_them_and_is_not_the_same_as_no_criterion(self):
+        self.assertEqual(frozenset(), Scope((InAccounts(frozenset()),)).named_accounts())
+
+    def test_two_criteria_name_the_accounts_they_share(self):
+        scope = Scope((InAccounts(frozenset({OWNED.id, SHARED.id})), InAccounts(frozenset({SHARED.id}))))
+        self.assertEqual(frozenset({SHARED.id}), scope.named_accounts())
