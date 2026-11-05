@@ -16,6 +16,7 @@ from decimal import Decimal
 from typing import Optional, Protocol
 
 from budgie.analysis.entries import CategoryKey, Entry, Status
+from budgie.analysis.span import Span
 from budgie.ledger.ids import AccountId, GroupId, PersonId
 from budgie.ledger.records.categories import CategoryType
 
@@ -48,6 +49,25 @@ class DateRange:
     def matches(self, entry: Entry) -> bool:
         day = entry.txn.date.date()
         return (self.first is None or day >= self.first) and (self.last is None or day <= self.last)
+
+    def resolve(self, data_span: Optional[tuple[date, date]]) -> Optional[Span]:
+        """The closed span that the range stands for: an open end is filled in from the span of the data.
+
+        Parameters
+        ----------
+        data_span : Optional[tuple[date, date]]
+            The first and the last day that the ledger has data for, or ``None`` when it has none.
+
+        Returns
+        -------
+        Optional[Span]
+            ``None`` when an end is open and there is no data to fill it, or when the range ends before it starts.
+        """
+        first = self.first if self.first is not None else (data_span[0] if data_span else None)
+        last = self.last if self.last is not None else (data_span[1] if data_span else None)
+        if first is None or last is None or first > last:
+            return None
+        return Span.between(first, last)
 
 
 @dataclass(frozen=True)

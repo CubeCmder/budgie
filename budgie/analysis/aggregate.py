@@ -87,10 +87,12 @@ def group_by(entries: Iterable[Entry], key: Callable[[Entry], K]) -> dict[K, Tot
 
 
 class Period(str, Enum):
-    """A calendar period. Weeks start on Monday."""
+    """A calendar period. Weeks start on Monday, quarters on the first of January, April, July and October."""
     DAY = "daily"
     WEEK = "weekly"
     MONTH = "monthly"
+    QUARTER = "quarterly"
+    YEAR = "yearly"
 
     def start(self, day: date) -> date:
         """The first day of the period that holds ``day``."""
@@ -98,16 +100,22 @@ class Period(str, Enum):
             return day - timedelta(days=day.weekday())
         if self is Period.MONTH:
             return day.replace(day=1)
+        if self is Period.QUARTER:
+            return date(day.year, 3 * ((day.month - 1) // 3) + 1, 1)
+        if self is Period.YEAR:
+            return date(day.year, 1, 1)
         return day
 
     def following(self, start: date) -> date:
         """The first day of the period after the one that starts on ``start``."""
         if self is Period.WEEK:
             return start + timedelta(days=7)
-        if self is Period.MONTH:
-            carry, month = divmod(start.month, 12)
-            return date(start.year + carry, month + 1, 1)
-        return start + timedelta(days=1)
+        if self is Period.DAY:
+            return start + timedelta(days=1)
+        months = {Period.MONTH: 1, Period.QUARTER: 3, Period.YEAR: 12}[self]
+        # Months counted from year 0, so that the carry into the next year needs no special case
+        carry, month = divmod(start.year * 12 + start.month - 1 + months, 12)
+        return date(carry, month + 1, 1)
 
 
 def by_period(period: Period) -> Callable[[Entry], date]:
