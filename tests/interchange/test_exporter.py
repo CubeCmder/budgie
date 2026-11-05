@@ -11,6 +11,7 @@ from budgie.interchange.exporter import ExportSelection, categories_named_by, ex
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.categorization import Categorization
+from budgie.ledger.records.goals import GoalRecord, GoalUnit
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import KeywordSpec, RuleRecord
@@ -18,7 +19,7 @@ from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
 from budgie.project import ProjectError, ProjectFile
 
-STORES = ("persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups", "memberships")
+STORES = ("persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups", "memberships", "goals")
 
 
 def txn(account, day, text, amount="-10", month=7, **extra):
@@ -34,7 +35,8 @@ class ExportCase(TestCase):
     """Two people with two accounts and one without an owner; a category tree of three levels; two rules; two groups.
 
     ``self.food_txn`` is filed under Groceries by the rule; ``self.fun_txn`` is filed under Cinema by hand; the others
-    are not filed.
+    are not filed. Goals: a month for Food, Groceries, Fun and Cinema, a year for Expense, a total for the group Trip and
+    a month for the group that has no member.
     """
 
     def setUp(self):
@@ -74,6 +76,17 @@ class ExportCase(TestCase):
             .with_groups([self.trip, self.empty_group])
             .with_memberships([MembershipRecord(self.trip.id, self.food_txn.id), MembershipRecord(self.trip.id, self.bob_txn.id)])
         )
+        M = GoalUnit.MONTH
+        self.goals = {
+            "food": GoalRecord(uuid4(), Decimal("500"), category_id=self.food.id, per=M),
+            "groceries": GoalRecord(uuid4(), Decimal("300"), category_id=self.groceries.id, per=M),
+            "fun": GoalRecord(uuid4(), Decimal("100"), category_id=self.fun.id, per=M),
+            "cinema": GoalRecord(uuid4(), Decimal("60"), category_id=self.cinema.id, per=M),
+            "expense": GoalRecord(uuid4(), Decimal("12000"), category_id=self.expense.id, per=GoalUnit.YEAR),
+            "trip": GoalRecord(uuid4(), Decimal("3000"), group_id=self.trip.id),
+            "empty": GoalRecord(uuid4(), Decimal("50"), group_id=self.empty_group.id, per=M),
+        }
+        self.state = self.state.with_goals(self.goals.values())
 
     def take(self, *criteria, **switches):
         return extract(self.state, ExportSelection(scope(*criteria), **switches))
@@ -385,3 +398,73 @@ class TestWritingAProject(ExportCase):
         with self.assertRaises(ProjectError):
             export_project(self.state, ExportSelection(), Path(self.folder.name) / "nowhere" / "x.budgie")
         self.assertEqual([], list(Path(self.folder.name).iterdir()))
+
+
+class TestGoals(ExportCase):
+    def exported(self, result):
+        """The goals of a result by the name this test gave them."""
+        names = {goal.id: name for name, goal in self.goals.items()}
+        return {names[gid] for gid in result.state.goals}
+
+    def test_everything_brings_every_goal_with_its_id(self):
+        result = self.take()
+        self.assertEqual(set(self.goals), self.exported(result))
+        self.assertEqual(7, result.counts.goals)
+
+    def test_the_goals_can_be_left_out(self):
+        result = self.take(keep_goals=False)
+        self.assertEqual({}, dict(result.state.goals))
+        self.assertEqual(0, result.counts.goals)
+        self.assertEqual(len(self.state.categories), len(result.state.categories))
+
+    def test_a_category_choice_takes_the_goals_of_those_categories_and_of_the_parents_that_come(self):
+        result = self.take(InCategories(frozenset({("sub", self.cinema.id)})))
+        # Trip has no member among the exported transactions, so its goal stays behind; the empty group stays
+        self.assertEqual({"cinema", "fun", "expense", "empty"}, self.exported(result))
+
+    def test_a_goal_of_a_category_that_is_not_exported_stays_behind(self):
+        result = self.take(InCategories(frozenset({("sub", self.cinema.id)})))
+        self.assertTrue({"food", "groceries"}.isdisjoint(self.exported(result)))
+
+    def test_a_goal_never_points_at_a_category_that_is_not_in_the_export(self):
+        result = self.take(InCategories(frozenset({("sub", self.groceries.id)})))
+        for goal in result.state.goals.values():
+            if goal.category_id is not None:
+                self.assertIn(goal.category_id, result.state.categories)
+
+    def test_a_group_goal_comes_with_its_group(self):
+        result = self.take()
+        self.assertIn("trip", self.exported(result))
+
+    def test_a_group_goal_of_a_group_with_no_member_left_is_left_out_with_a_note(self):
+        result = self.take(InAccounts(frozenset({self.ann_bank.id})))                 # no member of Trip is in it
+        self.assertNotIn("trip", self.exported(result))
+        self.assertIn("empty", self.exported(result))                                   # it never had a member: it stays
+        self.assertTrue(any("1 goal on groups that are not in the export was left out" in n for n in result.notes))
+
+    def test_without_the_groups_their_goals_cannot_come(self):
+        result = self.take(keep_groups=False)
+        self.assertEqual(set(self.goals) - {"trip", "empty"}, self.exported(result))
+        self.assertTrue(any("2 goals on groups that are not in the export were left out" in n for n in result.notes))
+
+    def test_goals_with_no_group_to_leave_out_make_no_note(self):
+        result = self.take(keep_groups=False, keep_goals=False)
+        self.assertFalse(any("goal" in n for n in result.notes))
+
+    def test_without_the_transactions_the_categories_still_bring_their_goals(self):
+        result = self.take(keep_transactions=False)
+        self.assertTrue({"food", "groceries", "fun", "cinema", "expense"} <= self.exported(result))
+        self.assertNotIn("trip", self.exported(result))               # its members are gone, so is the group
+
+    def test_the_result_with_goals_is_a_valid_ledger(self):
+        self.take(InCategories(frozenset({("sub", self.cinema.id)}))).state.verify_index()
+
+    def test_the_written_project_holds_the_goals(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        sink = Path(folder.name) / "part.budgie"
+        selection = ExportSelection(scope(InCategories(frozenset({("sub", self.cinema.id)}))))
+        done = export_project(self.state, selection, sink)
+        _, opened = ProjectFile.open(sink)
+        self.assertEqual(dict(extract(self.state, selection).state.goals), dict(opened.goals))
+        self.assertEqual(len(opened.goals), done.counts.goals)

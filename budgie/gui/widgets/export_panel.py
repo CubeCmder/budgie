@@ -42,6 +42,9 @@ class ExportFilterPanel(FilterPanel):
             ("_keep_groups", "Groups",
              "Copy the groups that still have a transaction in the export, with those transactions as members.\n"
              "Clear it to leave the groups out."),
+            ("_keep_goals", "Goals",
+             "Copy the goals (the amounts that a category or a group is held to) of the categories and groups\n"
+             "that are exported. Clear it to leave the goals out."),
         )
         for attribute, text, tip in boxes:
             box = QCheckBox(text)
@@ -61,6 +64,7 @@ class ExportFilterPanel(FilterPanel):
             categorizations=self._keep_categorizations.isChecked(),
             rules=self._keep_rules.isChecked(),
             groups=self._keep_groups.isChecked(),
+            goals=self._keep_goals.isChecked(),
         )
 
 

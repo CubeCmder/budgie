@@ -17,6 +17,7 @@ from budgie.ledger.records.categorization import Categorization, CategorizationS
 from budgie.project import specs
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.goals import GoalRecord, GoalUnit
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord, MembershipSource, membership_id
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import RuleRecord
@@ -165,7 +166,18 @@ def _membership_back(r: Row) -> tuple[Any, Any]:
     return record.id, record
 
 
+def _goal(key: Any, g: GoalRecord) -> Row:
+    return (str(g.id), str(g.amount), _optional(g.category_id), _optional(g.group_id),
+            None if g.per is None else g.per.value)
+
+
+def _goal_back(r: Row) -> tuple[Any, Any]:
+    record = GoalRecord(UUID(r[0]), Decimal(r[1]), _uuid(r[2]), _uuid(r[3]), None if r[4] is None else GoalUnit(r[4]))
+    return record.id, record
+
+
 #: Every table, in the order a project is loaded. Rules come before categorizations, which may cite them.
+#: Goals come last: they point at categories and groups.
 TABLES: tuple[Table, ...] = (
     Table("persons", "persons", ("id", "name", "color"),
           "CREATE TABLE persons (id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL)",
@@ -202,4 +214,8 @@ TABLES: tuple[Table, ...] = (
           "CREATE TABLE memberships (id TEXT PRIMARY KEY, group_id TEXT NOT NULL, transaction_id TEXT NOT NULL, "
           "source TEXT NOT NULL)",
           _membership, _membership_back),
+    # The amount is text, like a transaction's: a Decimal that no float has touched.
+    Table("goals", "goals", ("id", "amount", "category_id", "group_id", "per"),
+          "CREATE TABLE goals (id TEXT PRIMARY KEY, amount TEXT NOT NULL, category_id TEXT, group_id TEXT, per TEXT)",
+          _goal, _goal_back),
 )

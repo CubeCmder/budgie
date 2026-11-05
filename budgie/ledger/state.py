@@ -8,11 +8,12 @@ from typing import TYPE_CHECKING, Any, Generic, NamedTuple, Optional, Protocol, 
 from immutables import Map
 
 from budgie.ledger.records.categorization import Categorization
-from budgie.ledger.ids import AccountId, CategoryId, GroupId, MembershipId, PersonId, RuleId, TransactionId
+from budgie.ledger.ids import AccountId, CategoryId, GoalId, GroupId, MembershipId, PersonId, RuleId, TransactionId
 from budgie.ledger.index import Delta, StateIndex, Stores
 from budgie.ledger.links import LINKS, OnDelete
 from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.goals import GoalRecord
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import RuleRecord
@@ -144,13 +145,14 @@ class LedgerState:
     rules:            Map[RuleId,        RuleRecord]        = field(default_factory=Map)
     groups:           Map[GroupId,       GroupRecord]       = field(default_factory=Map)  # named sets of transactions
     memberships:      Map[MembershipId,  MembershipRecord]  = field(default_factory=Map)  # transaction in group
+    goals:            Map[GoalId,        GoalRecord]        = field(default_factory=Map)  # amounts held to a category or group
     # Lazily built, then carried forward incrementally by _replace. init=False so that a
     # stray dataclasses.replace() can never smuggle a stale index into a new state.
     _index: Optional[StateIndex] = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         for attr in ('persons', 'accounts', 'transactions', 'categories', 'categorizations', 'rules', 'groups',
-                     'memberships'):
+                     'memberships', 'goals'):
             val = getattr(self, attr)
             if isinstance(val, Mapping) and not isinstance(val, Map):
                 object.__setattr__(self, attr, Map(val))
@@ -187,6 +189,7 @@ class LedgerState:
             categorizations=self.categorizations,
             rules=self.rules,
             memberships=self.memberships,
+            goals=self.goals,
         )
 
     @property
@@ -500,6 +503,44 @@ class LedgerState:
         """
         return self._replace(groups=_upsert(self.groups, groups))
 
+    def with_goals(self, goals: Iterable[GoalRecord]) -> "LedgerState":
+        """Insert or replace goals.
+
+        Parameters
+        ----------
+        goals : Iterable[GoalRecord]
+            Goals to upsert, matched by ``id``. Each is set on a category or a group, which must exist (or be written in
+            the same batch).
+
+        Returns
+        -------
+        LedgerState
+            The updated state (``self`` if nothing changed).
+
+        Raises
+        ------
+        ValueError
+            If a goal names a category or a group that does not exist.
+        """
+        goals = tuple(goals)
+        self._enforce("goals", goals)
+        return self._replace(goals=_upsert(self.goals, goals))
+
+    def without_goals(self, goal_ids: Iterable[GoalId]) -> "LedgerState":
+        """Delete goals. Nothing else changes.
+
+        Parameters
+        ----------
+        goal_ids : Iterable[GoalId]
+            Goal ids to delete; unknown ids are ignored.
+
+        Returns
+        -------
+        LedgerState
+            The updated state (``self`` if nothing changed).
+        """
+        return self._delete("goals", goal_ids)
+
     def with_memberships(self, memberships: Iterable[MembershipRecord]) -> "LedgerState":
         """Put transactions into groups.
 
@@ -646,7 +687,8 @@ class LedgerState:
         -----
         Every descendant is deleted too (an orphaned child is unrepresentable),
         and every categorization pointing at a deleted node is cleared,
-        manual ones included. Rules that target a deleted node are kept (see ``budgie.ledger.links``).
+        manual ones included. Rules that target a deleted node are kept (see ``budgie.ledger.links``); goals
+        set on one go with it (a goal on nothing means nothing, and an undo brings it back).
         Preview the diff before committing.
         """
         return self._delete("categories", category_ids)

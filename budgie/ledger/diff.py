@@ -10,9 +10,12 @@ from immutables import Map
 
 if TYPE_CHECKING:
     from budgie.ledger.records.categorization import Categorization
-    from budgie.ledger.ids import AccountId, CategoryId, GroupId, MembershipId, PersonId, RuleId, TransactionId
+    from budgie.ledger.ids import (
+        AccountId, CategoryId, GoalId, GroupId, MembershipId, PersonId, RuleId, TransactionId,
+    )
     from budgie.ledger.records.account import AccountRecord
     from budgie.ledger.records.categories import CategoryRecord
+    from budgie.ledger.records.goals import GoalRecord
     from budgie.ledger.records.groups import GroupRecord, MembershipRecord
     from budgie.ledger.records.person import PersonRecord
     from budgie.ledger.records.rules import RuleRecord
@@ -107,6 +110,7 @@ class StateDiff:
     rules:           MapDiff[RuleId, RuleRecord]                = field(default_factory=MapDiff)
     groups:          MapDiff[GroupId, GroupRecord]              = field(default_factory=MapDiff)
     memberships:     MapDiff[MembershipId, MembershipRecord]    = field(default_factory=MapDiff)
+    goals:           MapDiff[GoalId, GoalRecord]                = field(default_factory=MapDiff)
 
     def __bool__(self) -> bool:
         """True when any collection differs."""
@@ -123,6 +127,7 @@ class StateDiff:
             "rules": self.rules,
             "groups": self.groups,
             "memberships": self.memberships,
+            "goals": self.goals,
         }
 
     def summary(self) -> str:
@@ -167,4 +172,5 @@ def diff(before: LedgerState, after: LedgerState) -> StateDiff:
         rules=diff_maps(before.rules, after.rules),
         groups=diff_maps(before.groups, after.groups),
         memberships=diff_maps(before.memberships, after.memberships),
+        goals=diff_maps(before.goals, after.goals),
     )

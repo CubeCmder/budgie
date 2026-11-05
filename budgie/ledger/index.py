@@ -36,9 +36,10 @@ from typing import Any, Generic, Optional, TypeAlias, TypedDict, TypeVar
 from immutables import Map
 
 from budgie.ledger.records.categorization import Categorization
-from budgie.ledger.ids import AccountId, CategoryId, GroupId, MembershipId, PersonId, RuleId, TransactionId
+from budgie.ledger.ids import AccountId, CategoryId, GoalId, GroupId, MembershipId, PersonId, RuleId, TransactionId
 from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.records.categories import CategoryRecord
+from budgie.ledger.records.goals import GoalRecord
 from budgie.ledger.records.groups import MembershipRecord
 from budgie.ledger.records.rules import RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
@@ -81,6 +82,7 @@ class Stores(TypedDict):
     categorizations: Mapping[TransactionId, Categorization]
     rules:           Mapping[RuleId, RuleRecord]
     memberships:     Mapping[MembershipId, MembershipRecord]
+    goals:           Mapping[GoalId, GoalRecord]
 
 
 @dataclass(frozen=True)
@@ -131,6 +133,10 @@ CATEGORIZATIONS_BY_RULE: RelationSpec[Categorization, Optional[RuleId]] = Relati
 
 MEMBERS_BY_GROUP: RelationSpec[MembershipRecord, GroupId] = RelationSpec("memberships", lambda m: m.group_id)
 MEMBERSHIPS_BY_TXN: RelationSpec[MembershipRecord, TransactionId] = RelationSpec("memberships", lambda m: m.transaction_id)
+# A goal is on a category or on a group, never both: the other key is None and is not indexed.
+GOALS_BY_CATEGORY: RelationSpec[GoalRecord, Optional[CategoryId]] = RelationSpec(
+    "goals", lambda g: g.category_id, skip_none=True)
+GOALS_BY_GROUP: RelationSpec[GoalRecord, Optional[GroupId]] = RelationSpec("goals", lambda g: g.group_id, skip_none=True)
 
 #: Every relation, keyed by its ``StateIndex`` attribute name. Adding a relationship means
 #: one spec above, one attribute on ``StateIndex`` and one entry here.
@@ -143,6 +149,8 @@ SPECS: Mapping[str, RelationSpec[Any, Any]] = {
     "categorizations_by_rule": CATEGORIZATIONS_BY_RULE,
     "members_by_group":  MEMBERS_BY_GROUP,
     "memberships_by_txn": MEMBERSHIPS_BY_TXN,
+    "goals_by_category": GOALS_BY_CATEGORY,
+    "goals_by_group":    GOALS_BY_GROUP,
 }
 
 
@@ -265,6 +273,8 @@ class StateIndex:
     categorizations_by_rule: Relation[RuleId, TransactionId]
     members_by_group:  Relation[GroupId, MembershipId]
     memberships_by_txn: Relation[TransactionId, MembershipId]
+    goals_by_category: Relation[CategoryId, GoalId]
+    goals_by_group:    Relation[GroupId, GoalId]
 
     @classmethod
     def build(cls, stores: Stores) -> StateIndex:
@@ -337,6 +347,14 @@ class StateIndex:
     def memberships_for_txn(self, transaction_id: TransactionId) -> Iterable[MembershipId]:
         """Ids of the memberships of a transaction (one per group it is in)."""
         return self.memberships_by_txn.children(transaction_id)
+
+    def goals_for_category(self, category_id: CategoryId) -> Iterable[GoalId]:
+        """Ids of the goals set on a category."""
+        return self.goals_by_category.children(category_id)
+
+    def goals_for_group(self, group_id: GroupId) -> Iterable[GoalId]:
+        """Ids of the goals set on a group."""
+        return self.goals_by_group.children(group_id)
 
     # -- verification --------------------------------------------------------
 

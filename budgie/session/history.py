@@ -24,6 +24,7 @@ _NOUNS: dict[str, tuple[str, str]] = {
     "rules": ("rule", "rules"),
     "groups": ("group", "groups"),
     "memberships": ("grouped transaction", "grouped transactions"),
+    "goals": ("goal", "goals"),
 }
 
 DEFAULT_LABEL = "Change"

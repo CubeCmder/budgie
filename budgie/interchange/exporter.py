@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import os
 from collections import defaultdict
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
@@ -27,9 +27,10 @@ from uuid import UUID
 
 from budgie.analysis.entries import CategoryKey, CategoryView, build_entries
 from budgie.analysis.scope import InCategories, Scope, UnderCategory
-from budgie.ledger.ids import CategoryId, GroupId, RuleId, TransactionId
+from budgie.ledger.ids import CategoryId, GoalId, GroupId, RuleId, TransactionId
 from budgie.ledger.records.categories import CategoryRecord
 from budgie.ledger.records.categorization import Categorization
+from budgie.ledger.records.goals import GoalRecord
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.rules import RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
@@ -58,6 +59,8 @@ class ExportSelection:
         Whether the rules of the categories that come with them.
     keep_groups : bool
         Whether the groups come, with the members that are left.
+    keep_goals : bool
+        Whether the goals come: those on the categories that are exported, and those on the groups that are exported.
     """
 
     scope: Scope = Scope()
@@ -65,6 +68,7 @@ class ExportSelection:
     keep_categorizations: bool = True
     keep_rules: bool = True
     keep_groups: bool = True
+    keep_goals: bool = True
 
 
 @dataclass(frozen=True)
@@ -79,6 +83,7 @@ class ExportCounts:
     rules: int = 0
     groups: int = 0
     memberships: int = 0
+    goals: int = 0
 
 
 @dataclass(frozen=True)
@@ -129,13 +134,53 @@ def extract(state: LedgerState, selection: ExportSelection) -> Extraction:
     rules = ({r.id: r for r in state.rules.values() if r.category_id in categories} if selection.keep_rules else {})
     categorizations = _categorizations(state, selection, transactions, rules, notes)
     groups, memberships = (_groups(state, transactions) if selection.keep_groups else ({}, []))
+    goals = _goals(state, categories, groups, notes) if selection.keep_goals else {}
     _note_split_transfers(state, transactions, notes)
 
     result = (LedgerState().with_persons(persons.values()).with_accounts(accounts.values())
               .with_transactions(transactions.values()).with_categories(categories.values())
               .with_rules(rules.values()).with_categorizations(categorizations)
-              .with_groups(groups.values()).with_memberships(memberships))
+              .with_groups(groups.values()).with_memberships(memberships).with_goals(goals.values()))
     return Extraction(result, _count(result), tuple(notes))
+
+
+def _goals(state: LedgerState, categories: Mapping[CategoryId, CategoryRecord], groups: Mapping[GroupId, GroupRecord],
+           notes: list[str]) -> dict[GoalId, GoalRecord]:
+    """The goals that can come: the ones on exported categories and on exported groups.
+
+    A goal on a category is a part of what the person chose, like the rules of that category. A goal on a group comes with
+    the group; when the group is left out (it has no member in the export, or the groups are not taken) its goal cannot
+    stay, and a note says so.
+
+    Parameters
+    ----------
+    state : LedgerState
+        The ledger.
+    categories : Mapping[CategoryId, CategoryRecord]
+        The categories that are exported.
+    groups : Mapping[GroupId, GroupRecord]
+        The groups that are exported.
+    notes : list[str]
+        Where a note about goals that were left out is added.
+
+    Returns
+    -------
+    dict[GoalId, GoalRecord]
+        The goals by id.
+    """
+    taken: dict[GoalId, GoalRecord] = {}
+    left_out = 0
+    for goal in state.goals.values():
+        if goal.category_id is not None and goal.category_id in categories:
+            taken[goal.id] = goal
+        elif goal.group_id is not None and goal.group_id in groups:
+            taken[goal.id] = goal
+        elif goal.group_id is not None:
+            left_out += 1
+    if left_out:
+        notes.append(f"{left_out} {'goal' if left_out == 1 else 'goals'} on groups that are not in the export "
+                     f"{'was' if left_out == 1 else 'were'} left out")
+    return taken
 
 
 def _count(state: LedgerState) -> ExportCounts:
@@ -152,7 +197,8 @@ def _count(state: LedgerState) -> ExportCounts:
         The size of each of its stores.
     """
     return ExportCounts(len(state.persons), len(state.accounts), len(state.transactions), len(state.categories),
-                        len(state.categorizations), len(state.rules), len(state.groups), len(state.memberships))
+                        len(state.categorizations), len(state.rules), len(state.groups), len(state.memberships),
+                        len(state.goals))
 
 
 @dataclass(frozen=True)

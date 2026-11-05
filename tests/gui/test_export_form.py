@@ -63,9 +63,22 @@ class TestToSelection(FormCase):
 
     def test_the_boxes_pass_through(self):
         selection = to_selection(self.untouched, self.universe, Include(transactions=False, categorizations=False,
-                                                                        rules=False, groups=False))
-        self.assertEqual((False, False, False, False), (selection.keep_transactions, selection.keep_categorizations,
-                                                        selection.keep_rules, selection.keep_groups))
+                                                                        rules=False, groups=False, goals=False))
+        self.assertEqual((False, False, False, False, False),
+                         (selection.keep_transactions, selection.keep_categorizations, selection.keep_rules,
+                          selection.keep_groups, selection.keep_goals))
+
+    def test_each_box_reaches_its_own_switch(self):
+        for name in ("transactions", "categorizations", "rules", "groups", "goals"):
+            with self.subTest(name):
+                selection = to_selection(self.untouched, self.universe, Include(**{name: False}))
+                switches = {"transactions": selection.keep_transactions, "categorizations": selection.keep_categorizations,
+                            "rules": selection.keep_rules, "groups": selection.keep_groups, "goals": selection.keep_goals}
+                self.assertEqual({key for key in switches if key != name}, {key for key, on in switches.items() if on})
+
+    def test_goals_are_counted_in_words(self):
+        self.assertEqual(["1 goal"], count_lines(ExportCounts(goals=1)))
+        self.assertEqual(["3 goals"], count_lines(ExportCounts(goals=3)))
 
     def test_the_filter_becomes_the_scope(self):
         selection = to_selection(replace(self.untouched, accounts={self.a}), self.universe, Include())

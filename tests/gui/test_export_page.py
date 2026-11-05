@@ -1,5 +1,6 @@
 """The Export page: the filter panel makes a selection, the summary shows what it gives, and the button writes a project."""
 import time
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -13,6 +14,7 @@ from budgie.gui.widgets.export_panel import ExportFilterPanel
 from budgie.gui.widgets.filter_panel import FilterPanel
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categorization import Categorization
+from budgie.ledger.records.goals import GoalRecord, GoalUnit
 from budgie.project import ProjectFile
 from tests.gui.test_gui_smoke import GuiCase, flush
 
@@ -72,7 +74,8 @@ class TestThePanel(ExportCase):
 
     def test_every_include_box_says_what_it_does(self):
         boxes = {"Transactions": self.panel._keep_transactions, "Category assignments": self.panel._keep_categorizations,
-                 "Rules of the categories": self.panel._keep_rules, "Groups": self.panel._keep_groups}
+                 "Rules of the categories": self.panel._keep_rules, "Groups": self.panel._keep_groups,
+                 "Goals": self.panel._keep_goals}
         for label, box in boxes.items():
             with self.subTest(label):
                 self.assertEqual(label, box.text())
@@ -80,7 +83,7 @@ class TestThePanel(ExportCase):
 
     def test_the_tooltips_name_what_clearing_the_box_does(self):
         for box in (self.panel._keep_transactions, self.panel._keep_categorizations, self.panel._keep_rules,
-                    self.panel._keep_groups):
+                    self.panel._keep_groups, self.panel._keep_goals):
             with self.subTest(box.text()):
                 self.assertIn("Clear it", box.toolTip())
 
@@ -148,6 +151,18 @@ class TestThePanel(ExportCase):
                                                       selection.keep_rules, selection.keep_groups))
         self.page_._refresh_summary()
         self.assertEqual(0, self.counts().rules)
+
+    def test_the_goals_box_reaches_the_selection_and_the_summary(self):
+        goal = GoalRecord(uuid4(), Decimal("500"), category_id=self.food.id, per=GoalUnit.MONTH)
+        self.projects.apply(lambda s: s.with_goals([goal]), "Set goal")
+        flush()
+        self.page_._refresh_summary()
+        self.assertEqual(1, self.counts().goals)
+        self.assertTrue(self.page_._selection().keep_goals)
+        self.panel._keep_goals.setChecked(False)
+        self.assertFalse(self.page_._selection().keep_goals)
+        self.page_._refresh_summary()
+        self.assertEqual(0, self.counts().goals)
 
     def test_without_transactions_the_accounts_and_the_categories_still_come(self):
         self.panel._keep_transactions.setChecked(False)

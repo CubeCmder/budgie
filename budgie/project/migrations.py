@@ -18,7 +18,7 @@ from collections.abc import Callable
 from budgie.project.tables import TABLES
 
 #: The version this code writes and reads natively.
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 #: Stored in the file header to tell a Budgie project from any other SQLite file ("BUDG").
 APPLICATION_ID = 0x42554447
@@ -57,8 +57,15 @@ def _v5_to_v6(connection: sqlite3.Connection) -> None:
     connection.execute(FILTERS_DDL)
 
 
+def _v6_to_v7(connection: sqlite3.Connection) -> None:
+    """Version 7: goals, the amounts that a category or a group is held to (none for the projects that exist)."""
+    connection.execute(
+        "CREATE TABLE goals (id TEXT PRIMARY KEY, amount TEXT NOT NULL, category_id TEXT, group_id TEXT, per TEXT)")
+
+
 #: ``MIGRATIONS[n]`` upgrades a version ``n`` database to ``n + 1``.
-MIGRATIONS: dict[int, Migration] = {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4, 4: _v4_to_v5, 5: _v5_to_v6}
+MIGRATIONS: dict[int, Migration] = {1: _v1_to_v2, 2: _v2_to_v3, 3: _v3_to_v4, 4: _v4_to_v5, 5: _v5_to_v6,
+                                    6: _v6_to_v7}
 
 #: Named filters: the name and the filter as text. The project file does not read the text; the interface does.
 FILTERS_DDL = "CREATE TABLE saved_filters (name TEXT PRIMARY KEY, body TEXT NOT NULL)"

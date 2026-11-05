@@ -17,6 +17,7 @@ from budgie.project import migrations, specs
 from budgie.project.tables import TABLES
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.goals import GoalRecord, GoalUnit
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord, MembershipSource
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import (
@@ -27,7 +28,7 @@ from budgie.session.session import Session
 from budgie.ledger.state import LedgerState
 from budgie.utils.timeutil import UTC
 
-STORES = ("persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups", "memberships")
+STORES = ("persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups", "memberships", "goals")
 
 
 def contents(state: LedgerState) -> dict[str, dict]:
@@ -61,6 +62,11 @@ def rich_state() -> LedgerState:
     renos = GroupRecord(uuid4(), "Renos")
     state = state.with_groups([condo, renos]).with_memberships([
         MembershipRecord(condo.id, t1.id), MembershipRecord(condo.id, t3.id), MembershipRecord(renos.id, t1.id, MembershipSource.RULE)])
+    state = state.with_goals([
+        GoalRecord(uuid4(), Decimal("500.25"), category_id=food.id, per=GoalUnit.MONTH),
+        GoalRecord(uuid4(), Decimal("1E+3"), category_id=groceries.id, per=GoalUnit.YEAR),
+        GoalRecord(uuid4(), Decimal("20000.00"), group_id=condo.id),                     # a total: no unit
+        GoalRecord(uuid4(), Decimal("9007199254740993.01"), group_id=renos.id, per=GoalUnit.QUARTER)])   # more digits than a float keeps
     return state.with_categorizations({
         t1.id: Categorization(groceries.id, CategorizationSource.AUTO_REGEX, 87.25, "DÉPÔT", r_regex.id),
         t2.id: Categorization(food.id, CategorizationSource.MANUAL),
@@ -542,6 +548,7 @@ V3_RULES = ("CREATE TABLE rules (id TEXT PRIMARY KEY, category_id TEXT NOT NULL,
 def put_rules_back_to_version_three(connection: sqlite3.Connection) -> None:
     """Take the limits column off the rules table of a file made by the current code (the rows stay)."""
     connection.execute("DROP TABLE IF EXISTS saved_filters")     # version 6 added it
+    connection.execute("DROP TABLE IF EXISTS goals")             # version 7 added it
     connection.execute("ALTER TABLE rules RENAME TO rules_now")
     connection.execute(V3_RULES)
     connection.execute("INSERT INTO rules SELECT id, category_id, spec, confidence, priority, enabled FROM rules_now")
@@ -551,6 +558,7 @@ def put_rules_back_to_version_three(connection: sqlite3.Connection) -> None:
 def put_groups_back_to_version_four(connection: sqlite3.Connection) -> None:
     """Give the groups table of a file made by the current code the flag column it had until version 4."""
     connection.execute("DROP TABLE IF EXISTS saved_filters")     # version 6 added it
+    connection.execute("DROP TABLE IF EXISTS goals")             # version 7 added it
     connection.execute("ALTER TABLE groups ADD COLUMN hide_from_totals INTEGER NOT NULL DEFAULT 0")
 
 
@@ -702,6 +710,7 @@ class TestVersionFiveToSix(ProjectCase):
         ProjectFile.create(self.path, state)
         with closing(sqlite3.connect(self.path)) as connection:
             connection.execute("DROP TABLE saved_filters")
+            connection.execute("DROP TABLE goals")
             connection.execute("PRAGMA user_version = 5")
             connection.commit()
 
@@ -714,6 +723,36 @@ class TestVersionFiveToSix(ProjectCase):
         self.assertTrue(self.path.with_name(self.path.name + ".v5.bak").exists())
         project.save_filter("Trip", "{}")
         self.assertEqual({"Trip": "{}"}, ProjectFile.open(self.path)[0].saved_filters())
+
+
+class TestVersionSixToSeven(ProjectCase):
+    """The sixth migration: goals, for the categories and groups that a person holds to an amount."""
+
+    def make_version_six(self, state):
+        """A genuine version 6 file: made by the current code, then the goals table taken away."""
+        ProjectFile.create(self.path, state)
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute("DROP TABLE goals")
+            connection.execute("PRAGMA user_version = 6")
+            connection.commit()
+
+    def test_a_version_six_file_keeps_its_ledger_and_has_no_goals(self):
+        group = GroupRecord(uuid4(), "Condo", "#7F77DD", "")
+        self.make_version_six(LedgerState().with_groups([group]))
+        project, state = ProjectFile.open(self.path)
+        self.assertEqual(group, state.groups[group.id])
+        self.assertEqual({}, dict(state.goals))
+        self.assertTrue(self.path.with_name(self.path.name + ".v6.bak").exists())
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(SCHEMA_VERSION, connection.execute("PRAGMA user_version").fetchone()[0])
+
+    def test_the_upgraded_file_can_keep_goals(self):
+        group = GroupRecord(uuid4(), "Condo", "#7F77DD", "")
+        self.make_version_six(LedgerState().with_groups([group]))
+        project, state = ProjectFile.open(self.path)
+        goal = GoalRecord(uuid4(), Decimal("20000.50"), group_id=group.id)
+        project.save(state.with_goals([goal]))
+        self.assertEqual(goal, self.reopen().goals[goal.id])
 
 
 class TestSavedFilters(ProjectCase):
@@ -827,7 +866,7 @@ class TestInfo(ProjectCase):
         info = ProjectFile.info(self.path)
         self.assertEqual(
             {"persons": 2, "accounts": 2, "categories": 4, "rules": 4, "transactions": 3, "categorizations": 2,
-             "groups": 2, "memberships": 3}, info.counts)
+             "groups": 2, "memberships": 3, "goals": 4}, info.counts)
         self.assertEqual((SCHEMA_VERSION, 0), (info.version, info.revision))
         self.assertTrue(info.created_at and info.saved_at)
 

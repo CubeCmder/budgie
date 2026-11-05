@@ -30,12 +30,15 @@ class Include:
         The rules of the categories.
     groups : bool
         The groups, with the members that are left.
+    goals : bool
+        The goals of the categories and groups that are exported.
     """
 
     transactions: bool = True
     categorizations: bool = True
     rules: bool = True
     groups: bool = True
+    goals: bool = True
 
 
 def export_scope(state: FilterState, universe: Universe) -> Scope:
@@ -90,6 +93,7 @@ def to_selection(state: FilterState, universe: Universe, include: Include) -> Ex
         keep_categorizations=include.categorizations,
         keep_rules=include.rules,
         keep_groups=include.groups,
+        keep_goals=include.goals,
     )
 
 
@@ -111,6 +115,7 @@ def count_lines(counts: ExportCounts) -> list[str]:
         (counts.transactions, "transaction", "transactions"), (counts.categories, "category", "categories"),
         (counts.categorizations, "categorization", "categorizations"), (counts.rules, "rule", "rules"),
         (counts.groups, "group", "groups"), (counts.memberships, "group membership", "group memberships"),
+        (counts.goals, "goal", "goals"),
     )
     return [plural(n, one, many) for n, one, many in kinds if n]
 
