@@ -27,7 +27,8 @@ Start it with `uv run budgie-ui`. It reopens the project you used last.
   or a category to see the transactions behind it.
 - **Browse and edit every transaction.** Search, multi-select and edit as many as you like, in a comfortable or a
   compact layout. The list stays fast with tens of thousands of rows.
-- **Filter the way you think.** Filter by person, account, group, date, amount, status or category. Save a filter
+- **Filter the way you think.** Filter by person, account, group, date, amount, status or category. Pick a week, a
+  month, a quarter or a year with one click and step to the one before or after, or type any range. Save a filter
   under a name and call it back later.
 - **Import any bank statement.** Pick a CSV file and map its columns once; Budgie remembers the layout for each
   account. It detects delimiters, encodings, date formats (`19 Jan. 2026`, `D/MM/YYYY`) and money formats

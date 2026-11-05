@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from functools import partial
 from collections.abc import Callable, Hashable, Iterable
+import datetime
 from typing import Optional, Sequence
 
 from PyQt5.QtWidgets import (
@@ -50,6 +51,7 @@ from budgie.gui.widgets.account_filter import AccountFilter
 from budgie.gui.logic.group_filter import build_group_lines
 from budgie.gui.widgets.group_filter import GroupFilter
 from budgie.gui.widgets.layouts import clear_layout
+from budgie.gui.widgets.period_bar import PeriodBar
 
 
 class _CheckList(QWidget):
@@ -317,6 +319,11 @@ class FilterPanel(QFrame):
 
         # Date range
         section("Date")
+        # The chips and the stepper name the range of the two boxes below and move it; the boxes stay the truth
+        self._period = PeriodBar()
+        self._period.picked.connect(self._period_picked)
+        self._period.customRequested.connect(lambda: self._date_from.setFocus())
+        layout.addWidget(self._period)
         date_row = QHBoxLayout()
         date_row.setSpacing(6)
         self._date_from = QDateEdit()
@@ -324,7 +331,7 @@ class FilterPanel(QFrame):
         for edit in (self._date_from, self._date_to):
             edit.setCalendarPopup(True)
             edit.setDisplayFormat("yyyy-MM-dd")
-            edit.dateChanged.connect(lambda _: self.changed.emit())
+            edit.dateChanged.connect(self._date_edited)
         date_row.addWidget(self._date_from)
         to_lbl = QLabel("to")
         to_lbl.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
@@ -477,6 +484,7 @@ class FilterPanel(QFrame):
                 edit.blockSignals(True)
                 edit.setDate(date)
                 edit.blockSignals(False)
+        self._sync_period()
         self._update_amount_label()
 
         # Accounts under their owners: counted by id, so two accounts with one name stay apart
@@ -502,6 +510,26 @@ class FilterPanel(QFrame):
         waiting = BudgieApp.instance().filters.take_pending(self)
         if waiting is not None and not (waiting and self.apply_saved_text(waiting)):
             self._reset_controls()          # an empty text, or one this program cannot read: no filter
+
+    def _sync_period(self, keep_custom: bool = False) -> None:
+        """Show on the chips and the stepper which period the two date boxes hold (nothing is reported)."""
+        span = None if self._date_span is None else (self._date_span[0].toPyDate(), self._date_span[1].toPyDate())
+        self._period.show_range(self._date_from.date().toPyDate(), self._date_to.date().toPyDate(), span,
+                                keep_custom=keep_custom)
+
+    def _date_edited(self, _date: QDate) -> None:
+        """A date box was changed by hand: the chips follow, and the page re-filters."""
+        self._sync_period(keep_custom=True)
+        self.changed.emit()
+
+    def _period_picked(self, first: datetime.date, last: datetime.date) -> None:
+        """A chip or a step chose a range: put it in the boxes, and report one change."""
+        for edit, day in ((self._date_from, first), (self._date_to, last)):
+            edit.blockSignals(True)
+            edit.setDate(QDate(day.year, day.month, day.day))
+            edit.blockSignals(False)
+        self._sync_period()
+        self.changed.emit()
 
     def state(self) -> FilterState:
         """Return the current filter snapshot for the page's matcher."""
@@ -538,6 +566,7 @@ class FilterPanel(QFrame):
                 edit.blockSignals(True)
                 edit.setDate(QDate(date.year, date.month, date.day))
                 edit.blockSignals(False)
+        self._sync_period()
         self._owners.apply(None if state.accounts is None else set(state.accounts))
         for key, box in self._status._rows:
             box.blockSignals(True)
@@ -747,6 +776,7 @@ class FilterPanel(QFrame):
                 edit.blockSignals(True)
                 edit.setDate(date)
                 edit.blockSignals(False)
+        self._sync_period()
         self._cat_unchecked.clear()
         self._refresh_categories_button()
         self._owners.check_all(emit=False)
