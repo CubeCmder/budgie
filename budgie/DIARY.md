@@ -105,6 +105,7 @@ Each feature and each issue is an entry. An entry has these fields:
 - F-041, F-042, F-043, F-044, F-045, F-047, F-050, F-051, F-052, F-053, F-054, F-056.
 - F-061, F-062, F-063, F-064, F-067, F-068.
 - F-072, F-073, F-074.
+- F-087, F-088, F-089, F-090, F-091.
 
 ---
 
@@ -236,6 +237,30 @@ An `Entry` is a transaction with its account, category, and groups.
 A `Scope` is a list of criteria that pick entries. `group_by` adds entries up by any key.
 The dashboard, the Transactions page, the Groups page, and the Excel report use it.
 A test checks that this package imports no Qt and no `gui` code.
+
+**F-087 Smaller classes in the desktop app** — Future — 2026-11-05
+Four classes have 29 to 46 methods each: `ProjectManager`, `TransactionsPage`, `FilterPanel`, and `CategoryDetail`.
+Each class will give its separate parts to widgets or to modules in `gui/logic`.
+A new part, such as the goal editor, starts as a widget of its own.
+
+**F-088 Typed project tables** — Future — 2026-11-05
+A `Table` in `budgie/project/tables.py` takes `Any` for its record and its key.
+The type checker cannot find a codec that does not match its record. Only tests find this fault now.
+A `Table` will take the type of its record as a parameter.
+
+**F-089 Smaller style sheet code** — Future — 2026-11-05
+`build_stylesheet` in `budgie/gui/style.py` is one function of 622 lines.
+Each new widget role adds lines to it.
+The function will split into one function for each area of the interface.
+
+**F-090 Open spec types** — Future — 2026-11-05
+`budgie/matching/matcher.py` has 19 `isinstance` branches on spec types.
+A new spec type needs a change in each branch.
+Each spec type will carry its own compile and describe functions. No new spec type is planned now.
+
+**F-091 Check the broad exception handlers** — Future — 2026-11-05
+The package has 7 handlers for `Exception` or a bare `except`. No one has checked them.
+The check will list each handler. It will narrow the handler, or give the reason that it stays broad.
 
 ### 4.5 Desktop app
 
@@ -582,3 +607,8 @@ Only a comment in `budgie/gui/style.py` names the old program `budgeter`. It poi
 The smoke tests cleared the real settings of the app. Each test run erased the list of recent projects of the user.
 The app and the tests now get the settings from `app_settings()`. `tests/conftest.py` points it at a temporary file.
 Two tests fail if a test run uses the real settings again.
+
+**I-021 The desktop app is not type-checked** — Open — 2026-11-05
+`pyproject.toml` sets `ignore_errors` for `budgie.gui.*`. The type checker with `--strict` does not report faults in the interface code.
+73 functions of the package lack a full annotation.
+New interface modules will pass `--strict`. The old modules will follow, page by page.
