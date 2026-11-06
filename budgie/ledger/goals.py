@@ -41,13 +41,13 @@ def goals_on_category(state: LedgerState, category_id: CategoryId) -> tuple[Goal
         Ordered by unit (week, month, quarter, year) and then by id, so the order is the same on every run.
     """
     found = (state.goals[gid] for gid in state.index.goals_for_category(category_id))
-    return tuple(sorted(found, key=_order))
+    return tuple(sorted(found, key=goal_order))
 
 
 def goals_on_group(state: LedgerState, group_id: GroupId) -> tuple[GoalRecord, ...]:
     """The goals set on a group (none for an unknown one), ordered like ``goals_on_category``."""
     found = (state.goals[gid] for gid in state.index.goals_for_group(group_id))
-    return tuple(sorted(found, key=_order))
+    return tuple(sorted(found, key=goal_order))
 
 
 def goal_of(state: LedgerState, category_id: CategoryId, per: GoalUnit) -> Optional[GoalRecord]:
@@ -221,9 +221,20 @@ def remove_goal(goal_id: GoalId) -> Change:
 _UNIT_ORDER = {GoalUnit.WEEK: 0, GoalUnit.MONTH: 1, GoalUnit.QUARTER: 2, GoalUnit.YEAR: 3}
 
 
-def _order(goal: GoalRecord) -> tuple[int, str]:
-    """The sort key of a goal: its unit from the shortest to the longest (a total, with no unit, first), then its id."""
+def goal_order(goal: GoalRecord) -> tuple[int, str]:
+    """The sort key of a goal: its unit from the shortest to the longest (a total, with no unit, first), then its id.
+
+    Parameters
+    ----------
+    goal : GoalRecord
+        The goal.
+
+    Returns
+    -------
+    tuple[int, str]
+        Equal for no two goals, so sorting by it gives the same order on every run.
+    """
     return (_UNIT_ORDER[goal.per] if goal.per else -1, str(goal.id))
 
-__all__ = ["Change", "capped_by", "effective_amount", "goal_of", "goals_on_category", "goals_on_group", "limiting_goals",
+__all__ = ["Change", "capped_by", "effective_amount", "goal_of", "goal_order", "goals_on_category", "goals_on_group", "limiting_goals",
            "remove_goal", "set_category_goal", "set_group_goal"]

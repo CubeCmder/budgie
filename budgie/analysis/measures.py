@@ -244,6 +244,32 @@ def top_categories(entries: list[Entry], flow: CategoryType, n: int, view: Categ
     return sorted(breakdown(entries, flow, view), key=lambda s: s.total.size, reverse=True)[:n]
 
 
+def flow_amount(flow: CategoryType, total: Total) -> Decimal:
+    """How much a cash-flow bucket counts for, as a magnitude: the figure to compare with a budget or with last month.
+
+    An expense is the money out, net of refunds, so a refund lowers it. Income is the money in, net of the same.
+    Savings are counted by the money that moved either way, as the dashboard's chart does, because a saving is written
+    as money out of one account or as money into another. Neither net can fall below zero.
+
+    Parameters
+    ----------
+    flow : CategoryType
+        The bucket the total belongs to.
+    total : Total
+        What its entries add up to.
+
+    Returns
+    -------
+    Decimal
+        Zero or more.
+    """
+    if flow is CategoryType.Expense:
+        return max(Decimal(0), -total.amount)
+    if flow is CategoryType.Income:
+        return max(Decimal(0), total.amount)
+    return total.size
+
+
 @dataclass(frozen=True)
 class Health:
     """How the entries in scope were categorized.
@@ -293,5 +319,5 @@ def categorized_share(entries: list[Entry]) -> tuple[int, float]:
 
 __all__ = [
     "FlowTotals", "Health", "PeriodTotals", "Slice", "SliceKind", "breakdown", "categorized_share", "drill",
-    "flow_totals", "health", "period_totals", "top_categories",
+    "flow_amount", "flow_totals", "health", "period_totals", "top_categories",
 ]
