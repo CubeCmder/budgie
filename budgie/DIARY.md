@@ -106,6 +106,7 @@ Each feature and each issue is an entry. An entry has these fields:
 - F-061, F-062, F-063, F-064, F-067, F-068.
 - F-072, F-073, F-074.
 - F-087, F-088, F-089, F-090, F-091.
+- F-092, F-093.
 
 ---
 
@@ -484,6 +485,16 @@ A new sort, a drill, or another project starts at the top. A change of density k
 A small x shows next to the recent project under the mouse. A click on the x takes the project off the list.
 The file stays on the disk. The project switcher of the sidebar shows no x for the open project. The welcome window shows it for every row.
 The menu item "Remove from list" of the welcome window stays.
+
+**F-092 Lazy and shared card computing** — Future — 2026-11-06
+Each card of the Overview draws again after every change of the filter, also when no one sees it. Two cards that need the same figure compute it twice.
+A card will draw only when it is on screen. The shared figures will be computed once for all cards.
+A card with nothing to show, such as a goal card in a project without goals, will hide itself or say how to fill it.
+
+**F-093 A dashboard that the person arranges** — Future — 2026-11-06
+The Overview shows the same cards in the same order to every person.
+A customize mode will show or hide a card, move it, and add one from a gallery that describes each card.
+The project file will keep the layout in its own table, outside the ledger, so the layout has no undo step. Drag and drop and card sizes will follow.
 
 ### 4.6 Groups
 
