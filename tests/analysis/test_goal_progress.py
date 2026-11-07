@@ -7,7 +7,7 @@ from uuid import uuid4
 from budgie.analysis.aggregate import Period
 from budgie.analysis.entries import build_entries
 from budgie.analysis.goal_progress import (
-    GoalKind, MIN_ELAPSED, Standing, goal_progress, goals_progress, kind_of,
+    GoalKind, MIN_ELAPSED, Standing, allowance, goal_progress, goals_progress, kind_of, typical_cap,
 )
 from budgie.analysis.span import Span
 from budgie.ledger.records.account import AccountRecord, AccountType
@@ -19,7 +19,8 @@ from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
 from budgie.utils.timeutil import as_utc
 
-M, Q, Y = GoalUnit.MONTH, GoalUnit.QUARTER, GoalUnit.YEAR
+W, M, Q, Y = GoalUnit.WEEK, GoalUnit.MONTH, GoalUnit.QUARTER, GoalUnit.YEAR
+FEBRUARY = Span.of(Period.MONTH, date(2026, 2, 10))            # 28 days, exactly 4 weeks
 MARCH = Span.of(Period.MONTH, date(2026, 3, 15))
 LATE = date(2026, 4, 10)               # March is over
 MID = date(2026, 3, 16)                # 16 of the 31 days of March are over
@@ -199,6 +200,95 @@ class TestTheAllowance(World):
         self.assertEqual(self.progress(self.goal(self.groceries, "500"), span=quarter).allowance, dec(900))
 
 
+class TestTheHierarchyAcrossUnits(World):
+    """Goals of different units meet in dollars for the span looked at."""
+
+    def test_a_weekly_goal_is_held_by_a_monthly_one_when_the_month_has_more_weeks(self):
+        parent = self.goal(self.food, "300")
+        child = self.goal(self.groceries, "70", per=W)
+        march = allowance(self.state, child, MARCH)                # 31 days: 310 for the child
+        self.assertEqual((march.amount, march.capped_by), (dec(300), parent))
+
+    def test_the_same_weekly_goal_is_not_held_in_a_month_of_four_weeks(self):
+        self.goal(self.food, "300")
+        child = self.goal(self.groceries, "70", per=W)
+        february = allowance(self.state, child, FEBRUARY)          # 28 days: 280 for the child
+        self.assertEqual((february.amount, february.capped_by), (dec(280), None))
+
+    def test_a_monthly_goal_is_held_by_a_yearly_one_in_dollars_for_the_span(self):
+        parent = self.goal(self.food, "3000", per=Y)
+        child = self.goal(self.groceries, "400")
+        found = allowance(self.state, child, MARCH)
+        self.assertAlmostEqual(found.amount, dec(3000) * 31 / dec(365), places=8)
+        self.assertEqual(found.capped_by, parent)
+
+    def test_a_yearly_goal_under_a_monthly_one_is_held_to_the_months_of_the_span(self):
+        self.goal(self.food, "100")
+        child = self.goal(self.groceries, "5000", per=Y)
+        year = Span.of(Period.YEAR, date(2026, 6, 1))
+        self.assertEqual(allowance(self.state, child, year).amount, dec(1200))
+
+    def test_the_progress_of_the_child_is_judged_against_the_dollars_that_apply(self):
+        parent = self.goal(self.food, "300")
+        child = self.goal(self.groceries, "70", per=W)
+        self.add(-290, 3, 5, self.groceries)
+        p = self.progress(child)
+        self.assertEqual((p.allowance, p.capped_by, p.standing), (dec(300), parent, Standing.ON_TRACK))
+        self.add(-20, 3, 6, self.groceries)
+        self.assertEqual(self.progress(child).standing, Standing.OVER)
+
+    def test_the_goal_above_is_the_tightest_in_dollars_whatever_its_unit(self):
+        top = self.goal(self.expense, "1000", per=Y)                # about 85 for March
+        near = self.goal(self.food, "300")
+        child = self.goal(self.groceries, "900")
+        self.assertEqual(allowance(self.state, child, MARCH).capped_by, top)
+        self.state = self.state.with_goals([GoalRecord(top.id, dec("10000"), top.category_id, None, Y)])
+        self.assertEqual(allowance(self.state, child, MARCH).capped_by, near)         # about 850 for March
+
+    def test_a_goal_with_no_unit_takes_no_span(self):
+        goal = self.goal(group=self.trip, amount="350", per=None)
+        self.assertEqual(allowance(self.state, goal, MARCH).amount, dec(350))
+        self.assertEqual(allowance(self.state, goal, Span.of(Period.YEAR, date(2026, 6, 1))).amount, dec(350))
+
+
+class TestTheTypicalCap(World):
+    """Where no span is looked at, units meet by their average length."""
+
+    def test_nothing_above_holds_nothing(self):
+        self.assertIsNone(typical_cap(self.state, self.goal(self.food)))
+
+    def test_a_goal_of_the_same_unit_is_held_to_the_amount_above(self):
+        parent = self.goal(self.food, "300")
+        self.assertEqual(typical_cap(self.state, self.goal(self.groceries, "500")), (parent, dec(300)))
+
+    def test_a_lower_goal_is_not_held(self):
+        self.goal(self.food, "300")
+        self.assertIsNone(typical_cap(self.state, self.goal(self.groceries, "100")))
+
+    def test_a_monthly_goal_above_a_weekly_one_is_seen_in_weeks(self):
+        parent = self.goal(self.food, "304.375")
+        found = typical_cap(self.state, self.goal(self.groceries, "100", per=W))
+        self.assertEqual(found, (parent, dec(70)))                 # 304.375 over 30.4375 days is 10 a day
+
+    def test_a_weekly_goal_that_fits_in_the_month_is_not_held(self):
+        self.goal(self.food, "304.375")
+        self.assertIsNone(typical_cap(self.state, self.goal(self.groceries, "60", per=W)))
+
+    def test_a_yearly_goal_above_a_monthly_one_is_seen_in_months(self):
+        parent = self.goal(self.food, "3652.5", per=Y)
+        found = typical_cap(self.state, self.goal(self.groceries, "500"))
+        self.assertEqual(found, (parent, dec(304.375)))
+
+    def test_the_goal_that_lets_least_through_is_the_one_named(self):
+        self.goal(self.expense, "1000")
+        near = self.goal(self.food, "400", per=Q)                  # about 133 a month
+        child = self.goal(self.groceries, "900")
+        self.assertEqual(typical_cap(self.state, child)[0], near)
+
+    def test_a_goal_with_no_unit_is_not_held(self):
+        self.assertIsNone(typical_cap(self.state, self.goal(group=self.trip, amount="350", per=None)))
+
+
 class TestTheStanding(World):
     def spend(self, amount, day=2):
         self.add(-amount, 3, day, self.food)
@@ -305,14 +395,14 @@ class TestAllGoals(World):
     def test_every_goal_that_takes_progress_is_listed_categories_first(self):
         trip = self.goal(group=self.trip, amount="900", per=None)
         fun = self.goal(self.fun, "50")
-        food_year = self.goal(self.food, "6000", per=Y)
+        food_year = self.goal(self.groceries, "6000", per=Y)
         food = self.goal(self.food, "500")
         self.goal(self.moves, "10")                                          # a transfer: no progress
         everything = build_entries(self.state)
         found = goals_progress(self.state, everything, everything, MARCH, LATE)
         self.assertEqual([p.goal for p in found], [food, food_year, fun, trip])
 
-    def test_goals_of_one_category_go_from_the_shortest_unit_to_the_longest(self):
+    def test_goals_that_a_file_gave_one_category_go_from_the_shortest_unit_to_the_longest(self):
         goals = {unit: self.goal(self.food, "100", per=unit)
                  for unit in (GoalUnit.YEAR, GoalUnit.WEEK, GoalUnit.QUARTER, GoalUnit.MONTH)}
         everything = build_entries(self.state)

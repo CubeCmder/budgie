@@ -3,12 +3,15 @@
 Everything here is pure. A *change* is a function ``LedgerState -> LedgerState`` for ``Session.preview`` and ``commit``;
 a *question* reads a state. A goal holds an amount, not a rule: how much of it is used up is for ``budgie.analysis``.
 
+**One goal for a category.** A category has at most one goal, an amount per week, month, quarter or year. Setting a goal
+again edits that goal (the amount, or the unit), so it keeps its id. A file from outside may hold more than one; the
+questions here still answer, the same way on every run, and the next edit leaves one.
+
 **The hierarchy.** A goal on a category also limits the goals set below it, so a budget for "Food" holds the goals of
 "Groceries" and "Coffee" to at most its own amount, though they need not add up to it. The record keeps what the person
-typed; the limit that *applies* is worked out here (``effective_amount``): the smallest amount among the goal itself and
-the goals of the same unit on the categories above it. So lowering a parent never rewrites its children, and the editor
-can say "capped to 500 by Food" while the child keeps the number the person gave. Goals of another unit do not limit
-each other (a yearly budget leaves a monthly one alone); the parent's own bar still shows how its whole subtree does.
+typed; the goals that limit it are found here (``limiting_goals``), whatever their unit. How much each lets through
+depends on the span looked at (a monthly goal above a weekly one is 4 or 5 weeks long, by the month), so the dollars
+are worked out by ``budgie.analysis.goal_progress.allowance``. Lowering a parent never rewrites its children.
 """
 from __future__ import annotations
 
@@ -50,8 +53,8 @@ def goals_on_group(state: LedgerState, group_id: GroupId) -> tuple[GoalRecord, .
     return tuple(sorted(found, key=goal_order))
 
 
-def goal_of(state: LedgerState, category_id: CategoryId, per: GoalUnit) -> Optional[GoalRecord]:
-    """The goal of a category for one unit, or ``None``.
+def goal_of(state: LedgerState, category_id: CategoryId) -> Optional[GoalRecord]:
+    """The goal of a category, or ``None``.
 
     Parameters
     ----------
@@ -59,18 +62,15 @@ def goal_of(state: LedgerState, category_id: CategoryId, per: GoalUnit) -> Optio
         The ledger.
     category_id : CategoryId
         The category.
-    per : GoalUnit
-        The unit of the amount.
 
     Returns
     -------
     Optional[GoalRecord]
-        The goal; when two exist for the same category and unit (a file can hold two), the one with the lower id.
+        The goal; when a file holds more than one for the category, the first of ``goals_on_category`` (the shortest unit,
+        then the lower id).
     """
-    for goal in goals_on_category(state, category_id):
-        if goal.per is per:
-            return goal
-    return None
+    found = goals_on_category(state, category_id)
+    return found[0] if found else None
 
 
 def _ancestors(state: LedgerState, category_id: CategoryId) -> Iterator[CategoryId]:
@@ -83,7 +83,7 @@ def _ancestors(state: LedgerState, category_id: CategoryId) -> Iterator[Category
 
 
 def limiting_goals(state: LedgerState, goal: GoalRecord) -> tuple[GoalRecord, ...]:
-    """The goals that hold ``goal`` to their amount: the ones of the same unit on the categories above it.
+    """The goals that hold ``goal`` to their amount: the ones on the categories above it, whatever their unit.
 
     Parameters
     ----------
@@ -95,61 +95,20 @@ def limiting_goals(state: LedgerState, goal: GoalRecord) -> tuple[GoalRecord, ..
     Returns
     -------
     tuple[GoalRecord, ...]
-        Nearest category first. Empty when nothing above holds a goal of the same unit.
+        Nearest category first. Empty when no category above has a goal.
     """
     if goal.category_id is None:
         return ()
     found: list[GoalRecord] = []
     for parent_id in _ancestors(state, goal.category_id):
-        parent_goal = goal_of(state, parent_id, goal.per) if goal.per else None
+        parent_goal = goal_of(state, parent_id)
         if parent_goal is not None:
             found.append(parent_goal)
     return tuple(found)
 
 
-def effective_amount(state: LedgerState, goal: GoalRecord) -> Decimal:
-    """The amount that applies to a goal: its own, or less when a goal above it is smaller.
-
-    Parameters
-    ----------
-    state : LedgerState
-        The ledger.
-    goal : GoalRecord
-        The goal.
-
-    Returns
-    -------
-    Decimal
-        The smallest of the goal's amount and those of ``limiting_goals``.
-    """
-    return min([goal.amount, *(g.amount for g in limiting_goals(state, goal))])
-
-
-def capped_by(state: LedgerState, goal: GoalRecord) -> Optional[GoalRecord]:
-    """The goal above that lowers this one's amount, if any.
-
-    Parameters
-    ----------
-    state : LedgerState
-        The ledger.
-    goal : GoalRecord
-        The goal.
-
-    Returns
-    -------
-    Optional[GoalRecord]
-        The limiting goal with the smallest amount (the nearest when several are equal), when it is smaller than the
-        goal's own; ``None`` when the goal's own amount applies.
-    """
-    limits = limiting_goals(state, goal)
-    if not limits:
-        return None
-    tightest = min(limits, key=lambda g: g.amount)           # min keeps the first, which is the nearest
-    return tightest if tightest.amount < goal.amount else None
-
-
 def set_category_goal(category_id: CategoryId, amount: Decimal, per: GoalUnit) -> Change:
-    """A change that gives a category a goal for a unit: a new one, or the amount of the one it has.
+    """A change that gives a category its goal: a new one, or the amount and unit of the one it has.
 
     Parameters
     ----------
@@ -164,7 +123,8 @@ def set_category_goal(category_id: CategoryId, amount: Decimal, per: GoalUnit) -
     -------
     Change
         ``LedgerState -> LedgerState``; the same state when the category already has this goal. A goal that exists keeps
-        its id, so the amount is edited and no second goal is made.
+        its id, so the amount or the unit is edited and no second goal is made; any other goal that a file gave the
+        category is removed.
 
     Raises
     ------
@@ -174,9 +134,9 @@ def set_category_goal(category_id: CategoryId, amount: Decimal, per: GoalUnit) -
     GoalRecord(uuid4(), amount, category_id=category_id, per=per)          # fail at once, not when the change runs
 
     def change(state: LedgerState) -> LedgerState:
-        existing = goal_of(state, category_id, per)
-        goal = replace(existing, amount=amount) if existing else GoalRecord(uuid4(), amount, category_id=category_id, per=per)
-        return state.with_goals([goal])
+        mine = goals_on_category(state, category_id)
+        goal = replace(mine[0], amount=amount, per=per) if mine else GoalRecord(uuid4(), amount, category_id=category_id, per=per)
+        return state.without_goals([g.id for g in mine[1:]]).with_goals([goal])
 
     return change
 
@@ -236,5 +196,5 @@ def goal_order(goal: GoalRecord) -> tuple[int, str]:
     """
     return (_UNIT_ORDER[goal.per] if goal.per else -1, str(goal.id))
 
-__all__ = ["Change", "capped_by", "effective_amount", "goal_of", "goal_order", "goals_on_category", "goals_on_group", "limiting_goals",
+__all__ = ["Change", "goal_of", "goal_order", "goals_on_category", "goals_on_group", "limiting_goals",
            "remove_goal", "set_category_goal", "set_group_goal"]

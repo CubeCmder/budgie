@@ -2,8 +2,8 @@
 budgie/gui/logic/goal_form.py
 
 What the goal editor of a category says and accepts, without any Qt: how an amount is typed and written, how a unit
-reads ("a month"), what a goal is called for its kind (a limit or a target), and the lines of the goals a category has,
-with the note when a goal above in the tree holds one of them down.
+reads ("a month"), what a goal is called for its kind (a limit or a target), and the line of the goal a category has,
+with the note when a goal above in the tree holds it down.
 """
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from decimal import Decimal
 from typing import NamedTuple, Optional
 
 from budgie.analysis.entries import CategoryView
-from budgie.analysis.goal_progress import GoalKind
-from budgie.ledger.goals import capped_by, goals_on_category
+from budgie.analysis.goal_progress import GoalKind, typical_cap
+from budgie.ledger.goals import goal_of
 from budgie.ledger.ids import CategoryId
 from budgie.ledger.records.goals import GoalRecord, GoalUnit
 from budgie.ledger.state import LedgerState
@@ -86,7 +86,7 @@ def unit_phrase(unit: GoalUnit) -> str:
 
 @dataclass(frozen=True)
 class GoalLine:
-    """One goal of a category as the editor shows it.
+    """The goal of a category as the editor shows it.
 
     Attributes
     ----------
@@ -104,8 +104,35 @@ class GoalLine:
     held: Optional[str]
 
 
-def goal_lines(state: LedgerState, view: CategoryView, category_id: CategoryId) -> list[GoalLine]:
-    """The goals of a category, from the shortest unit to the longest.
+def held_note(goal: GoalRecord, limit: GoalRecord, amount: Decimal, name: str) -> str:
+    """The note for a goal that a goal above holds down.
+
+    Parameters
+    ----------
+    goal : GoalRecord
+        The goal that is held down.
+    limit : GoalRecord
+        The goal above that holds it.
+    amount : Decimal
+        What ``limit`` lets through in the unit of ``goal`` (``analysis.goal_progress.typical_cap``).
+    name : str
+        The name of the category of ``limit``.
+
+    Returns
+    -------
+    str
+        ``"Held to $300 a month by Food"`` when the two have the same unit; else the figure in the unit of ``goal``,
+        which is close and not exact, and the goal above as it was typed: ``"Held to about $69 a week by Food ($300 a month)"``.
+    """
+    assert goal.per is not None and limit.per is not None            # goals on categories always have a unit
+    if limit.per is goal.per:
+        return f"Held to {format_amount(limit.amount)} {unit_phrase(goal.per)} by {name}"
+    return (f"Held to about {format_amount(amount.quantize(Decimal(1)))} {unit_phrase(goal.per)} by {name} "
+            f"({format_amount(limit.amount)} {unit_phrase(limit.per)})")
+
+
+def goal_line(state: LedgerState, view: CategoryView, category_id: CategoryId) -> Optional[GoalLine]:
+    """The goal of a category.
 
     Parameters
     ----------
@@ -118,35 +145,29 @@ def goal_lines(state: LedgerState, view: CategoryView, category_id: CategoryId) 
 
     Returns
     -------
-    list[GoalLine]
-        One line for each goal set on the category itself.
+    Optional[GoalLine]
+        The goal set on the category itself; ``None`` when it has none.
     """
-    lines = []
-    for goal in goals_on_category(state, category_id):
-        assert goal.per is not None                     # a goal on a category always has a unit
-        limit = capped_by(state, goal)
-        held = None
-        if limit is not None and limit.category_id is not None:
-            path = view.path(limit.category_id)
-            held = f"Held to {format_amount(limit.amount)} {unit_phrase(goal.per)} by {path[-1] if path else '?'}"
-        lines.append(GoalLine(goal, unit_phrase(goal.per), held))
-    return lines
+    goal = goal_of(state, category_id)
+    if goal is None:
+        return None
+    assert goal.per is not None                     # a goal on a category always has a unit
+    held = None
+    cap = typical_cap(state, goal)
+    if cap is not None and cap[0].category_id is not None:
+        path = view.path(cap[0].category_id)
+        held = held_note(goal, cap[0], cap[1], path[-1] if path else "?")
+    return GoalLine(goal, unit_phrase(goal.per), held)
 
 
-def free_units(state: LedgerState, category_id: CategoryId) -> list[GoalUnit]:
-    """The units a category has no goal for yet, from the shortest to the longest (a category has one goal for each unit)."""
-    taken = {goal.per for goal in goals_on_category(state, category_id)}
-    return [unit for unit in GoalUnit if unit not in taken]
+#: The units the editor offers, from the shortest to the longest.
+UNITS = list(GoalUnit)
 
-
-def default_unit(free: list[GoalUnit]) -> Optional[GoalUnit]:
-    """The unit the editor offers first: a month when it is free, else the first that is."""
-    if GoalUnit.MONTH in free:
-        return GoalUnit.MONTH
-    return free[0] if free else None
+#: The unit the editor offers for a category that has no goal yet.
+DEFAULT_UNIT = GoalUnit.MONTH
 
 
 __all__ = [
-    "GoalLine", "KIND_WORDS", "KindWords", "default_unit", "edit_text", "format_amount", "free_units", "goal_lines",
+    "DEFAULT_UNIT", "GoalLine", "KIND_WORDS", "KindWords", "UNITS", "edit_text", "format_amount", "goal_line", "held_note",
     "parse_amount", "unit_phrase",
 ]

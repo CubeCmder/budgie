@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from budgie.analysis.entries import CategoryView
 from budgie.gui.logic.goal_form import (
-    default_unit, edit_text, format_amount, free_units, goal_lines, parse_amount, unit_phrase)
+    DEFAULT_UNIT, UNITS, edit_text, format_amount, goal_line, held_note, parse_amount, unit_phrase)
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.goals import GoalRecord, GoalUnit
 from budgie.ledger.state import LedgerState
@@ -45,7 +45,7 @@ class TestWords(TestCase):
         self.assertEqual(["a week", "a month", "a quarter", "a year"], [unit_phrase(u) for u in (W, M, Q, Y)])
 
 
-class TestLines(TestCase):
+class TestLine(TestCase):
     """Expense > Food > Coffee; Food has a goal of 300 a month."""
 
     def setUp(self):
@@ -57,48 +57,51 @@ class TestLines(TestCase):
     def give(self, category, amount, per=M):
         self.state = self.state.with_goals([GoalRecord(uuid4(), dec(amount), category_id=category.id, per=per)])
 
-    def lines(self, category):
-        return goal_lines(self.state, CategoryView(self.state), category.id)
+    def line(self, category):
+        return goal_line(self.state, CategoryView(self.state), category.id)
 
-    def test_a_category_without_goals_has_no_lines(self):
-        self.assertEqual([], self.lines(self.food))
+    def test_a_category_without_a_goal_has_no_line(self):
+        self.assertIsNone(self.line(self.food))
 
-    def test_the_lines_run_from_the_shortest_unit_to_the_longest(self):
-        self.give(self.food, "3000", Y)
-        self.give(self.food, "300", M)
+    def test_the_line_has_the_goal_and_its_unit(self):
         self.give(self.food, "70", W)
-        self.assertEqual(["a week", "a month", "a year"], [line.unit for line in self.lines(self.food)])
+        line = self.line(self.food)
+        self.assertEqual((dec("70"), "a week", None), (line.goal.amount, line.unit, line.held))
 
     def test_a_goal_that_is_held_down_by_the_goal_above_says_so(self):
         self.give(self.food, "300")
         self.give(self.coffee, "500")
-        [line] = self.lines(self.coffee)
+        line = self.line(self.coffee)
         self.assertEqual(dec("500"), line.goal.amount)                 # what was typed stays
         self.assertEqual("Held to $300 a month by Food", line.held)
 
     def test_a_goal_that_is_lower_than_the_goal_above_is_not_held(self):
         self.give(self.food, "300")
         self.give(self.coffee, "50")
-        self.assertIsNone(self.lines(self.coffee)[0].held)
-        self.assertIsNone(self.lines(self.food)[0].held)
+        self.assertIsNone(self.line(self.coffee).held)
+        self.assertIsNone(self.line(self.food).held)
 
-    def test_a_goal_of_another_unit_holds_nothing(self):
-        self.give(self.food, "300", M)
-        self.give(self.coffee, "500", Y)
-        self.assertIsNone(self.lines(self.coffee)[0].held)
+    def test_a_goal_of_another_unit_holds_by_the_average_length_of_the_unit_and_says_about(self):
+        self.give(self.food, "304.375")
+        self.give(self.coffee, "100", W)
+        self.assertEqual("Held to about $70 a week by Food ($304.38 a month)", self.line(self.coffee).held)
+
+    def test_a_goal_of_another_unit_that_fits_is_not_held(self):
+        self.give(self.food, "304.375")
+        self.give(self.coffee, "60", W)
+        self.assertIsNone(self.line(self.coffee).held)
 
     def test_the_note_gives_the_cents_of_the_goal_that_holds(self):
         self.give(self.food, "12.5")
         self.give(self.coffee, "50")
-        self.assertEqual("Held to $12.50 a month by Food", self.lines(self.coffee)[0].held)
+        self.assertEqual("Held to $12.50 a month by Food", self.line(self.coffee).held)
 
-    def test_a_category_has_a_goal_for_each_unit_and_the_free_ones_are_listed(self):
-        self.give(self.food, "300", M)
-        self.give(self.food, "70", W)
-        self.assertEqual([Q, Y], free_units(self.state, self.food.id))
-        self.assertEqual(list(GoalUnit), free_units(self.state, self.coffee.id))
+    def test_the_units_offered_run_from_the_shortest_to_the_longest_and_start_on_the_month(self):
+        self.assertEqual([W, M, Q, Y], UNITS)
+        self.assertIs(M, DEFAULT_UNIT)
 
-    def test_the_first_unit_offered_is_the_month_when_it_is_free(self):
-        self.assertIs(M, default_unit([W, M, Q, Y]))
-        self.assertIs(Q, default_unit([Q, Y]))
-        self.assertIsNone(default_unit([]))
+    def test_the_note_of_a_whole_figure_has_no_cents(self):
+        above = GoalRecord(uuid4(), dec("1200"), category_id=self.food.id, per=Y)
+        below = GoalRecord(uuid4(), dec("500"), category_id=self.coffee.id, per=M)
+        self.assertEqual("Held to about $100 a month by Food ($1,200 a year)",
+                         held_note(below, above, dec("99.9999"), "Food"))

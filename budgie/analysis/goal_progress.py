@@ -10,9 +10,12 @@ A goal (``budgie.ledger.records.goals.GoalRecord``) is an amount. This module wo
 * **Two figures.** The household figure counts every entry. The viewed figure counts the entries that the person's
   filters let through (one person, one account), so the person can see whether they alone pass a goal. The amount
   of the goal is the household's in both cases. The standing is judged on the viewed figure.
-* **The allowance.** A goal is given per week, month, quarter or year. For a span that is not one of those, the amount
-  is scaled by ``Span.units`` (a quarter of a monthly goal is three months of it). The amount is the effective one,
-  which a goal above in the tree may have lowered (``budgie.ledger.goals.effective_amount``).
+* **The allowance.** A goal is a rate: an amount per week, month, quarter or year. A span turns it into dollars with
+  ``Span.units`` (a quarter holds three months of a monthly goal, 12 days of March hold 12/31 of it). A goal above in the
+  tree holds the goal to *its* dollars for the same span, so goals of different units compare in one currency, the span
+  (a weekly $70 under a monthly $300 gets $280 in February, 4 weeks, and is held to $300 in March, 4.43 weeks). That
+  is ``allowance``. Where no span is looked at (the editor of a category) ``typical_cap`` compares by the average length
+  of a unit instead, and says "about".
 * **The pace.** The share of the span that is over on the day that counts as today. A cap is at risk when the spending so
   far, carried over the whole span, would pass it. A target is at risk when it would fall short.
 
@@ -32,15 +35,20 @@ from budgie.analysis.compare import within
 from budgie.analysis.entries import CategoryView, Entry
 from budgie.analysis.measures import flow_amount
 from budgie.analysis.span import Span
-from budgie.ledger.goals import capped_by, effective_amount, goal_order
+from budgie.ledger.goals import goal_order, limiting_goals
 from budgie.ledger.ids import CategoryId
 from budgie.ledger.records.categories import CategoryLevel, CategoryType
-from budgie.ledger.records.goals import GoalRecord
+from budgie.ledger.records.goals import GoalRecord, GoalUnit
 from budgie.ledger.state import LedgerState
 
 #: A projection from a few days of data is noise: one rent payment on the first day would "project" a year of rent. Below
 #: this share of the span the standing is only ever ``ON_TRACK`` (or already over, or already reached).
 MIN_ELAPSED = Decimal("0.25")
+
+
+#: The days in a unit, on average over the years. Only for comparing goals of different units where no span is looked at.
+_TYPICAL_DAYS = {GoalUnit.WEEK: Decimal(7), GoalUnit.MONTH: Decimal("30.4375"), GoalUnit.QUARTER: Decimal("91.3125"),
+                 GoalUnit.YEAR: Decimal("365.25")}
 
 
 class GoalKind(Enum):
@@ -71,7 +79,7 @@ class GoalProgress:
     span : Span or None
         The span it was measured over; ``None`` for a goal with no unit (a total on a group), which counts every date.
     allowance : Decimal
-        The amount for this span: the effective amount of the goal, scaled to the span.
+        The dollars for this span (see ``allowance``): the goal scaled to the span, or less when a goal above lets less through.
     capped_by : GoalRecord or None
         The goal above that lowers the amount, when there is one.
     viewed : Decimal
@@ -117,6 +125,81 @@ def kind_of(cat_type: Optional[CategoryType]) -> Optional[GoalKind]:
     if cat_type in (CategoryType.Income, CategoryType.Savings):
         return GoalKind.TARGET
     return None
+
+
+@dataclass(frozen=True)
+class Allowance:
+    """What a goal lets through over a span.
+
+    Attributes
+    ----------
+    amount : Decimal
+        The dollars for the span: the goal's own, or less when a goal above it lets less through.
+    capped_by : GoalRecord or None
+        The goal above that lowers the amount; ``None`` when the goal's own amount applies.
+    """
+
+    amount: Decimal
+    capped_by: Optional[GoalRecord]
+
+
+def _scaled(goal: GoalRecord, span: Span) -> Decimal:
+    """The goal in dollars for a span; a goal with no unit (a total on a group) is the same for every span."""
+    return goal.amount if goal.per is None else goal.amount * span.units(Period(goal.per.value))
+
+
+def allowance(state: LedgerState, goal: GoalRecord, span: Span) -> Allowance:
+    """What a goal lets through over a span, with the goals above it in the tree taken into account.
+
+    Parameters
+    ----------
+    state : LedgerState
+        The ledger, which holds the tree.
+    goal : GoalRecord
+        The goal.
+    span : Span
+        The span looked at. A goal with no unit ignores it.
+
+    Returns
+    -------
+    Allowance
+        The smaller of the goal's own dollars for the span and those of every goal above it, whatever their unit; the
+        goal above that is smallest (the nearest on a tie) when it is below the goal's own.
+    """
+    own = _scaled(goal, span)
+    limits = [(_scaled(limit, span), limit) for limit in limiting_goals(state, goal)]
+    if not limits:
+        return Allowance(own, None)
+    tightest_amount, tightest = min(limits, key=lambda pair: pair[0])           # min keeps the first, the nearest
+    return Allowance(tightest_amount, tightest) if tightest_amount < own else Allowance(own, None)
+
+
+def typical_cap(state: LedgerState, goal: GoalRecord) -> Optional[tuple[GoalRecord, Decimal]]:
+    """The goal above that holds a goal down, judged on the average length of a unit, for a note with no span.
+
+    Parameters
+    ----------
+    state : LedgerState
+        The ledger.
+    goal : GoalRecord
+        A goal on a category.
+
+    Returns
+    -------
+    Optional[tuple[GoalRecord, Decimal]]
+        The goal above that lets the least through, and what it lets through in the unit of ``goal``; ``None`` when
+        the goal has no unit or no goal above is lower. A month is taken as 30.4375 days, so a monthly goal and a
+        weekly one meet at 4.35 weeks: the figure is only close to what a given span lets through.
+    """
+    if goal.per is None:
+        return None
+    best: Optional[tuple[GoalRecord, Decimal]] = None
+    for limit in limiting_goals(state, goal):
+        assert limit.per is not None                  # a goal on a category always has a unit
+        amount = limit.amount * _TYPICAL_DAYS[goal.per] / _TYPICAL_DAYS[limit.per]
+        if best is None or amount < best[1]:
+            best = (limit, amount)
+    return best if best is not None and best[1] < goal.amount else None
 
 
 def _subtree(state: LedgerState, category_id: CategoryId) -> frozenset[CategoryId]:
@@ -211,18 +294,18 @@ def goal_progress(state: LedgerState, goal: GoalRecord, everything: Iterable[Ent
         totals = group_by(picked, lambda entry: flow)
         return flow_amount(flow, totals.get(flow, Total()))
 
-    amount = effective_amount(state, goal)
+    allowed = allowance(state, goal, span)
+    amount = allowed.amount
     elapsed: Optional[Decimal] = None
     counted_span: Optional[Span] = None
     if goal.per is not None:
         counted_span = span
-        amount = amount * span.units(Period(goal.per.value))
         elapsed = Decimal(span.elapsed_days(as_of)) / Decimal(span.days)
     pool = list(everything)
     known = {entry.id for entry in pool}
     household = figure(pool)
     mine = figure(entry for entry in viewed if entry.id in known)      # so it can never pass the household's
-    return GoalProgress(goal, kind, counted_span, amount, capped_by(state, goal), mine, household, elapsed,
+    return GoalProgress(goal, kind, counted_span, amount, allowed.capped_by, mine, household, elapsed,
                         _standing(kind, amount, mine, elapsed))
 
 
@@ -250,4 +333,5 @@ def goals_progress(state: LedgerState, everything: Iterable[Entry], viewed: Iter
     return sorted(found, key=order)
 
 
-__all__ = ["GoalKind", "GoalProgress", "MIN_ELAPSED", "Standing", "goal_progress", "goals_progress", "kind_of"]
+__all__ = ["Allowance", "GoalKind", "GoalProgress", "MIN_ELAPSED", "Standing", "allowance", "goal_progress",
+           "goals_progress", "kind_of", "typical_cap"]

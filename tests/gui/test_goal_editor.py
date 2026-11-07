@@ -104,22 +104,27 @@ class TestWhatIsShown(GoalEditorCase):
         self.show("cat", self.food)
         self.assertFalse(any(t.startswith("· Held") for t in self.texts()))
 
-    def test_the_new_row_offers_only_the_units_without_a_goal_and_starts_on_the_month(self):
+    def test_a_category_without_a_goal_offers_the_four_units_and_starts_on_the_month(self):
         self.show("cat", self.food)
         units = self.editor().findChild(QComboBox)
         self.assertEqual(["a week", "a month", "a quarter", "a year"], [units.itemText(i) for i in range(units.count())])
         self.assertEqual("a month", units.currentText())
-        self.give(self.food, "300", M)
-        units = self.editor().findChild(QComboBox)
-        self.assertEqual(["a week", "a quarter", "a year"], [units.itemText(i) for i in range(units.count())])
-        self.assertEqual("a week", units.currentText())
+        self.assertEqual(["Amount"], [b.placeholderText() for b in self.boxes()])
 
-    def test_there_is_no_new_row_when_every_unit_has_a_goal(self):
-        for unit in GoalUnit:
-            self.give(self.food, "100", unit)
+    def test_a_category_with_a_goal_shows_it_and_has_no_row_for_a_second(self):
+        self.give(self.food, "300", Q)
         self.show("cat", self.food)
-        self.assertEqual([], self.editor().findChildren(QComboBox))
-        self.assertEqual(4, len(self.boxes()))
+        units = self.editor().findChild(QComboBox)
+        self.assertEqual("a quarter", units.currentText())
+        self.assertEqual(4, units.count())
+        self.assertEqual(["300"], [b.text() for b in self.boxes()])
+        self.assertEqual([], [b for b in self.boxes() if b.placeholderText() == "Amount"])
+
+    def test_a_goal_in_another_unit_than_the_one_above_says_about_how_far_it_is_held(self):
+        self.give(self.food, "304.375", M)
+        self.give(self.coffee, "100", W)
+        self.show("sub", self.coffee)
+        self.assertIn("· Held to about $70 a week by Food ($304.38 a month)", self.texts())
 
 
 class TestSettingAGoal(GoalEditorCase):
@@ -185,6 +190,38 @@ class TestEditingAGoal(GoalEditorCase):
             box.editingFinished.emit()
             self.assertEqual(0, apply.call_count)
         self.assertEqual(before, len(self.projects.history()))
+
+    def pick_unit(self, text):
+        """Pick a unit in the list of the goal, as a person does."""
+        units = self.editor().findChild(QComboBox)
+        index = units.findText(text)
+        units.setCurrentIndex(index)
+        units.activated.emit(index)
+
+    def test_another_unit_changes_the_goal_and_keeps_its_amount_and_id(self):
+        self.pick_unit("a week")
+        [goal] = self.goals(self.food)
+        self.assertEqual((self.goal.id, dec("300"), W), (goal.id, goal.amount, goal.per))
+        self.assertEqual("Change the limit of Food to $300 a week", self.last_label())
+
+    def test_the_unit_it_already_has_sends_nothing(self):
+        with mock.patch("budgie.gui.widgets.goal_editor.apply_or_warn", return_value=True) as apply:
+            self.pick_unit("a month")
+            self.assertEqual(0, apply.call_count)
+
+    def test_a_unit_picked_after_an_amount_was_sent_does_not_send_the_old_amount_again(self):
+        # The box loses focus as the list is clicked, so the amount goes first and the editor is drawn again at once.
+        with mock.patch("budgie.gui.widgets.goal_editor.apply_or_warn", return_value=True) as apply:
+            box = self.amount_box()
+            box.setText("450")
+            box.editingFinished.emit()
+            self.pick_unit("a week")
+            self.assertEqual(1, apply.call_count)
+
+    def test_a_unit_that_was_picked_can_be_undone(self):
+        self.pick_unit("a year")
+        self.projects.undo()
+        self.assertEqual(M, self.goals(self.food)[0].per)
 
     def test_text_that_is_not_an_amount_is_put_back_and_the_goal_stays(self):
         box = self.amount_box()

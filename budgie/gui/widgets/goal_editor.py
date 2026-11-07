@@ -1,9 +1,9 @@
 """
 budgie/gui/widgets/goal_editor.py
 
-The "Goal" section of the category editor: the goals a category has (an amount for a week, month, quarter or year), each
-one editable in place, and a row that sets a new one. An expense category has limits, an income or savings category has
-targets, a transfer has none (the type decides, see ``analysis.goal_progress.kind_of``). Every edit is a change of the
+The "Goal" section of the category editor: the goal a category has (an amount for a week, month, quarter or year),
+editable in place, or a row that sets one. An expense category has a limit, an income or savings category has
+a target, a transfer has none (the type decides, see ``analysis.goal_progress.kind_of``). Every edit is a change of the
 project, so it is saved and can be undone.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from budgie.analysis.entries import CategoryView
 from budgie.analysis.goal_progress import GoalKind, kind_of
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic.goal_form import (
-    KIND_WORDS, GoalLine, KindWords, default_unit, edit_text, format_amount, free_units, goal_lines, parse_amount,
+    DEFAULT_UNIT, KIND_WORDS, UNITS, GoalLine, KindWords, edit_text, format_amount, goal_line, parse_amount,
     unit_phrase)
 from budgie.gui.widgets.edits import apply_or_warn
 from budgie.gui.widgets.icon_button import icon_button
@@ -28,7 +28,7 @@ from budgie.ledger.state import LedgerState
 
 
 class GoalEditor(QFrame):
-    """The goals of one category, drawn from a state.
+    """The goal of one category, drawn from a state.
 
     The editor is built again after every change (the category editor redraws from ``stateChanged``), so it keeps
     nothing between two states.
@@ -71,18 +71,14 @@ class GoalEditor(QFrame):
 
         words = KIND_WORDS[self._kind]
         section_head(layout, "Goal", words.hint)
-        for line in goal_lines(state, view, category_id):
-            layout.addWidget(self._line_row(line, words))
-            layout.addSpacing(6)
-        free = free_units(state, category_id)
-        if free:
-            layout.addWidget(self._new_row(free, words))
+        line = goal_line(state, view, category_id)
+        layout.addWidget(self._line_row(line, words) if line else self._new_row(words))
 
         layout.addWidget(self._error)
 
     @property
     def kind(self) -> GoalKind | None:
-        """Whether the category's goals are limits or targets; ``None`` for a type that takes no goal."""
+        """Whether the category's goal is a limit or a target; ``None`` for a type that takes no goal."""
         return self._kind
 
     # -------------------------------------------------------------------------
@@ -102,8 +98,16 @@ class GoalEditor(QFrame):
         layout.setSpacing(8)
         return row, layout
 
+    def _units(self, current: GoalUnit) -> QComboBox:
+        """A list of the four units, on ``current``."""
+        units = QComboBox()
+        for unit in UNITS:
+            units.addItem(unit_phrase(unit), unit)
+        units.setCurrentIndex(UNITS.index(current))
+        return units
+
     def _line_row(self, line: GoalLine, words: KindWords) -> QFrame:
-        """A goal the category has: its amount can be edited, and the goal removed."""
+        """The goal the category has: its amount and its unit can be edited, and the goal removed."""
         row, layout = self._row()
         layout.addWidget(self._muted(words.lead))
         box = QLineEdit(edit_text(line.goal.amount))
@@ -111,32 +115,30 @@ class GoalEditor(QFrame):
         box.setToolTip("Press Enter to change the amount")
         box.editingFinished.connect(lambda: self._change(line, box))
         layout.addWidget(box)
-        layout.addWidget(self._muted(line.unit))
+        assert line.goal.per is not None                     # a goal on a category always has a unit
+        units = self._units(line.goal.per)
+        units.activated.connect(lambda _index: self._change_unit(line, units.currentData()))   # not for a change made here
+        layout.addWidget(units)
         if line.held:
             layout.addWidget(self._muted("· " + line.held))
         layout.addStretch()
         layout.addWidget(icon_button("close", "Remove this goal", lambda: self._remove(line)))
         return row
 
-    def _new_row(self, free: list[GoalUnit], words: KindWords) -> QFrame:
-        """The row that sets a goal for a unit the category has none for."""
+    def _new_row(self, words: KindWords) -> QFrame:
+        """The row that sets the goal of a category that has none."""
         row, layout = self._row()
         layout.addWidget(self._muted(words.lead))
         box = QLineEdit()
         box.setPlaceholderText("Amount")
         box.setFixedWidth(96)
         layout.addWidget(box)
-        units = QComboBox()
-        for unit in free:
-            units.addItem(unit_phrase(unit), unit)
-        first = default_unit(free)
-        if first is not None:
-            units.setCurrentIndex(free.index(first))
+        units = self._units(DEFAULT_UNIT)
         layout.addWidget(units)
         layout.addStretch()
 
         def commit() -> None:
-            self._add(box, units.currentData(), words)
+            self._add(box, units.currentData())
 
         box.returnPressed.connect(commit)
         layout.addWidget(icon_button("check", words.action, commit))
@@ -166,8 +168,15 @@ class GoalEditor(QFrame):
         self._apply(set_category_goal(self._category_id, amount, per),
                     f"Change the {self._noun()} of {self._name} to {format_amount(amount)} {line.unit}")
 
-    def _add(self, box: QLineEdit, unit: GoalUnit, words: KindWords) -> None:
-        """Set a goal for a unit that had none."""
+    def _change_unit(self, line: GoalLine, unit: GoalUnit) -> None:
+        """A unit was picked for the goal: keep the amount and count it per the new unit."""
+        if self._settled or unit is line.goal.per:
+            return
+        self._apply(set_category_goal(self._category_id, line.goal.amount, unit),
+                    f"Change the {self._noun()} of {self._name} to {format_amount(line.goal.amount)} {unit_phrase(unit)}")
+
+    def _add(self, box: QLineEdit, unit: GoalUnit) -> None:
+        """Set the goal of a category that had none."""
         amount: Decimal | None = parse_amount(box.text())
         if amount is None:
             self._complain("An amount is a number above zero, such as 500 or 12.50.")

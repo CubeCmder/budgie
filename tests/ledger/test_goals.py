@@ -1,12 +1,11 @@
-"""Goals: the record, the store and its links, and the limit that applies to a goal under the hierarchy."""
+"""Goals: the record, the store and its links, one goal for a category, and the goals that limit a goal."""
 from decimal import Decimal
 from unittest import TestCase
 from uuid import uuid4
 
 from budgie.ledger.diff import diff
 from budgie.ledger.goals import (
-    capped_by, effective_amount, goal_of, goals_on_category, goals_on_group, limiting_goals, remove_goal,
-    set_category_goal, set_group_goal,
+    goal_of, goals_on_category, goals_on_group, limiting_goals, remove_goal, set_category_goal, set_group_goal,
 )
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.goals import GoalRecord, GoalUnit
@@ -166,25 +165,43 @@ class TestChanges(GoalCase):
 
     def test_setting_it_again_edits_the_amount_and_keeps_the_goal(self):
         first = set_category_goal(self.food.id, dec("500"), M)(self.state)
-        before = goal_of(first, self.food.id, M)
+        before = goal_of(first, self.food.id)
         second = set_category_goal(self.food.id, dec("650"), M)(first)
         self.assertEqual(1, len(second.goals))
-        self.assertEqual((before.id, dec("650")), (goal_of(second, self.food.id, M).id, goal_of(second, self.food.id, M).amount))
+        self.assertEqual((before.id, dec("650")), (goal_of(second, self.food.id).id, goal_of(second, self.food.id).amount))
 
     def test_the_same_amount_changes_nothing(self):
         first = set_category_goal(self.food.id, dec("500"), M)(self.state)
         self.assertIs(first, set_category_goal(self.food.id, dec("500"), M)(first))
 
-    def test_a_category_has_one_goal_for_each_unit(self):
-        state = set_category_goal(self.food.id, dec("500"), M)(self.state)
-        state = set_category_goal(self.food.id, dec("5000"), Y)(state)
-        self.assertEqual([M, Y], [g.per for g in goals_on_category(state, self.food.id)])
+    def test_a_category_has_one_goal_and_setting_another_unit_changes_that_goal(self):
+        first = set_category_goal(self.food.id, dec("500"), M)(self.state)
+        second = set_category_goal(self.food.id, dec("5000"), Y)(first)
+        (goal,) = goals_on_category(second, self.food.id)
+        self.assertEqual((goal_of(first, self.food.id).id, dec("5000"), Y), (goal.id, goal.amount, goal.per))
 
-    def test_goals_come_in_the_order_of_their_units(self):
-        state = self.state
-        for unit in (Y, W, Q, M):
-            state = set_category_goal(self.food.id, dec("1"), unit)(state)
-        self.assertEqual([W, M, Q, Y], [g.per for g in goals_on_category(state, self.food.id)])
+    def test_the_unit_alone_can_change(self):
+        first = set_category_goal(self.food.id, dec("500"), M)(self.state)
+        second = set_category_goal(self.food.id, dec("500"), W)(first)
+        self.assertIsNot(first, second)
+        self.assertEqual([W], [g.per for g in goals_on_category(second, self.food.id)])
+
+    def test_an_edit_leaves_one_goal_when_a_file_gave_the_category_more(self):
+        self.with_goal(self.food, "100", W)
+        self.with_goal(self.food, "500", M)
+        self.with_goal(self.food, "9000", Y)
+        state = set_category_goal(self.food.id, dec("200"), Q)(self.state)
+        (goal,) = goals_on_category(state, self.food.id)
+        self.assertEqual((dec("200"), Q), (goal.amount, goal.per))
+        self.assertEqual(1, len(state.goals))
+
+    def test_the_goal_of_another_category_is_left_alone(self):
+        other = self.with_goal(self.fun, "50")
+        state = set_category_goal(self.food.id, dec("200"), Q)(self.state)
+        self.assertEqual(other, goal_of(state, self.fun.id))
+
+    def test_a_category_without_a_goal_has_none(self):
+        self.assertIsNone(goal_of(self.state, self.food.id))
 
     def test_a_goal_on_an_unknown_category_is_refused_when_the_change_runs(self):
         change = set_category_goal(uuid4(), dec("5"), M)
@@ -216,92 +233,58 @@ class TestChanges(GoalCase):
         self.assertIs(self.state, remove_goal(uuid4())(self.state))
 
 
-class TestTheLimitThatApplies(GoalCase):
-    def test_a_goal_with_nothing_above_it_keeps_its_amount(self):
+class TestTheGoalsThatLimit(GoalCase):
+    """Which goals hold a goal down. How much they let through depends on the span: see ``tests/analysis``."""
+
+    def test_a_goal_with_nothing_above_it_is_limited_by_nothing(self):
         goal = self.with_goal(self.food, "500")
-        self.assertEqual(dec("500"), effective_amount(self.state, goal))
-        self.assertIsNone(capped_by(self.state, goal))
         self.assertEqual((), limiting_goals(self.state, goal))
 
-    def test_a_child_is_held_to_its_parent(self):
+    def test_a_goal_is_limited_by_the_goal_of_its_parent(self):
         parent = self.with_goal(self.food, "500")
         child = self.with_goal(self.groceries, "800")
-        self.assertEqual(dec("500"), effective_amount(self.state, child))
-        self.assertEqual(parent, capped_by(self.state, child))
+        self.assertEqual((parent,), limiting_goals(self.state, child))
+
+    def test_the_parent_is_not_limited_by_its_children(self):
+        parent = self.with_goal(self.food, "500")
+        self.with_goal(self.groceries, "100")
+        self.assertEqual((), limiting_goals(self.state, parent))
 
     def test_the_amount_that_was_typed_stays_in_the_record(self):
         self.with_goal(self.food, "500")
         child = self.with_goal(self.groceries, "800")
         self.assertEqual(dec("800"), self.state.goals[child.id].amount)
 
-    def test_a_child_below_its_parent_keeps_its_amount(self):
-        self.with_goal(self.food, "500")
-        child = self.with_goal(self.groceries, "300")
-        self.assertEqual(dec("300"), effective_amount(self.state, child))
-        self.assertIsNone(capped_by(self.state, child))
-
-    def test_children_need_not_add_up_to_the_parent(self):
-        self.with_goal(self.food, "500")
-        a, b = self.with_goal(self.groceries, "400"), self.with_goal(self.coffee, "400")
-        self.assertEqual([dec("400"), dec("400")], [effective_amount(self.state, g) for g in (a, b)])
-
-    def test_the_parent_is_not_held_to_its_children(self):
-        parent = self.with_goal(self.food, "500")
-        self.with_goal(self.groceries, "100")
-        self.assertEqual(dec("500"), effective_amount(self.state, parent))
-
-    def test_lowering_the_parent_lowers_what_applies_and_leaves_the_child_alone(self):
-        parent = self.with_goal(self.food, "500")
-        child = self.with_goal(self.groceries, "400")
-        lowered = set_category_goal(self.food.id, dec("200"), M)(self.state)
-        self.assertEqual(dec("400"), lowered.goals[child.id].amount)
-        self.assertEqual(dec("200"), effective_amount(lowered, lowered.goals[child.id]))
-        self.assertEqual(parent.id, capped_by(lowered, lowered.goals[child.id]).id)
-
-    def test_a_grandparent_holds_a_grandchild_over_a_category_with_no_goal(self):
+    def test_a_goal_above_limits_over_a_category_with_no_goal_and_the_nearest_comes_first(self):
         top = self.with_goal(self.expense, "1000")
-        child = self.with_goal(self.groceries, "1500")
-        self.assertEqual(dec("1000"), effective_amount(self.state, child))
-        self.assertEqual(top, capped_by(self.state, child))
-
-    def test_the_smallest_goal_above_holds_it_and_the_nearest_is_named_on_a_tie(self):
-        self.with_goal(self.expense, "1000")
-        near = self.with_goal(self.food, "400")
         child = self.with_goal(self.groceries, "900")
-        self.assertEqual(dec("400"), effective_amount(self.state, child))
-        self.assertEqual(near, capped_by(self.state, child))
-        tie = set_category_goal(self.expense.id, dec("400"), M)(self.state)
-        self.assertEqual(near.id, capped_by(tie, tie.goals[child.id]).id)
-
-    def test_nearest_first(self):
-        top = self.with_goal(self.expense, "1000")
+        self.assertEqual((top,), limiting_goals(self.state, child))
         near = self.with_goal(self.food, "400")
-        child = self.with_goal(self.groceries, "900")
         self.assertEqual((near, top), limiting_goals(self.state, child))
 
-    def test_goals_of_another_unit_do_not_hold_each_other(self):
-        self.with_goal(self.food, "100", Y)
+    def test_a_goal_of_another_unit_limits_too(self):
+        parent = self.with_goal(self.food, "100", Y)
         child = self.with_goal(self.groceries, "400", M)
-        self.assertEqual(dec("400"), effective_amount(self.state, child))
-        self.assertIsNone(capped_by(self.state, child))
+        self.assertEqual((parent,), limiting_goals(self.state, child))
 
-    def test_a_sibling_does_not_hold_a_category(self):
+    def test_a_sibling_does_not_limit_a_category(self):
         self.with_goal(self.fun, "10")
         goal = self.with_goal(self.food, "500")
-        self.assertEqual(dec("500"), effective_amount(self.state, goal))
+        self.assertEqual((), limiting_goals(self.state, goal))
 
     def test_a_group_goal_has_nothing_above_it(self):
         goal = GoalRecord(uuid4(), dec("9000"), group_id=self.trip.id)
         self.state = self.state.with_goals([goal])
         self.assertEqual((), limiting_goals(self.state, goal))
-        self.assertEqual(dec("9000"), effective_amount(self.state, goal))
 
-    def test_two_goals_for_one_unit_on_a_category_use_the_lower_id_and_hold_a_child_to_the_smaller(self):
+    def test_two_goals_on_a_category_use_the_first_by_unit_and_then_id(self):
         # A file from outside can hold both; the questions must still answer, the same way on every run.
         low, high = sorted((uuid4(), uuid4()), key=str)
         a = GoalRecord(low, dec("500"), category_id=self.food.id, per=M)
         b = GoalRecord(high, dec("300"), category_id=self.food.id, per=M)
+        weekly = GoalRecord(uuid4(), dec("50"), category_id=self.food.id, per=W)
         child = GoalRecord(uuid4(), dec("900"), category_id=self.groceries.id, per=M)
         state = self.state.with_goals([b, a, child])
-        self.assertEqual(a, goal_of(state, self.food.id, M))
-        self.assertEqual(dec("500"), effective_amount(state, child))
+        self.assertEqual(a, goal_of(state, self.food.id))
+        self.assertEqual((a,), limiting_goals(state, child))
+        self.assertEqual(weekly, goal_of(state.with_goals([weekly]), self.food.id))
