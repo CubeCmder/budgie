@@ -84,6 +84,10 @@ class BudgieApp(QApplication):
 
     _instance: ClassVar[BudgieApp | None] = None
 
+    # ``QApplication.palette`` is a method; ours holds the colour tokens. Declared here so a type checker reads the
+    # attribute that ``__init__`` sets and not the method it hides.
+    palette: ColorPalette  # type: ignore[assignment]
+
     def __init__(self, argv: list[str]) -> None:
         super().__init__(argv)
         BudgieApp._instance = self

@@ -43,3 +43,24 @@ required-environments = ["sys_platform == 'win32' and platform_machine == 'AMD64
 [[tool.mypy.overrides]]
 module = "budgie.gui.*"
 ignore_errors = true
+
+# The modules below are the ones written with the card interface; they are checked as strictly as the rest of the
+# package, and a module joins them when it is written or reviewed (the diary keeps the rest as I-021). The flags are the
+# ones that --strict sets and that a module may set for itself.
+[[tool.mypy.overrides]]
+module = [
+    "budgie.gui.logic.card_grid",
+    "budgie.gui.widgets.overview_card",
+    "budgie.gui.widgets.overview_cards",
+]
+ignore_errors = false
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_untyped_calls = true
+disallow_untyped_decorators = true
+disallow_any_generics = true
+disallow_subclassing_any = true
+check_untyped_defs = true
+warn_return_any = true
+no_implicit_reexport = true
+strict_equality = true

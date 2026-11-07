@@ -27,7 +27,7 @@ from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 
 from budgie.gui.logic import dashboard_data as data
 from budgie.gui.app import BudgieApp
-from budgie.gui.widgets.dashboard_cards import DashboardCard
+from budgie.gui.widgets.overview_card import CardContext, OverviewCard
 from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.logic.money import fmt_money
@@ -351,7 +351,7 @@ class _LegendRow(QWidget):
         super().mousePressEvent(event)
 
 
-class CategoryPieCard(DashboardCard):
+class CategoryPieCard(OverviewCard):
     """
     Navigable category-breakdown donut (dashboard grid card).
 
@@ -362,14 +362,8 @@ class CategoryPieCard(DashboardCard):
     A click on a slice that cannot be opened (a subcategory, "Directly assigned") shows what that slice is, and the
     header's "View transactions" link shows everything on screen, the whole category when drilled.
 
-    Signals
-    -------
-    showTransactions : pyqtSignal(object)
-        Set of category filter keys (``_category_key`` vocabulary) for the
-        Transactions page.
+    It reports through ``showCategories`` (a set of category filter keys, the ``_category_key`` vocabulary).
     """
-
-    showTransactions = pyqtSignal(object)
 
     _MAX_SLICES = 8    # beyond this, the smallest wedges fold into "Other"
 
@@ -434,10 +428,10 @@ class CategoryPieCard(DashboardCard):
     # Data
     # =========================================================================
 
-    def set_rows(self, rows: list[Entry], view: CategoryView) -> None:
+    def refresh(self, context: CardContext) -> None:
         """Feed the filtered rows; the card re-aggregates its current level."""
-        self._rows = rows
-        self._view = view
+        self._rows = context.entries
+        self._view = context.view
         self._rebuild()
 
     def _rebuild(self) -> None:
@@ -484,7 +478,7 @@ class CategoryPieCard(DashboardCard):
             self._drilled = (s.key[1], s.label)
             self._rebuild()
         elif s.filter_keys:
-            self.showTransactions.emit(set(s.filter_keys))
+            self.showCategories.emit(set(s.filter_keys))
 
     def _go_up(self) -> None:
         self._drilled = None
@@ -501,4 +495,4 @@ class CategoryPieCard(DashboardCard):
         if self._drilled:
             keys = {("cat", self._drilled[0])}       # the whole category, also the part that is too small to be a slice
         if keys:
-            self.showTransactions.emit(keys)
+            self.showCategories.emit(keys)

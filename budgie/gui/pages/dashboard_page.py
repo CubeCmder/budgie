@@ -6,15 +6,13 @@ go?" at a glance. The numbers come from ``dashboard_data``; this module draws th
 
 Layout (left to right): reused filter panel | content column, where the
 content column stacks the topbar (title + Auto-categorize / Re-run), a row
-of four stat cards (Income, Expenses, Savings, Net), and a fixed 2-column
-card grid: periodic cash-flow chart, top expense categories, recent
-transactions, and categorization health. The drag-and-drop flow grid is a
-later iteration per the spec — v1 uses fixed slots.
+of four stat cards (Income, Expenses, Savings, Net), and a 2-column grid of
+cards (``overview_cards.build_cards``). The page knows no card: it gives each
+one the set the filters let through and relays what a card asks to show. The
+drag-and-drop flow grid is a later iteration per the spec.
 """
 from __future__ import annotations
 
-from datetime import date
-from heapq import nlargest
 from typing import Optional
 
 from PyQt5.QtWidgets import (
@@ -26,16 +24,13 @@ from PyQt5.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
-    QActionGroup,
 )
 from PyQt5.QtCore import (
     Qt, pyqtSignal, pyqtSlot,
 )
 
 from budgie.analysis import measures
-from budgie.gui.logic import dashboard_data as data
 from budgie.gui.app import BudgieApp
-from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.gui.widgets.set_line import SetLine
 from budgie.gui.widgets.view_tabs import ViewTabs
 from budgie.gui.widgets.layouts import side_panel_layout
@@ -44,9 +39,10 @@ from budgie.gui.logic.money import fmt_money
 from budgie.analysis.entries import CategoryView, Entry, build_entries
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.filter_panel import FilterPanel
-from budgie.gui.widgets.dashboard_cards import DashboardCard, StatCard
-from budgie.gui.widgets.dashboard_charts import GroupedBarChart, HealthBars, RankedBarList, RecentList
-from budgie.gui.widgets.category_pie import CategoryPieCard
+from budgie.gui.logic.card_grid import place
+from budgie.gui.widgets.dashboard_cards import StatCard
+from budgie.gui.widgets.overview_card import CardContext, OverviewCard
+from budgie.gui.widgets.overview_cards import build_cards
 from budgie.ledger.records.categories import CategoryType
 from budgie.ledger.state import LedgerState
 
@@ -61,18 +57,18 @@ class DashboardPage(ReloadingPage):
     Signals
     -------
     viewTransactions : pyqtSignal()
-        Emitted by the Recent card's "View all" link; the main window
+        A card asked to show all transactions (the Recent card's "View all" link); the main window
         switches to the Transactions page.
     showTransactionsFor : pyqtSignal(object)
-        Set of category filter keys relayed from the breakdown pie; the
+        Set of category filter keys relayed from a card (the pie, the ranking); the
         main window switches to the Transactions page scoped to them.
+    showTransactionsInPeriod : pyqtSignal(object, object)
+        The first and last day of a period that a card asked to show.
     """
 
     viewTransactions = pyqtSignal()
     showTransactionsFor = pyqtSignal(object)
     showTransactionsInPeriod = pyqtSignal(object, object)      # first and last day (dates) of a clicked period
-
-    _TOP_N_CHOICES = (5, 8, 10)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -86,9 +82,6 @@ class DashboardPage(ReloadingPage):
         self._view: Optional[CategoryView] = None
         self._all_rows: list[Entry] = []
         self._visible: list[Entry] = []
-        self._period_mode = "monthly"
-        self._period_bounds: list[tuple[date, date]] = []      # the dates of each group of the chart
-        self._top_n = 5
 
         self._panel = FilterPanel()
         self._panel.changed.connect(self._apply)
@@ -161,121 +154,24 @@ class DashboardPage(ReloadingPage):
             stat_row.addWidget(card, stretch=1)
         body_layout.addLayout(stat_row)
 
-        # Card grid (fixed slots for v1; flow layout is a later iteration)
-        grid = QGridLayout()
+        # Card grid (the cards flow left to right; drag-and-drop is a later iteration)
+        grid = self._grid = QGridLayout()
         grid.setSpacing(s.spacing_md)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
 
-        grid.addWidget(self._build_chart_card(), 0, 0, 1, 2)
-        grid.addWidget(self._build_pie_card(), 1, 0, 1, 2)
-        grid.addWidget(self._build_top_card(), 2, 0)
-        grid.addWidget(self._build_recent_card(), 2, 1)
-        grid.addWidget(self._build_health_card(), 3, 0, 1, 2)
+        self._cards: list[OverviewCard] = build_cards()
+        for card, (row, column, span) in zip(self._cards, place([card.columns for card in self._cards])):
+            grid.addWidget(card, row, column, 1, span)
+            card.showCategories.connect(self.showTransactionsFor)
+            card.showPeriod.connect(self.showTransactionsInPeriod)
+            card.showAll.connect(self.viewTransactions)
         body_layout.addLayout(grid)
         body_layout.addStretch()
 
         app.projects.projectChanged.connect(self._request_reload)
         app.projects.stateChanged.connect(self._request_reload)
         self._reload()
-
-    # =========================================================================
-    # Card builders
-    # =========================================================================
-
-    def _build_chart_card(self) -> DashboardCard:
-        """Periodic cash-flow chart with a periodization options menu."""
-        app = BudgieApp.instance()
-        p, t = app.palette, app.typo
-        card = DashboardCard("Cash flow")
-
-        options = card.options_button()
-        options.setToolTip("Periodization")
-        menu = ShadowLessQMenu(options)
-        group = QActionGroup(menu)
-        group.setExclusive(True)
-        for key, label in data.PERIOD_MODES:
-            action = menu.addAction(label)
-            action.setCheckable(True)
-            action.setChecked(key == self._period_mode)
-            action.triggered.connect(lambda _, k=key: self._set_period_mode(k))
-            group.addAction(action)
-        options.setMenu(menu)
-
-        # Legend: three fixed series, identity carried by dot + label
-        # (text stays in muted ink, never the series color).
-        legend = QHBoxLayout()
-        legend.setSpacing(14)
-        for name, color in (("Income", p.income), ("Expenses", p.expense),
-                            ("Savings", p.savings)):
-            item = QHBoxLayout()
-            item.setSpacing(5)
-            dot = QLabel("●")
-            dot.setStyleSheet(
-                f"color: {color}; font-size: {t.size_xs - 1}pt; border: none;"
-            )
-            item.addWidget(dot)
-            lbl = QLabel(name)
-            lbl.setStyleSheet(
-                f"color: {p.text_muted}; font-size: {t.size_sm}pt; border: none;"
-            )
-            item.addWidget(lbl)
-            legend.addLayout(item)
-        legend.addStretch()
-        card.body.addLayout(legend)
-
-        self._chart = GroupedBarChart()
-        self._chart.periodClicked.connect(self._on_period_clicked)
-        card.body.addWidget(self._chart, stretch=1)
-        return card
-
-    def _build_pie_card(self) -> CategoryPieCard:
-        """Navigable category-breakdown donut under the cash-flow chart."""
-        self._pie_card = CategoryPieCard()
-        self._pie_card.showTransactions.connect(self.showTransactionsFor)
-        return self._pie_card
-
-    def _build_top_card(self) -> DashboardCard:
-        """Top expense categories with a count options menu."""
-        card = DashboardCard("Top expense categories")
-        options = card.options_button()
-        options.setToolTip("How many categories to show")
-        menu = ShadowLessQMenu(options)
-        group = QActionGroup(menu)
-        group.setExclusive(True)
-        for n in self._TOP_N_CHOICES:
-            action = menu.addAction(f"Top {n}")
-            action.setCheckable(True)
-            action.setChecked(n == self._top_n)
-            action.triggered.connect(lambda _, k=n: self._set_top_n(k))
-            group.addAction(action)
-        options.setMenu(menu)
-
-        self._top_list = RankedBarList(BudgieApp.instance().palette.expense)
-        self._top_list.rowClicked.connect(self.showTransactionsFor)
-        card.body.addWidget(self._top_list)
-        card.body.addStretch()
-        return card
-
-    def _build_recent_card(self) -> DashboardCard:
-        """Recent transactions with a "View all" pass-through link."""
-        card = DashboardCard("Recent transactions")
-        view_all = QPushButton("View all →")
-        view_all.setProperty("role", "ghost")
-        view_all.setCursor(Qt.PointingHandCursor)
-        view_all.clicked.connect(self.viewTransactions.emit)
-        card.add_header_widget(view_all)
-
-        self._recent_list = RecentList()
-        card.body.addWidget(self._recent_list)
-        return card
-
-    def _build_health_card(self) -> DashboardCard:
-        """Categorization-source breakdown meters and unmatched chips."""
-        card = DashboardCard("Categorization health")
-        self._health = HealthBars()
-        card.body.addWidget(self._health)
-        return card
 
     # =========================================================================
     # Data loading
@@ -309,12 +205,9 @@ class DashboardPage(ReloadingPage):
         self._set_line.set_entries(self._visible, len(self._all_rows))
         self._update_subtitle()
         self._update_stats()
-        self._draw_chart()
-        if self._view is not None:
-            self._pie_card.set_rows(self._visible, self._view)
-        self._update_top_categories()
-        self._recent_list.set_data(nlargest(5, self._visible, key=lambda r: r.txn.date))
-        self._update_health()
+        context = CardContext(self._visible, self._view)
+        for card in self._cards:
+            card.refresh(context)
 
     def _update_subtitle(self) -> None:
         if self._state is None:
@@ -356,15 +249,6 @@ class DashboardPage(ReloadingPage):
             f"income − expenses · {len(accounts)} {plural}",
         )
 
-    def _update_top_categories(self) -> None:
-        """Rank expense magnitudes rolled up to category granularity."""
-        top = data.top_expense_lines(self._visible, self._top_n, self._view) if self._view is not None else []
-        self._top_list.set_data([(name, value) for name, value, _ in top], [keys for _, _, keys in top])
-
-    def _update_health(self) -> None:
-        result = measures.health(self._visible)
-        self._health.set_data(result.counts, len(self._visible), result.unmatched)
-
     # =========================================================================
     # Actions
     # =========================================================================
@@ -379,26 +263,3 @@ class DashboardPage(ReloadingPage):
             base = self._subtitle.text().split("  —")[0]
             self._subtitle.setText(f"{base}  — auto-categorized {changed} transaction(s)")
         auto_categorize(self.window(), applied)
-
-    # =========================================================================
-    # View toggles
-    # =========================================================================
-
-    def _set_period_mode(self, mode: str) -> None:
-        self._period_mode = mode
-        self._draw_chart()
-
-    def _draw_chart(self) -> None:
-        """Plot the periods of the set, and keep the dates of each group for a click."""
-        self._chart.set_data(data.periodize(self._visible, self._period_mode))
-        self._period_bounds = data.period_bounds(self._visible, self._period_mode)
-
-    @pyqtSlot(int)
-    def _on_period_clicked(self, index: int) -> None:
-        """A group of the chart was clicked: list the transactions of that period."""
-        if 0 <= index < len(self._period_bounds):
-            self.showTransactionsInPeriod.emit(*self._period_bounds[index])
-
-    def _set_top_n(self, n: int) -> None:
-        self._top_n = n
-        self._update_top_categories()

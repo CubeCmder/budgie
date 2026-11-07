@@ -418,7 +418,8 @@ class TestDashboard(GuiCase):
         self.projects.apply(lambda s: s.with_categorizations(
             {t.id: Categorization(self.coffee.id) for t in s.transactions.values() if t.amount < 0}), "Cats")
         flush()
-        card = self.page("Dashboard")._pie_card
+        from budgie.gui.widgets.category_pie import CategoryPieCard
+        card = next(c for c in self.page("Dashboard")._cards if isinstance(c, CategoryPieCard))
         self.assertEqual(["Food"], [s.label for s in card._slices])
         card._on_slice(0)
         self.assertEqual(["Coffee"], [s.label for s in card._slices])

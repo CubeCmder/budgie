@@ -5,6 +5,7 @@ What the cards of the Overview draw: the grouped bar chart, the proportion bar a
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import partial
 from typing import Optional
 
@@ -25,7 +26,7 @@ from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.logic.money import fmt_money, fmt_money_short
 from budgie.gui.logic.presentation import pill_text
-from budgie.analysis.entries import Entry
+from budgie.analysis.entries import Entry, Origin
 from budgie.gui.widgets.transparent import make_transparent
 from budgie.gui.widgets.transaction_card import type_bubble
 
@@ -400,22 +401,22 @@ class HealthBars(QWidget):
         layout.addLayout(self._chip_row)
         layout.addStretch()
 
-    def set_data(self, counts: dict[str, int], total: int,
+    def set_data(self, counts: Mapping[Origin, int], total: int,
                  unmatched: list[tuple[str, int]]) -> None:
         """
         Update meters and chips.
 
         Parameters
         ----------
-        counts : dict[str, int]
-            Transaction count per bucket key (``auto/manual/csv/uncat``).
+        counts : Mapping[Origin, int]
+            Transaction count per origin (a bucket's key is the value of its ``Origin``).
         total : int
             Total transactions in scope (meter denominators).
         unmatched : list[tuple[str, int]]
             Most common uncategorized ``(description, count)`` pairs.
         """
         for bucket in self._BUCKETS:
-            n = counts.get(bucket, 0)
+            n = counts.get(Origin(bucket), 0)
             pct = (100 * n / total) if total else 0
             self._bars[bucket].set_fraction(n / total if total else 0.0)
             self._counts[bucket].setText(f"{n} · {pct:.0f}%")

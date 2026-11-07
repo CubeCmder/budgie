@@ -20,6 +20,9 @@ if HAVE_QT:
     from PyQt5.QtTest import QTest
     from PyQt5.QtWidgets import QShortcut
 
+    from budgie.gui.widgets.category_pie import CategoryPieCard
+    from budgie.gui.widgets.overview_cards import CashFlowCard, TopExpensesCard
+
 
 class TestLedgerPage(GuiCase):
     def setUp(self):
@@ -130,8 +133,12 @@ class TestClickThrough(GuiCase):
         self.transactions = self.ledger.transactions
         flush()
 
+    def card(self, kind):
+        """The card of the Overview that is a ``kind``."""
+        return next(card for card in self.dashboard._cards if isinstance(card, kind))
+
     def click_first_period(self):
-        chart = self.dashboard._chart
+        chart = self.card(CashFlowCard)._chart
         chart.resize(600, 240)
         chart.grab()                                                       # paints, so the zones exist
         x0, x1 = chart._zones[0][0], chart._zones[0][1]
@@ -139,7 +146,7 @@ class TestClickThrough(GuiCase):
 
     def click_first_category(self):
         from budgie.gui.widgets.dashboard_charts import ClickableRow
-        clickable = self.dashboard._top_list.findChildren(ClickableRow)
+        clickable = self.card(TopExpensesCard)._list.findChildren(ClickableRow)
         self.assertTrue(clickable)
         QTest.mouseClick(clickable[0], Qt.LeftButton)
 
@@ -248,7 +255,7 @@ class TestClickThrough(GuiCase):
             by_text["TIM HORTONS #1"].id: Categorization(self.coffee.id),      # a subcategory of Food
             by_text["IGA EXTRA"].id: Categorization(self.food.id)}), "Food")   # filed at Food itself
         flush()
-        card = self.dashboard._pie_card
+        card = self.card(CategoryPieCard)
         card._on_slice(0)                                                      # opens Food
         slices = {s.label: i for i, s in enumerate(card._slices)}
         self.assertEqual({"Coffee", "Directly assigned"}, set(slices))
@@ -286,7 +293,7 @@ class TestClickThrough(GuiCase):
         self.assertEqual([], got)
 
     def test_a_click_outside_every_period_does_nothing(self):
-        chart = self.dashboard._chart
+        chart = self.card(CashFlowCard)._chart
         chart.resize(600, 240)
         chart.grab()
         got = []
