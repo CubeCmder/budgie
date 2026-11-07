@@ -623,3 +623,10 @@ Two tests fail if a test run uses the real settings again.
 `pyproject.toml` sets `ignore_errors` for `budgie.gui.*`. The type checker with `--strict` does not report faults in the interface code.
 73 functions of the package lack a full annotation.
 New interface modules will pass `--strict`. The old modules will follow, page by page.
+
+**I-022 Savings counted in two ways** — Open — 2026-11-07
+The Savings stat card adds its entries with their signs.
+The cash-flow chart and `compare` count the money that moved either way (`flow_amount`).
+A saving written as money out of one account and money into another shows $0 on the card.
+The chart can count the same saving twice when both accounts are in the ledger.
+The Overview will show a change for Savings when one rule counts it.
