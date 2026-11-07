@@ -92,8 +92,12 @@ class OverviewCard(DashboardCard):
         raise NotImplementedError
 
 
-def choice_menu(button: QToolButton, choices: Sequence[tuple[T, str]], current: T, on_pick: Callable[[T], None]) -> None:
+def choice_menu(button: QToolButton, choices: Sequence[tuple[T, str]], current: T, on_pick: Callable[[T], None],
+                menu: Optional[ShadowLessQMenu] = None) -> ShadowLessQMenu:
     """Give an options button a menu of exclusive choices.
+
+    A card with two options calls this twice, the second time with the menu of the first: the choices of each call
+    are exclusive among themselves, and a separator stands between the two.
 
     Parameters
     ----------
@@ -105,8 +109,18 @@ def choice_menu(button: QToolButton, choices: Sequence[tuple[T, str]], current: 
         The value that starts checked.
     on_pick : Callable[[T], None]
         Called with the value of the entry that the person picks.
+    menu : Optional[ShadowLessQMenu]
+        The menu that a call before made, to add these choices to it; a new menu by default.
+
+    Returns
+    -------
+    ShadowLessQMenu
+        The menu of the button.
     """
-    menu = ShadowLessQMenu(button)
+    if menu is None:
+        menu = ShadowLessQMenu(button)
+    else:
+        menu.addSeparator()
     group = QActionGroup(menu)
     group.setExclusive(True)
     for value, label in choices:
@@ -117,6 +131,7 @@ def choice_menu(button: QToolButton, choices: Sequence[tuple[T, str]], current: 
         group.addAction(action)
         menu.addAction(action)
     button.setMenu(menu)
+    return menu
 
 
 __all__ = ["CardContext", "OverviewCard", "choice_menu"]

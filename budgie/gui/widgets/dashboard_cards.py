@@ -21,7 +21,8 @@ from PyQt5.QtCore import (
 )
 
 from budgie.gui.app import BudgieApp
-from budgie.gui.logic.stat_changes import StatChange, Tone
+from budgie.gui.logic.stat_changes import StatChange
+from budgie.gui.widgets.tone import tone_color
 from budgie.gui.widgets.transparent import make_transparent
 
 
@@ -83,7 +84,7 @@ class StatCard(QFrame):
             return
         app = BudgieApp.instance()
         p, t = app.palette, app.typo
-        color = {Tone.GOOD: p.income, Tone.BAD: p.expense, Tone.NEUTRAL: p.text_muted}[change.tone]
+        color = tone_color(change.tone)
         self._change.setText(f"{change.arrow} {change.change}".strip())
         self._change.setToolTip(f"{change.before} in {against}")
         self._change.setStyleSheet(f"color: {color}; font-size: {t.size_sm}pt; font-weight: {t.weight_semibold};"

@@ -1,9 +1,9 @@
 """
 budgie/gui/widgets/overview_cards.py
 
-The cards of the Overview grid, each one an ``OverviewCard``: the cash flow over time, the ranking of the expense
-categories, the latest transactions and the health of the categorization. ``build_cards`` makes them in the order the
-page shows them.
+The cards of the Overview grid, each one an ``OverviewCard``: the cash flow over time, the biggest movers against the
+span before, the ranking of the expense categories, the latest transactions and the health of the categorization.
+``build_cards`` makes them in the order the page shows them.
 """
 from __future__ import annotations
 
@@ -11,15 +11,18 @@ from datetime import date
 from heapq import nlargest
 
 from PyQt5.QtCore import Qt, pyqtSlot
-from PyQt5.QtWidgets import QHBoxLayout, QLabel, QPushButton
+from PyQt5.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from budgie.analysis import measures
 from budgie.analysis.entries import Entry
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic import dashboard_data as data
+from budgie.gui.logic.movers_card import COUNTS, FLOWS, mover_lists
 from budgie.gui.widgets.category_pie import CategoryPieCard
 from budgie.gui.widgets.dashboard_charts import GroupedBarChart, HealthBars, RankedBarList, RecentList
+from budgie.gui.widgets.mover_list import MoverList
 from budgie.gui.widgets.overview_card import CardContext, OverviewCard, choice_menu
+from budgie.ledger.records.categories import CategoryType
 
 
 class CashFlowCard(OverviewCard):
@@ -80,6 +83,104 @@ class CashFlowCard(OverviewCard):
         """A group of the chart was clicked: list the transactions of that period."""
         if 0 <= index < len(self._bounds):
             self.showPeriod.emit(*self._bounds[index])
+
+
+class MoversCard(OverviewCard):
+    """The categories that grew the most and the ones that shrank the most against the span before, in two lists.
+
+    The date range of the filter is the span; a part of a period that is not over is set against the same part of the
+    one before. The options button chooses the bucket (expenses or income) and how many rows each list shows. A click on
+    a row shows the transactions of its category. Where there is nothing before the period, a sentence says so.
+    """
+
+    columns = 2
+    _TITLE = "Biggest movers"
+
+    def __init__(self) -> None:
+        super().__init__(self._TITLE)
+        app = BudgieApp.instance()
+        p, t = app.palette, app.typo
+        self._flow = CategoryType.Expense
+        self._n = 5
+        self._context = CardContext([], None)
+
+        options = self.options_button()
+        options.setToolTip("What to compare, and how many rows")
+        menu = choice_menu(options, list(FLOWS), self._flow, self._set_flow)
+        choice_menu(options, [(n, f"Top {n}") for n in COUNTS], self._n, self._set_n, menu=menu)
+
+        muted = f"color: {p.text_muted}; font-size: {t.size_sm}pt; border: none;"
+        self._caption = QLabel("")
+        self._caption.setStyleSheet(muted)
+        self.body.addWidget(self._caption)
+        self._message = QLabel("")
+        self._message.setStyleSheet(muted)
+        self._message.setWordWrap(True)
+        self.body.addWidget(self._message)
+
+        self._columns = QHBoxLayout()
+        self._columns.setSpacing(24)
+        self._heads: list[QLabel] = []
+        self._lists: list[MoverList] = []
+        for _ in range(2):
+            column = QVBoxLayout()
+            column.setSpacing(10)
+            head = QLabel("")
+            head.setStyleSheet(f"color: {p.text_hint}; font-size: {t.size_xs}pt; font-weight: {t.weight_bold};"
+                               " letter-spacing: 1.4px; border: none;")
+            column.addWidget(head)
+            mover_list = MoverList()
+            mover_list.rowClicked.connect(self.showCategories)
+            column.addWidget(mover_list)
+            column.addStretch()
+            self._columns.addLayout(column, stretch=1)
+            self._heads.append(head)
+            self._lists.append(mover_list)
+        self.body.addLayout(self._columns)
+        self._show_columns(False)
+
+    def refresh(self, context: CardContext) -> None:
+        """Find what grew and what shrank against the span before, or say why that cannot be done."""
+        self._context = context
+        found = mover_lists(context.undated, context.span, context.data_span, context.as_of, self._flow, context.view,
+                            self._n)
+        if found is None:
+            self._say("Pick a week, month, quarter or year with data before it to see what moved.")
+            return
+        self._caption.setText(f"Compared with {found.against}")
+        self._caption.show()
+        if not found.rose and not found.fell:
+            self._columns_hidden("Nothing moved between the two periods.")
+            return
+        self._message.hide()
+        for head, mover_list, heading, rows, empty in (
+                (self._heads[0], self._lists[0], found.rose_heading, found.rose, "Nothing rose"),
+                (self._heads[1], self._lists[1], found.fell_heading, found.fell, "Nothing fell")):
+            head.setText(heading.upper())
+            mover_list.set_rows(rows, empty)
+        self._show_columns(True)
+
+    def _say(self, text: str) -> None:
+        """Show a sentence in place of the lists, with no caption."""
+        self._caption.hide()
+        self._columns_hidden(text)
+
+    def _columns_hidden(self, text: str) -> None:
+        self._show_columns(False)
+        self._message.setText(text)
+        self._message.show()
+
+    def _show_columns(self, shown: bool) -> None:
+        for widget in (*self._heads, *self._lists):
+            widget.setVisible(shown)
+
+    def _set_flow(self, flow: CategoryType) -> None:
+        self._flow = flow
+        self.refresh(self._context)
+
+    def _set_n(self, n: int) -> None:
+        self._n = n
+        self.refresh(self._context)
 
 
 class TopExpensesCard(OverviewCard):
@@ -159,7 +260,7 @@ def build_cards() -> list[OverviewCard]:
     list[OverviewCard]
         One new card of each kind, in the order the grid shows them.
     """
-    return [CashFlowCard(), CategoryPieCard(), TopExpensesCard(), RecentCard(), HealthCard()]
+    return [CashFlowCard(), CategoryPieCard(), MoversCard(), TopExpensesCard(), RecentCard(), HealthCard()]
 
 
-__all__ = ["CashFlowCard", "HealthCard", "RecentCard", "TopExpensesCard", "build_cards"]
+__all__ = ["CashFlowCard", "HealthCard", "MoversCard", "RecentCard", "TopExpensesCard", "build_cards"]

@@ -25,7 +25,7 @@ if HAVE_QT:
     from budgie.gui.widgets.dashboard_charts import ClickableRow
     from budgie.gui.widgets.overview_card import CardContext, OverviewCard
     from budgie.gui.widgets.overview_cards import (
-        CashFlowCard, HealthCard, RecentCard, TopExpensesCard, build_cards)
+        CashFlowCard, HealthCard, MoversCard, RecentCard, TopExpensesCard, build_cards)
 
 NAMES = ["Rent", "Food", "Fuel", "Fun", "Gym", "Gifts", "Pets"]
 
@@ -71,14 +71,16 @@ class TestTheInterface(GuiCase):
     def test_the_overview_shows_these_cards_in_this_order(self):
         self.seed()
         shown = self.window._pages["Dashboard"]._cards
-        self.assertEqual([CashFlowCard, CategoryPieCard, TopExpensesCard, RecentCard, HealthCard], [type(c) for c in shown])
+        self.assertEqual([CashFlowCard, CategoryPieCard, MoversCard, TopExpensesCard, RecentCard, HealthCard],
+                         [type(c) for c in shown])
 
     def test_the_cards_sit_in_the_grid_where_they_always_did(self):
         self.seed()
         page = self.window._pages["Dashboard"]
         got = [page._grid.getItemPosition(page._grid.indexOf(card)) for card in page._cards]
-        # row, column, row span, column span: the chart and the pie take the width, the ranking and the recent list share a row
-        self.assertEqual([(0, 0, 1, 2), (1, 0, 1, 2), (2, 0, 1, 1), (2, 1, 1, 1), (3, 0, 1, 2)], got)
+        # row, column, row span, column span: the chart, the pie and the movers take the width, the ranking and the
+        # recent list share a row
+        self.assertEqual([(0, 0, 1, 2), (1, 0, 1, 2), (2, 0, 1, 2), (3, 0, 1, 1), (3, 1, 1, 1), (4, 0, 1, 2)], got)
 
     def test_an_options_menu_checks_the_current_choice_and_one_choice_at_a_time(self):
         card = CashFlowCard()

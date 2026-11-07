@@ -68,7 +68,7 @@ class StatChanges:
     rows: dict[str, StatChange]
 
 
-def _percent(ratio: Decimal) -> str:
+def percent_text(ratio: Decimal) -> str:
     """A share with its sign: one decimal under ten percent, none above (``+5.2%``, ``-12%``)."""
     pct = ratio * 100
     shown = f"{abs(pct):.1f}" if abs(pct) < 10 else f"{abs(pct):.0f}"
@@ -92,7 +92,7 @@ def change_text(delta: Delta) -> str:
         return "no change"
     amount = fmt_money(delta.difference, signed=True)
     ratio = delta.ratio
-    return amount if ratio is None else f"{amount} · {_percent(ratio)}"
+    return amount if ratio is None else f"{amount} · {percent_text(ratio)}"
 
 
 def _change(delta: Delta, higher_is_better: bool, signed: bool = False) -> StatChange:
@@ -163,4 +163,4 @@ def stat_changes(undated: Iterable[Entry], span: Optional[Span], data_span: Data
     })
 
 
-__all__ = ["StatChange", "StatChanges", "Tone", "can_compare", "change_text", "stat_changes"]
+__all__ = ["StatChange", "StatChanges", "Tone", "can_compare", "change_text", "percent_text", "stat_changes"]

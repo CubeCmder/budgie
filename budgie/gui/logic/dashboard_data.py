@@ -95,15 +95,20 @@ def period_bounds(entries: list[Entry], mode: str) -> list[tuple[date, date]]:
     return [(p.start, period_end(p.start, mode)) for p in periods][-MAX_PERIODS:]
 
 
+def line_name(kind: SliceKind, name: str) -> str:
+    """The text of a wedge or a ranked line for a kind of slice and the name of its category."""
+    if kind is SliceKind.UNCATEGORIZED:
+        return "Uncategorized"
+    if kind is SliceKind.TYPE:
+        return f"{name} (type-level)"
+    if kind is SliceKind.DIRECT:
+        return "Directly assigned"
+    return name or "Unknown"
+
+
 def _name(slice_: Slice) -> str:
     """The text of a wedge or a ranked line."""
-    if slice_.kind is SliceKind.UNCATEGORIZED:
-        return "Uncategorized"
-    if slice_.kind is SliceKind.TYPE:
-        return f"{slice_.name} (type-level)"
-    if slice_.kind is SliceKind.DIRECT:
-        return "Directly assigned"
-    return slice_.name or "Unknown"
+    return line_name(slice_.kind, slice_.name)
 
 
 def top_expense_lines(entries: list[Entry], n: int, view: CategoryView) -> list[tuple[str, float, frozenset]]:

@@ -4,7 +4,7 @@ from decimal import Decimal
 from unittest import TestCase
 from uuid import uuid4
 
-from budgie.analysis.compare import Delta, compare, movers, within
+from budgie.analysis.compare import Delta, compare, movers, rose_and_fell, within
 from budgie.analysis.entries import CategoryView, build_entries
 from budgie.analysis.aggregate import Period
 from budgie.analysis.measures import SliceKind
@@ -178,3 +178,52 @@ class TestMovers(TestCase):
 
     def test_there_are_no_movers_before_the_span_starts(self):
         self.assertEqual(self.movers(as_of=date(2026, 2, 1)), [])
+
+
+class TestRoseAndFell(TestCase):
+    """Food +205 (305 against 100), Home -200 (50 against 250), Fun +40 (new)."""
+
+    def setUp(self):
+        self.entries, self.view = entries_of(
+            line(-300, 3, 5, FOOD), line(-100, 2, 5, FOOD), line(-5, 3, 9, FOOD),
+            line(-50, 3, 6, HOME), line(-250, 2, 6, HOME),
+            line(-40, 3, 7, FUN),
+            line(-70, 2, 8, TFSA))
+
+    def lists(self, n=10, flow=CategoryType.Expense, as_of=AFTER_MARCH):
+        rose, fell = rose_and_fell(self.entries, MARCH, as_of, flow, self.view, n)
+        return [m.name for m in rose], [m.name for m in fell]
+
+    def test_the_rises_and_the_falls_are_two_lists_each_with_the_largest_first(self):
+        self.assertEqual((["Food", "Fun"], ["Home"]), self.lists())
+
+    def test_each_list_has_the_most_n_and_the_n_of_one_does_not_cut_the_other(self):
+        self.assertEqual((["Food"], ["Home"]), self.lists(n=1))
+
+    def test_each_list_is_cut_to_n_whichever_way_it_went(self):
+        entries, view = entries_of(line(-250, 2, 5, HOME), line(-50, 3, 5, HOME), line(-100, 2, 6, FOOD),
+                                   line(-60, 3, 6, FOOD), line(-90, 2, 7, FUN), line(-85, 3, 7, FUN))
+        rose, fell = rose_and_fell(entries, MARCH, AFTER_MARCH, CategoryType.Expense, view, 2)
+        self.assertEqual(([], ["Home", "Food"]), ([m.name for m in rose], [m.name for m in fell]))
+        entries, view = entries_of(line(-10, 2, 5, HOME), line(-90, 3, 5, HOME), line(-10, 2, 6, FOOD),
+                                   line(-60, 3, 6, FOOD), line(-10, 2, 7, FUN), line(-35, 3, 7, FUN))
+        rose, fell = rose_and_fell(entries, MARCH, AFTER_MARCH, CategoryType.Expense, view, 2)
+        self.assertEqual((["Home", "Food"], []), ([m.name for m in rose], [m.name for m in fell]))
+
+    def test_a_large_rise_does_not_crowd_out_the_falls(self):
+        # Food rose by 205, more than Home fell by (200): the one largest change of all is Food, yet the fall is listed
+        once = movers(self.entries, MARCH, AFTER_MARCH, CategoryType.Expense, self.view, 1)
+        self.assertEqual(["Food"], [m.name for m in once])
+        self.assertEqual((["Food"], ["Home"]), self.lists(n=1))
+
+    def test_a_category_that_did_not_change_is_in_neither(self):
+        entries, view = entries_of(line(-70, 3, 6, HOME), line(-70, 2, 6, HOME))
+        self.assertEqual(([], []), rose_and_fell(entries, MARCH, AFTER_MARCH, CategoryType.Expense, view, 10))
+
+    def test_nothing_before_the_span_has_begun(self):
+        self.assertEqual(([], []), self.lists(as_of=date(2026, 2, 10)))
+
+    def test_it_agrees_with_movers_about_each_change(self):
+        rose, fell = rose_and_fell(self.entries, MARCH, AFTER_MARCH, CategoryType.Expense, self.view, 10)
+        both = movers(self.entries, MARCH, AFTER_MARCH, CategoryType.Expense, self.view, 10)
+        self.assertEqual(sorted(both, key=lambda m: m.name), sorted(rose + fell, key=lambda m: m.name))

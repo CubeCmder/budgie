@@ -1,7 +1,8 @@
 """
 budgie/analysis/compare.py
 
-This span against the one before it: the figures behind "compared with February" and "biggest movers".
+This span against the one before it: the figures behind "compared with February" and "biggest movers" (``movers``, and
+``rose_and_fell`` for the two lists of the Overview).
 
 The entries passed in are the ones the person's filters let through, *before* any date is applied: this module cuts
 them by span itself, because it needs two spans of the same entries. Like with like is the rule: on the 12th of March
@@ -153,6 +154,27 @@ def compare(entries: Iterable[Entry], span: Span, as_of: date) -> Optional[Compa
                       delta(CategoryType.Savings))
 
 
+def _all_movers(entries: Iterable[Entry], span: Span, as_of: date, flow: CategoryType,
+                view: CategoryView) -> list[Mover]:
+    """Every category of a bucket whose figure changed against the span before, the largest change first."""
+    spans = _spans(span, as_of)
+    if spans is None:
+        return []
+    counted, before = spans
+    pool = list(entries)
+    now = {s.key: s for s in breakdown(within(pool, counted), flow, view)}
+    then = {s.key: s for s in breakdown(within(pool, before), flow, view)}
+    found = []
+    for key in {**then, **now}:
+        shown: Slice = now.get(key) or then[key]
+        delta = Delta(flow_amount(flow, now[key].total) if key in now else Decimal(0),
+                      flow_amount(flow, then[key].total) if key in then else Decimal(0))
+        if delta.difference:
+            found.append(Mover(key, shown.kind, shown.name, delta, shown.scope))
+    found.sort(key=lambda m: (-abs(m.delta.difference), m.name.lower()))
+    return found
+
+
 def movers(entries: Iterable[Entry], span: Span, as_of: date, flow: CategoryType, view: CategoryView,
            n: int) -> list[Mover]:
     """The categories of a cash-flow bucket whose figure moved the most against the span before.
@@ -179,22 +201,36 @@ def movers(entries: Iterable[Entry], span: Span, as_of: date, flow: CategoryType
         has entries in only one of the two spans is there with zero for the other. Empty when no day of the span has
         begun.
     """
-    spans = _spans(span, as_of)
-    if spans is None:
-        return []
-    counted, before = spans
-    pool = list(entries)
-    now = {s.key: s for s in breakdown(within(pool, counted), flow, view)}
-    then = {s.key: s for s in breakdown(within(pool, before), flow, view)}
-    found = []
-    for key in {**then, **now}:
-        shown: Slice = now.get(key) or then[key]
-        delta = Delta(flow_amount(flow, now[key].total) if key in now else Decimal(0),
-                      flow_amount(flow, then[key].total) if key in then else Decimal(0))
-        if delta.difference:
-            found.append(Mover(key, shown.kind, shown.name, delta, shown.scope))
-    found.sort(key=lambda m: (-abs(m.delta.difference), m.name.lower()))
-    return found[:n]
+    return _all_movers(entries, span, as_of, flow, view)[:n]
 
 
-__all__ = ["Comparison", "Delta", "Mover", "compare", "movers", "within"]
+def rose_and_fell(entries: Iterable[Entry], span: Span, as_of: date, flow: CategoryType, view: CategoryView,
+                  n: int) -> tuple[list[Mover], list[Mover]]:
+    """The categories of a bucket that grew the most and the ones that shrank the most against the span before.
+
+    Parameters
+    ----------
+    entries : Iterable[Entry]
+        The entries that the filters let through, whatever their date.
+    span : Span
+        The span to study.
+    as_of : date
+        The day that counts as today.
+    flow : CategoryType
+        The bucket to look at.
+    view : CategoryView
+        Names the categories.
+    n : int
+        The most movers to return in each list.
+
+    Returns
+    -------
+    tuple[list[Mover], list[Mover]]
+        ``(rose, fell)``: the ``n`` largest rises and the ``n`` largest falls, each largest first, equal changes by
+        name. A category that did not change is in neither. Both are empty when no day of the span has begun.
+    """
+    found = _all_movers(entries, span, as_of, flow, view)
+    return ([m for m in found if m.delta.difference > 0][:n], [m for m in found if m.delta.difference < 0][:n])
+
+
+__all__ = ["Comparison", "Delta", "Mover", "compare", "movers", "rose_and_fell", "within"]

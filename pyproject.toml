@@ -51,12 +51,15 @@ ignore_errors = true
 module = [
     "budgie.gui.logic.card_grid",
     "budgie.gui.logic.goal_form",
+    "budgie.gui.logic.movers_card",
     "budgie.gui.logic.stat_changes",
     "budgie.gui.widgets.goal_editor",
     "budgie.gui.widgets.icon_button",
+    "budgie.gui.widgets.mover_list",
     "budgie.gui.widgets.section_head",
     "budgie.gui.widgets.overview_card",
     "budgie.gui.widgets.overview_cards",
+    "budgie.gui.widgets.tone",
 ]
 ignore_errors = false
 disallow_untyped_defs = true
