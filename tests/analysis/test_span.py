@@ -155,6 +155,14 @@ class TestWhatIsOver(TestCase):
         like = self.month.previous_like(d(3, 30))             # 30 days of March, but February has 28
         self.assertEqual((d(2, 1), d(2, 28)), (like.first, like.last))
 
+    def test_a_short_span_that_is_over_matches_the_whole_previous_one_though_it_is_longer(self):
+        february = Span.of(Period.MONTH, d(2, 10))                # 28 days; January has 31
+        for as_of in (d(2, 28), d(3, 5)):
+            with self.subTest(as_of=as_of):
+                self.assertEqual(february.previous(), february.previous_like(as_of))
+        like = february.previous_like(d(2, 20))                   # a span that is not over is cut to match
+        self.assertEqual((d(1, 1), d(1, 20)), (like.first, like.last))
+
     def test_a_span_that_is_over_matches_the_whole_previous_one(self):
         self.assertEqual(self.month.previous(), self.month.previous_like(d(6, 1)))
 

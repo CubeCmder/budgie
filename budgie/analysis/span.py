@@ -176,7 +176,7 @@ class Span:
         if elapsed == 0:
             return None
         before = self.previous()
-        if elapsed >= before.days:
+        if elapsed == self.days or elapsed >= before.days:          # a span that is over is not cut, however short it is
             return before
         return Span(before.first, before.first + timedelta(days=elapsed - 1))
 
