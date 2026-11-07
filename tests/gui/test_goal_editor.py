@@ -1,0 +1,218 @@
+"""The Goal section of the category editor (``widgets/goal_editor.py``): what it shows and how it edits."""
+from decimal import Decimal
+from unittest import mock
+from uuid import uuid4
+
+import pytest
+
+from budgie.ledger.goals import goals_on_category
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from tests.gui.test_gui_smoke import HAVE_QT, GuiCase
+
+pytestmark = pytest.mark.integration
+
+if HAVE_QT:
+    from PyQt5.QtWidgets import QComboBox, QLabel, QLineEdit, QToolButton
+
+    from budgie.gui.widgets.goal_editor import GoalEditor
+
+M, Y, Q, W = GoalUnit.MONTH, GoalUnit.YEAR, GoalUnit.QUARTER, GoalUnit.WEEK
+
+
+def dec(text):
+    return Decimal(text)
+
+
+class GoalEditorCase(GuiCase):
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.page_ = self.page("Categories")
+        self.detail = self.page_._detail
+
+    def show(self, kind, category):
+        self.page_._select((kind, category.id))
+
+    def editor(self):
+        """The editor now on screen (the page draws a new one after every change)."""
+        found = self.detail.findChildren(GoalEditor)
+        self.assertEqual(1, len(found))
+        return found[0]
+
+    def boxes(self):
+        return self.editor().findChildren(QLineEdit)
+
+    def texts(self):
+        return [label.text() for label in self.editor().findChildren(QLabel)]
+
+    def button(self, tooltip):
+        return next(b for b in self.editor().findChildren(QToolButton) if b.toolTip() == tooltip)
+
+    def give(self, category, amount, per=M):
+        goal = GoalRecord(uuid4(), dec(amount), category_id=category.id, per=per)
+        self.projects.apply(lambda s: s.with_goals([goal]), "Give a goal")
+        return goal
+
+    def goals(self, category):
+        return goals_on_category(self.projects.state, category.id)
+
+    def last_label(self):
+        return self.projects.history().current.label
+
+    def set_new(self, text):
+        """Type an amount in the row that sets a new goal and press Enter."""
+        box = next(b for b in self.boxes() if b.placeholderText() == "Amount")
+        box.setText(text)
+        box.returnPressed.emit()
+
+
+class TestWhatIsShown(GoalEditorCase):
+    def test_an_expense_category_has_limits(self):
+        self.show("cat", self.food)
+        self.assertIn("A LIMIT".lower(), [t.lower() for t in self.texts()])
+        self.assertIn("Up to", self.texts())
+
+    def test_an_income_category_has_targets(self):
+        self.show("cat", self.pay)
+        self.assertIn("a target", self.texts())
+        self.assertIn("At least", self.texts())
+
+    def test_a_subcategory_has_goals_too(self):
+        self.show("sub", self.coffee)
+        self.assertIn("a limit", self.texts())
+
+    def test_a_transfer_has_no_goal(self):
+        transfer = CategoryRecord(uuid4(), "Transfer", CategoryLevel.One)
+        moves = CategoryRecord(uuid4(), "Card payment", CategoryLevel.Two, transfer.id)
+        self.projects.apply(lambda s: s.with_categories([transfer, moves]), "Add transfer")
+        self.show("cat", moves)
+        self.assertIsNone(self.editor().kind)
+        self.assertEqual([], self.boxes())
+        self.assertTrue(any("no goal" in t for t in self.texts()))
+
+    def test_the_uncategorized_node_has_no_goal_section(self):
+        self.page_._select(("uncat", None))
+        self.assertEqual([], self.detail.findChildren(GoalEditor))
+
+    def test_a_goal_that_is_held_down_by_the_category_above_says_so(self):
+        self.give(self.food, "300")
+        self.give(self.coffee, "500")
+        self.show("sub", self.coffee)
+        self.assertIn("· Held to $300 a month by Food", self.texts())
+        self.assertIn("500", [b.text() for b in self.boxes()])           # what was typed stays
+        self.show("cat", self.food)
+        self.assertFalse(any(t.startswith("· Held") for t in self.texts()))
+
+    def test_the_new_row_offers_only_the_units_without_a_goal_and_starts_on_the_month(self):
+        self.show("cat", self.food)
+        units = self.editor().findChild(QComboBox)
+        self.assertEqual(["a week", "a month", "a quarter", "a year"], [units.itemText(i) for i in range(units.count())])
+        self.assertEqual("a month", units.currentText())
+        self.give(self.food, "300", M)
+        units = self.editor().findChild(QComboBox)
+        self.assertEqual(["a week", "a quarter", "a year"], [units.itemText(i) for i in range(units.count())])
+        self.assertEqual("a week", units.currentText())
+
+    def test_there_is_no_new_row_when_every_unit_has_a_goal(self):
+        for unit in GoalUnit:
+            self.give(self.food, "100", unit)
+        self.show("cat", self.food)
+        self.assertEqual([], self.editor().findChildren(QComboBox))
+        self.assertEqual(4, len(self.boxes()))
+
+
+class TestSettingAGoal(GoalEditorCase):
+    def test_enter_in_the_new_row_sets_a_goal_for_the_unit_shown(self):
+        self.show("cat", self.food)
+        self.set_new("$1,500")
+        [goal] = self.goals(self.food)
+        self.assertEqual((dec("1500"), M), (goal.amount, goal.per))
+        self.assertEqual("Set a limit of $1,500 a month on Food", self.last_label())
+
+    def test_the_check_button_sets_it_too_and_the_chosen_unit_counts(self):
+        self.show("cat", self.food)
+        next(b for b in self.boxes() if b.placeholderText() == "Amount").setText("80")
+        units = self.editor().findChild(QComboBox)
+        units.setCurrentIndex(units.findText("a week"))
+        self.button("Set limit").click()
+        [goal] = self.goals(self.food)
+        self.assertEqual((dec("80"), W), (goal.amount, goal.per))
+
+    def test_an_income_goal_is_a_target_in_the_label(self):
+        self.show("cat", self.pay)
+        self.set_new("4000")
+        self.assertEqual("Set a target of $4,000 a month on Employment", self.last_label())
+
+    def test_what_is_not_an_amount_changes_nothing_and_says_why(self):
+        self.show("cat", self.food)
+        before = self.projects.state
+        self.set_new("abc")
+        self.assertIs(before, self.projects.state)
+        error = next(label for label in self.editor().findChildren(QLabel) if "above zero" in label.text())
+        self.assertFalse(error.isHidden())
+
+    def test_the_goal_can_be_undone(self):
+        self.show("cat", self.food)
+        self.set_new("500")
+        self.projects.undo()
+        self.assertEqual((), self.goals(self.food))
+
+
+class TestEditingAGoal(GoalEditorCase):
+    def setUp(self):
+        super().setUp()
+        self.goal = self.give(self.food, "300")
+        self.show("cat", self.food)
+
+    def amount_box(self):
+        return next(b for b in self.boxes() if b.placeholderText() == "")
+
+    def test_a_new_amount_replaces_the_one_goal_and_keeps_its_id(self):
+        box = self.amount_box()
+        box.setText("450")
+        box.editingFinished.emit()
+        [goal] = self.goals(self.food)
+        self.assertEqual((self.goal.id, dec("450")), (goal.id, goal.amount))
+        self.assertEqual("Change the limit of Food to $450 a month", self.last_label())
+
+    def test_the_same_amount_changes_nothing_and_sends_nothing(self):
+        before = len(self.projects.history())
+        with mock.patch("budgie.gui.widgets.goal_editor.apply_or_warn", return_value=True) as apply:
+            box = self.amount_box()
+            box.editingFinished.emit()
+            box.setText("300.00")
+            box.editingFinished.emit()
+            self.assertEqual(0, apply.call_count)
+        self.assertEqual(before, len(self.projects.history()))
+
+    def test_text_that_is_not_an_amount_is_put_back_and_the_goal_stays(self):
+        box = self.amount_box()
+        box.setText("lots")
+        box.editingFinished.emit()
+        self.assertEqual("300", box.text())
+        self.assertEqual(dec("300"), self.goals(self.food)[0].amount)
+        error = next(label for label in self.editor().findChildren(QLabel) if "above zero" in label.text())
+        self.assertFalse(error.isHidden())
+
+    def test_the_remove_button_deletes_the_goal(self):
+        self.button("Remove this goal").click()
+        self.assertEqual((), self.goals(self.food))
+        self.assertEqual("Remove the limit of $300 a month on Food", self.last_label())
+
+    def test_an_edit_that_was_sent_is_not_sent_again_when_the_box_then_loses_focus(self):
+        # The page draws a new editor at once, so the old one is kept alive here to see what it would do
+        with mock.patch("budgie.gui.widgets.goal_editor.apply_or_warn", return_value=True) as apply:
+            box = self.amount_box()
+            box.setText("999")
+            box.editingFinished.emit()
+            box.editingFinished.emit()                             # the box loses focus after the Enter
+            self.assertEqual(1, apply.call_count)
+
+    def test_an_edit_that_the_ledger_refused_can_be_sent_again(self):
+        with mock.patch("budgie.gui.widgets.goal_editor.apply_or_warn", return_value=False) as apply:
+            box = self.amount_box()
+            box.setText("999")
+            box.editingFinished.emit()
+            box.editingFinished.emit()
+            self.assertEqual(2, apply.call_count)

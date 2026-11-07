@@ -43,6 +43,9 @@ from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.rules import KeywordSpec, RegexSpec, RuleRecord
 from budgie.ledger.state import LedgerState
 from budgie.gui.widgets.edits import apply_or_warn
+from budgie.gui.widgets.goal_editor import GoalEditor
+from budgie.gui.widgets.icon_button import icon_button
+from budgie.gui.widgets.section_head import section_head
 
 
 class CategoryDetail(QScrollArea):
@@ -167,19 +170,7 @@ class CategoryDetail(QScrollArea):
 
     def _icon_action(self, kind: str, tooltip: str, callback: Callable,
                      danger: bool = False) -> QToolButton:
-        p = self._p
-        btn = QToolButton()
-        btn.setProperty("role", "tool")
-        if danger:
-            btn.setProperty("danger", "true")
-        color = p.expense if danger else p.text_muted
-        btn.setIcon(painted_icon(kind, color, 14))
-        btn.setIconSize(QSize(14, 14))
-        btn.setFixedSize(28, 28)
-        btn.setCursor(Qt.PointingHandCursor)
-        btn.setToolTip(tooltip)
-        btn.clicked.connect(callback)
-        return btn
+        return icon_button(kind, tooltip, callback, danger)
 
     def _title_row(self, layout: QVBoxLayout, name: str,
                    actions: list[QToolButton], color: str | None = None,
@@ -244,24 +235,7 @@ class CategoryDetail(QScrollArea):
         layout.addSpacing(20)
 
     def _section_head(self, layout: QVBoxLayout, title: str, hint: str = "") -> None:
-        app = BudgieApp.instance()
-        p = self._p
-        row = QHBoxLayout()
-        lbl = QLabel(title.upper())
-        lbl.setStyleSheet(
-            f"color: {p.text_muted}; font-size: {app.typo.size_xs + 1}pt;"
-            " font-weight: 600; letter-spacing: 0.8px;"
-        )
-        row.addWidget(lbl)
-        row.addStretch()
-        if hint:
-            hint_lbl = QLabel(hint)
-            hint_lbl.setStyleSheet(
-                f"color: {p.text_hint}; font-size: {app.typo.size_sm}pt;"
-            )
-            row.addWidget(hint_lbl)
-        layout.addLayout(row)
-        layout.addSpacing(8)
+        section_head(layout, title, hint)
 
     def _sample_section(self, layout: QVBoxLayout, matched: list, view_all_key) -> None:
         """Compact recent-matches list with a cross-page "view all" link."""
@@ -378,8 +352,14 @@ class CategoryDetail(QScrollArea):
         ])
 
         self._rules_section(layout, sub)
+        self._goal_section(layout, sub)
         key = ("cat", parent_cat.id) if parent_cat else None
         self._sample_section(layout, matched, key)
+
+    def _goal_section(self, layout: QVBoxLayout, category: CategoryRecord) -> None:
+        """The goals of the category (the editor is a widget of its own; it applies its edits itself)."""
+        layout.addWidget(GoalEditor(self._state, self._view, category.id))
+        layout.addSpacing(20)
 
     def _show_add_rule_menu(self, category: CategoryRecord) -> None:
         """Menu of every supported rule kind for the dashed add row."""
@@ -471,6 +451,7 @@ class CategoryDetail(QScrollArea):
         ])
 
         self._rules_section(layout, category)
+        self._goal_section(layout, category)
 
         self._section_head(layout, "Subcategories", f"{len(group.subs)} total")
         for sub_id, sub_name in group.subs:
