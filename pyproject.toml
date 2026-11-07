@@ -50,6 +50,7 @@ ignore_errors = true
 [[tool.mypy.overrides]]
 module = [
     "budgie.gui.logic.card_grid",
+    "budgie.gui.logic.compare_card",
     "budgie.gui.logic.goal_form",
     "budgie.gui.widgets.goal_editor",
     "budgie.gui.widgets.icon_button",

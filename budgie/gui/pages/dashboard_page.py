@@ -13,6 +13,7 @@ drag-and-drop flow grid is a later iteration per the spec.
 """
 from __future__ import annotations
 
+from datetime import date
 from typing import Optional
 
 from PyQt5.QtWidgets import (
@@ -34,7 +35,7 @@ from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.set_line import SetLine
 from budgie.gui.widgets.view_tabs import ViewTabs
 from budgie.gui.widgets.layouts import side_panel_layout
-from budgie.gui.logic.filter_state import scope_of
+from budgie.gui.logic.filter_state import data_span, scope_of, span_of, undated_scope
 from budgie.gui.logic.money import fmt_money
 from budgie.analysis.entries import CategoryView, Entry, build_entries
 from budgie.gui.widgets.lazy import ReloadingPage
@@ -82,6 +83,7 @@ class DashboardPage(ReloadingPage):
         self._view: Optional[CategoryView] = None
         self._all_rows: list[Entry] = []
         self._visible: list[Entry] = []
+        self._data_span: Optional[tuple[date, date]] = None
 
         self._panel = FilterPanel()
         self._panel.changed.connect(self._apply)
@@ -186,6 +188,7 @@ class DashboardPage(ReloadingPage):
         else:
             self._all_rows = build_entries(self._state)
             self._view = CategoryView(self._state)
+        self._data_span = data_span(self._all_rows)
         persons = sorted(self._state.persons.values(), key=lambda person: person.name.lower()) if self._state else []
         groups = self._view.groups() if self._view else []
         self._panel.blockSignals(True)
@@ -200,12 +203,13 @@ class DashboardPage(ReloadingPage):
 
     def _apply(self) -> None:
         """Re-filter and recompute every stat card and grid card."""
-        scope = scope_of(self._panel.state())
-        self._visible = scope.select(self._all_rows)
+        state = self._panel.state()
+        self._visible = scope_of(state).select(self._all_rows)
         self._set_line.set_entries(self._visible, len(self._all_rows))
         self._update_subtitle()
         self._update_stats()
-        context = CardContext(self._visible, self._view)
+        context = CardContext(self._visible, self._view, undated_scope(state).select(self._all_rows),
+                              span_of(state, self._data_span), self._data_span, date.today())
         for card in self._cards:
             card.refresh(context)
 

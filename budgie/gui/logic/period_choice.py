@@ -158,4 +158,45 @@ def label(first: date, last: date, choice: Choice) -> str:
     return f"{_day(first)} – {last.day}, {last.year}"
 
 
-__all__ = ["Choice", "DataSpan", "choice_of", "label", "pick", "step"]
+def _named(span: Span, week_lead: bool = True) -> str:
+    """A span as a phrase: ``February 2026``, ``Q1 2026``, ``2026``, ``the week of Feb 23 – Mar 1, 2026``, or the dates.
+
+    ``week_lead`` is whether a week starts with "the week of" (it reads better without it after "the first 4 days of").
+    """
+    text = label(span.first, span.last, choice_of(span.first, span.last, None))
+    return f"the week of {text}" if span.unit is Period.WEEK and week_lead else text
+
+
+def compared_with(first: date, last: date, data_span: DataSpan, as_of: date) -> Optional[str]:
+    """What a range is compared with, in words: the part of the span before it that matches (``Span.previous_like``).
+
+    Parameters
+    ----------
+    first, last : date
+        The two ends of the range, both included.
+    data_span : Optional[tuple[date, date]]
+        The first and last day with data, or ``None``; it tells the whole data from a period.
+    as_of : date
+        The day that counts as today. A period that is not over is compared up to this day, like with like.
+
+    Returns
+    -------
+    Optional[str]
+        ``"February 2026"`` for a month that is over; ``"the first 12 days of February 2026"`` for a month that is
+        12 days old; the dates for a range typed in. ``None`` for the whole data (nothing lies before it), for an empty
+        range and for a range that has not begun.
+    """
+    if first > last or choice_of(first, last, data_span) is Choice.ALL:
+        return None
+    span = Span.between(first, last)
+    before = span.previous_like(as_of)
+    if before is None:
+        return None
+    whole = span.previous()
+    if before == whole or span.unit is None:
+        return _named(Span.between(before.first, before.last))
+    days = before.days
+    return f"the first {'day' if days == 1 else f'{days} days'} of {_named(whole, week_lead=False)}"
+
+
+__all__ = ["Choice", "DataSpan", "choice_of", "compared_with", "label", "pick", "step"]

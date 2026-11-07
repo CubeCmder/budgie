@@ -10,13 +10,15 @@ ranking shows); the page owns none of that. It never reads the ledger: everythin
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import date
 from typing import Optional, TypeVar
 
 from PyQt5.QtCore import pyqtSignal
 from PyQt5.QtWidgets import QAction, QActionGroup, QToolButton
 
 from budgie.analysis.entries import CategoryView, Entry
+from budgie.analysis.span import Span
 from budgie.gui.widgets.dashboard_cards import DashboardCard
 from budgie.gui.widgets.menus import ShadowLessQMenu
 
@@ -33,10 +35,23 @@ class CardContext:
         The entries that the filters of the Overview let through.
     view : Optional[CategoryView]
         Names the categories of the open project; ``None`` while no project is open.
+    undated : list[Entry]
+        The entries that every filter *but the dates* lets through: a card that sets one span against another cuts them
+        by span itself (``analysis.compare``).
+    span : Optional[Span]
+        The range of days of the date filter; ``None`` when the ledger has no data to fill it in.
+    data_span : Optional[tuple[date, date]]
+        The first and the last day that the ledger has data for, or ``None``.
+    as_of : date
+        The day that counts as today.
     """
 
     entries: list[Entry]
     view: Optional[CategoryView]
+    undated: list[Entry] = field(default_factory=list)
+    span: Optional[Span] = None
+    data_span: Optional[tuple[date, date]] = None
+    as_of: date = field(default_factory=date.today)
 
 
 class OverviewCard(DashboardCard):

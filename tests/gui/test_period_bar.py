@@ -238,3 +238,35 @@ class TestOnTheExportPage(PeriodCase):
         flush()
         page._refresh_summary()
         self.assertEqual(1, page._extraction.counts.transactions)
+
+
+class TestWhatItIsComparedWith(PeriodCase):
+    def test_all_the_data_has_no_line(self):
+        self.assertTrue(self.bar._hint.isHidden())
+
+    def test_a_month_names_the_month_before(self):
+        self.click(Choice.MONTH)
+        self.assertFalse(self.bar._hint.isHidden())
+        self.assertEqual("Compared with February 2026", self.bar._hint.text())
+
+    def test_a_step_moves_the_line(self):
+        self.click(Choice.MONTH)
+        self.bar._back.click()
+        flush()
+        self.assertEqual("Compared with January 2026", self.bar._hint.text())
+
+    def test_a_month_that_is_not_over_says_how_many_days_are_set_against_each_other(self):
+        self.bar.show_range(date(2026, 3, 1), date(2026, 3, 31), (date(2025, 11, 20), date(2026, 3, 20)),
+                            as_of=date(2026, 3, 12))
+        self.assertEqual("Compared with the first 12 days of February 2026", self.bar._hint.text())
+
+    def test_the_line_goes_when_the_range_is_all_again(self):
+        self.click(Choice.MONTH)
+        self.click(Choice.ALL)
+        self.assertTrue(self.bar._hint.isHidden())
+
+    def test_the_export_page_has_no_comparison_to_show(self):
+        export_bar = self.window._pages["Export"]._panel._period
+        export_bar.show_range(date(2026, 3, 1), date(2026, 3, 31), (date(2025, 11, 20), date(2026, 3, 20)),
+                              as_of=date(2026, 4, 2))
+        self.assertTrue(export_bar._hint.isHidden())

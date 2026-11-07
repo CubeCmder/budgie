@@ -3,7 +3,8 @@ budgie/gui/widgets/period_bar.py
 
 The period part of the filter panel's Date section: chips for the usual periods (a week, a month, a quarter, a year, all
 the data, a custom range) and a stepper that moves to the period before or after. It owns no dates. The panel gives it
-the range that its two date boxes hold, and it answers a click with the days to put there.
+the range that its two date boxes hold, and it answers a click with the days to put there. Under the stepper a muted
+line says what the range is compared with ("Compared with February 2026").
 """
 from __future__ import annotations
 
@@ -13,7 +14,8 @@ from typing import Optional
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
 
-from budgie.gui.logic.period_choice import Choice, DataSpan, choice_of, label, pick, step
+from budgie.gui.app import BudgieApp
+from budgie.gui.logic.period_choice import Choice, DataSpan, choice_of, compared_with, label, pick, step
 from budgie.gui.widgets.chip_strip import ChipStrip
 
 
@@ -25,6 +27,8 @@ class PeriodBar(QWidget):
 
     Parameters
     ----------
+    shows_comparison : bool
+        Whether the line about the comparison is there.
     parent : Optional[QWidget]
         The owner.
     """
@@ -32,7 +36,7 @@ class PeriodBar(QWidget):
     picked = pyqtSignal(object, object)          # first and last day (dates)
     customRequested = pyqtSignal()
 
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, shows_comparison: bool = True, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._range: Optional[tuple[date, date]] = None
         self._data_span: DataSpan = None
@@ -72,6 +76,15 @@ class PeriodBar(QWidget):
         row.addWidget(self._forward)
         column.addLayout(row)
 
+        self._hint = QLabel()
+        self._hint.setAlignment(Qt.AlignCenter)
+        self._hint.setWordWrap(True)
+        self._hint.setStyleSheet(f"color: {BudgieApp.instance().palette.text_muted};"
+                                 f" font-size: {BudgieApp.instance().typo.size_sm}pt;")
+        self._hint.hide()
+        self._shows_comparison = shows_comparison
+        column.addWidget(self._hint)
+
     @staticmethod
     def _stepper(text: str, tip: str) -> QToolButton:
         button = QToolButton()
@@ -81,7 +94,8 @@ class PeriodBar(QWidget):
         button.setCursor(Qt.PointingHandCursor)
         return button
 
-    def show_range(self, first: date, last: date, data_span: DataSpan, *, keep_custom: bool = False) -> None:
+    def show_range(self, first: date, last: date, data_span: DataSpan, *, keep_custom: bool = False,
+                   as_of: Optional[date] = None) -> None:
         """Show which chip names the range and what the stepper does. Nothing is reported.
 
         Parameters
@@ -93,6 +107,8 @@ class PeriodBar(QWidget):
         keep_custom : bool
             Whether a click on "Custom" still holds (the person is typing dates). By default a range that another part
             of the panel set is named by what it is.
+        as_of : Optional[date]
+            The day that counts as today, for the line about the comparison; today when left out.
         """
         self._range, self._data_span = (first, last), data_span
         if not keep_custom:
@@ -103,6 +119,9 @@ class PeriodBar(QWidget):
         self._label.setText(label(first, last, choice_of(first, last, data_span)))
         self._back.setEnabled(step(first, last, -1, data_span) is not None)
         self._forward.setEnabled(step(first, last, +1, data_span) is not None)
+        against = compared_with(first, last, data_span, as_of or date.today()) if self._shows_comparison else None
+        self._hint.setText(f"Compared with {against}" if against else "")
+        self._hint.setVisible(against is not None)
 
     def checked(self) -> Choice:
         """The chip that is on."""

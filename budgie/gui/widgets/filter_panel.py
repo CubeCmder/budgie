@@ -269,6 +269,9 @@ class FilterPanel(QFrame):
     #: Whether an account that holds no transaction is listed (a filter has nothing to filter in it; an export may
     #: still want to copy it).
     KEEP_EMPTY_ACCOUNTS = False
+    #: Whether the date section says what the range is compared with ("Compared with February 2026"). The page of a
+    #: panel that has no comparison to show (the Export page) sets it to false.
+    SHOWS_COMPARISON = True
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -320,7 +323,7 @@ class FilterPanel(QFrame):
         # Date range
         section("Date")
         # The chips and the stepper name the range of the two boxes below and move it; the boxes stay the truth
-        self._period = PeriodBar()
+        self._period = PeriodBar(self.SHOWS_COMPARISON)
         self._period.picked.connect(self._period_picked)
         self._period.customRequested.connect(lambda: self._date_from.setFocus())
         layout.addWidget(self._period)

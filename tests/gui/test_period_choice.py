@@ -2,7 +2,7 @@
 from datetime import date
 from unittest import TestCase
 
-from budgie.gui.logic.period_choice import Choice, choice_of, label, pick, step
+from budgie.gui.logic.period_choice import Choice, choice_of, compared_with, label, pick, step
 
 
 def d(month, day, year=2026):
@@ -114,3 +114,41 @@ class TestLabel(TestCase):
 
     def test_a_broken_range(self):
         self.assertEqual("No days", label(d(3, 2), d(3, 1), Choice.CUSTOM))
+
+
+class TestComparedWith(TestCase):
+    """What a range is compared with, in words. The data runs from 2025-11-20 to 2026-03-20."""
+
+    def test_a_month_that_is_over_is_compared_with_the_whole_month_before(self):
+        self.assertEqual("February 2026", compared_with(d(3, 1), d(3, 31), DATA, d(4, 12)))
+
+    def test_a_month_that_is_not_over_is_compared_with_the_same_days_of_the_month_before(self):
+        self.assertEqual("the first 12 days of February 2026", compared_with(d(3, 1), d(3, 31), DATA, d(3, 12)))
+
+    def test_one_day_in_is_the_first_day(self):
+        self.assertEqual("the first day of February 2026", compared_with(d(3, 1), d(3, 31), DATA, d(3, 1)))
+
+    def test_a_month_longer_than_the_one_before_is_compared_with_all_of_it(self):
+        self.assertEqual("February 2026", compared_with(d(3, 1), d(3, 31), DATA, d(3, 30)))
+
+    def test_a_quarter_and_a_year_are_named(self):
+        self.assertEqual("Q4 2025", compared_with(d(1, 1), d(3, 31), DATA, d(4, 12)))
+        self.assertEqual("2025", compared_with(d(1, 1), d(12, 31), DATA, date(2027, 1, 5)))
+        self.assertEqual("the first 71 days of Q4 2025", compared_with(d(1, 1), d(3, 31), DATA, d(3, 12)))
+
+    def test_a_week_is_named_by_its_days(self):
+        self.assertEqual("the week of Mar 9 – 15, 2026", compared_with(d(3, 16), d(3, 22), DATA, d(4, 1)))
+        self.assertEqual("the first 4 days of Mar 9 – 15, 2026", compared_with(d(3, 16), d(3, 22), DATA, d(3, 19)))
+
+    def test_a_free_range_is_compared_with_the_days_of_its_own_length_before(self):
+        self.assertEqual("Feb 21 – Mar 4, 2026", compared_with(d(3, 5), d(3, 16), DATA, d(5, 1)))
+
+    def test_a_free_range_that_is_not_over_is_compared_with_the_same_days_of_the_range_before(self):
+        self.assertEqual("Feb 21 – 24, 2026", compared_with(d(3, 5), d(3, 16), DATA, d(3, 8)))
+
+    def test_the_whole_data_is_compared_with_nothing(self):
+        self.assertIsNone(compared_with(*DATA, DATA, d(5, 1)))
+
+    def test_a_range_that_has_not_begun_or_is_empty_is_compared_with_nothing(self):
+        self.assertIsNone(compared_with(d(3, 1), d(3, 31), DATA, d(2, 20)))
+        self.assertIsNone(compared_with(d(3, 10), d(3, 1), DATA, d(5, 1)))

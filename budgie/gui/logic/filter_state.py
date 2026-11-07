@@ -6,17 +6,19 @@ and the panel only has to fill a ``FilterState``.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from typing import Optional
 
 from budgie.ledger.ids import GroupId
 
-from budgie.analysis.entries import Status
+from budgie.analysis.entries import Entry, Status
 from budgie.analysis.scope import (
     AmountBetween, Criterion, DateRange, HasStatus, InAccounts, InCategories, InGroups, Scope, TextContains,
 )
+from budgie.analysis.span import Span
 
 
 @dataclass
@@ -84,3 +86,19 @@ def scope_of(state: FilterState) -> Scope:
     if state.groups is not None or not state.ungrouped:
         criteria.append(InGroups(state.groups, state.ungrouped))
     return Scope(tuple(criteria))
+
+
+def undated_scope(state: FilterState) -> Scope:
+    """The scope of a filter with its dates left out: what a comparison of two spans cuts by span itself."""
+    return scope_of(replace(state, date_from=None, date_to=None))
+
+
+def data_span(entries: Iterable[Entry]) -> Optional[tuple[date, date]]:
+    """The first and the last day (UTC) that the entries have; ``None`` when there are none."""
+    days = [entry.txn.date.date() for entry in entries]
+    return (min(days), max(days)) if days else None
+
+
+def span_of(state: FilterState, data: Optional[tuple[date, date]]) -> Optional[Span]:
+    """The closed range of days that the dates of a filter stand for; an open end is filled in from ``data``."""
+    return DateRange(state.date_from, state.date_to).resolve(data)

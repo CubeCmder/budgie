@@ -23,6 +23,7 @@ class ExportFilterPanel(FilterPanel):
 
     SHARED = False
     KEEP_EMPTY_ACCOUNTS = True
+    SHOWS_COMPARISON = False
 
     def _add_sections(self, layout: QVBoxLayout, section: Callable[[str], None]) -> None:
         """Add the "Include" boxes below the categories (see ``FilterPanel._add_sections``)."""
