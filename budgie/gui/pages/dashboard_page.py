@@ -37,6 +37,7 @@ from budgie.gui.widgets.view_tabs import ViewTabs
 from budgie.gui.widgets.layouts import side_panel_layout
 from budgie.gui.logic.filter_state import data_span, scope_of, span_of, undated_scope
 from budgie.gui.logic.money import fmt_money
+from budgie.gui.logic.stat_changes import stat_changes
 from budgie.analysis.entries import CategoryView, Entry, build_entries
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.filter_panel import FilterPanel
@@ -207,9 +208,9 @@ class DashboardPage(ReloadingPage):
         self._visible = scope_of(state).select(self._all_rows)
         self._set_line.set_entries(self._visible, len(self._all_rows))
         self._update_subtitle()
-        self._update_stats()
         context = CardContext(self._visible, self._view, undated_scope(state).select(self._all_rows),
                               span_of(state, self._data_span), self._data_span, date.today())
+        self._update_stats(context)
         for card in self._cards:
             card.refresh(context)
 
@@ -230,7 +231,8 @@ class DashboardPage(ReloadingPage):
         """
         self._panel.focus_group(group_id)
 
-    def _update_stats(self) -> None:
+    def _update_stats(self, context: CardContext) -> None:
+        """Write the figures of the stat cards, and how each moved against the span before when the range allows it."""
         totals = measures.flow_totals(self._visible)
         sums, counts = totals.sums, totals.counts
         accounts = {r.account.id for r in self._visible}
@@ -252,6 +254,11 @@ class DashboardPage(ReloadingPage):
             fmt_money(totals.net, signed=True),
             f"income − expenses · {len(accounts)} {plural}",
         )
+
+        found = stat_changes(context.undated, context.span, context.data_span, context.as_of)
+        against = found.against if found else ""
+        for name, card in (("Income", self._stat_income), ("Expenses", self._stat_expenses), ("Net", self._stat_net)):
+            card.set_change(found.rows[name] if found else None, against)
 
     # =========================================================================
     # Actions

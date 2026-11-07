@@ -1,9 +1,9 @@
 """
 budgie/gui/widgets/overview_cards.py
 
-The cards of the Overview grid, each one an ``OverviewCard``: the figures against the span before, the cash flow over
-time, the ranking of the expense categories, the latest transactions and the health of the categorization.
-``build_cards`` makes them in the order the page shows them.
+The cards of the Overview grid, each one an ``OverviewCard``: the cash flow over time, the ranking of the expense
+categories, the latest transactions and the health of the categorization. ``build_cards`` makes them in the order the
+page shows them.
 """
 from __future__ import annotations
 
@@ -11,105 +11,15 @@ from datetime import date
 from heapq import nlargest
 
 from PyQt5.QtCore import Qt, pyqtSlot
-from PyQt5.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import QHBoxLayout, QLabel, QPushButton
 
 from budgie.analysis import measures
-from budgie.analysis.compare import compare
 from budgie.analysis.entries import Entry
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic import dashboard_data as data
-from budgie.gui.logic.compare_card import CompareRow, Tone, compare_rows, nothing_to_compare
-from budgie.gui.logic.period_choice import compared_with
 from budgie.gui.widgets.category_pie import CategoryPieCard
 from budgie.gui.widgets.dashboard_charts import GroupedBarChart, HealthBars, RankedBarList, RecentList
 from budgie.gui.widgets.overview_card import CardContext, OverviewCard, choice_menu
-
-
-class _Tile(QWidget):
-    """One figure of the comparison: its name, its value, the change and the value before."""
-
-    def __init__(self, name: str) -> None:
-        super().__init__()
-        app = BudgieApp.instance()
-        self._palette, self._typo = app.palette, app.typo
-        column = QVBoxLayout(self)
-        column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(3)
-        p, t = self._palette, self._typo
-        self._name = self._label(name.upper(), p.text_hint, t.size_xs, t.weight_bold, "letter-spacing: 1.4px;")
-        self._now = self._label("—", p.text_primary, t.size_h1 + 4, t.weight_bold)
-        self._change = self._label("", p.text_muted, t.size_md, t.weight_semibold)
-        self._before = self._label("", p.text_muted, t.size_sm, t.weight_normal)
-        for label in (self._name, self._now, self._change, self._before):
-            column.addWidget(label)
-        column.addStretch()
-
-    @staticmethod
-    def _label(text: str, color: str, size: float, weight: int, extra: str = "") -> QLabel:
-        label = QLabel(text)
-        label.setStyleSheet(f"color: {color}; font-size: {size}pt; font-weight: {weight}; border: none; {extra}")
-        return label
-
-    def show_row(self, row: CompareRow) -> None:
-        """Write a row: the change is green for good news, coral for bad, muted when nothing moved."""
-        p, t = self._palette, self._typo
-        color = {Tone.GOOD: p.income, Tone.BAD: p.expense, Tone.NEUTRAL: p.text_muted}[row.tone]
-        self._name.setText(row.name.upper())
-        self._now.setText(row.now)
-        self._change.setText(f"{row.arrow} {row.change}".strip())
-        self._change.setStyleSheet(f"color: {color}; font-size: {t.size_md}pt; font-weight: {t.weight_semibold};"
-                                   f" border: none;")
-        self._before.setText(row.before)
-
-
-class CompareCard(OverviewCard):
-    """Income, expenses and net for the date range of the filter, each with its change against the span before.
-
-    A part of a period that is not over is set against the same part of the one before (12 days of March against 12 days
-    of February). The title says what it is set against ("Compared with February 2026"). Where there is nothing to
-    compare, a sentence says why instead of the figures.
-    """
-
-    columns = 2
-    _NAMES = ("Income", "Expenses", "Net")
-    _TITLE = "Compared with before"
-
-    def __init__(self) -> None:
-        super().__init__(self._TITLE)
-        app = BudgieApp.instance()
-        muted = f"color: {app.palette.text_muted}; font-size: {app.typo.size_sm}pt; border: none;"
-        self._message = QLabel("")
-        self._message.setStyleSheet(muted)
-        self._message.setWordWrap(True)
-        self.body.addWidget(self._message)
-
-        self._tiles = [_Tile(name) for name in self._NAMES]
-        self._strip = QWidget()
-        row = QHBoxLayout(self._strip)
-        row.setContentsMargins(0, 4, 0, 0)
-        row.setSpacing(24)
-        for tile in self._tiles:
-            row.addWidget(tile, stretch=1)
-        self.body.addWidget(self._strip)
-
-    def refresh(self, context: CardContext) -> None:
-        """Compare the span of the filter with the one before it, or say why that cannot be done."""
-        why = nothing_to_compare(context.span, context.data_span, context.as_of)
-        comparison = None
-        if why is None and context.span is not None:
-            comparison = compare(context.undated, context.span, context.as_of)
-        if comparison is None or context.span is None:
-            self.set_title(self._TITLE)
-            self._strip.hide()
-            self._message.setText(why or "There are no transactions to compare.")
-            self._message.show()
-            return
-        before = compared_with(context.span.first, context.span.last, context.data_span, context.as_of)
-        self.set_title(f"Compared with {before}" if before else self._TITLE)
-        self._message.hide()
-        for tile, row in zip(self._tiles, compare_rows(comparison)):
-            tile.show_row(row)
-        self._strip.show()
 
 
 class CashFlowCard(OverviewCard):
@@ -249,7 +159,7 @@ def build_cards() -> list[OverviewCard]:
     list[OverviewCard]
         One new card of each kind, in the order the grid shows them.
     """
-    return [CompareCard(), CashFlowCard(), CategoryPieCard(), TopExpensesCard(), RecentCard(), HealthCard()]
+    return [CashFlowCard(), CategoryPieCard(), TopExpensesCard(), RecentCard(), HealthCard()]
 
 
-__all__ = ["CashFlowCard", "CompareCard", "HealthCard", "RecentCard", "TopExpensesCard", "build_cards"]
+__all__ = ["CashFlowCard", "HealthCard", "RecentCard", "TopExpensesCard", "build_cards"]

@@ -6,6 +6,8 @@ The frames of the Overview: a stat card (one number with its context) and the ca
 from __future__ import annotations
 
 
+from typing import Optional
+
 from PyQt5.QtWidgets import (
     QWidget,
     QFrame,
@@ -19,11 +21,12 @@ from PyQt5.QtCore import (
 )
 
 from budgie.gui.app import BudgieApp
+from budgie.gui.logic.stat_changes import StatChange, Tone
 from budgie.gui.widgets.transparent import make_transparent
 
 
 class StatCard(QFrame):
-    """One headline number (Income / Expenses / Savings / Net) with context."""
+    """One headline number (Income / Expenses / Savings / Net) with how it moved, and context."""
 
     def __init__(self, label: str, color: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -49,16 +52,43 @@ class StatCard(QFrame):
         )
         layout.addWidget(self._value)
 
+        self._change = QLabel("")           # how the figure moved against the span before; hidden when there is none
+        self._change.hide()
+        layout.addWidget(self._change)
+
         self._context = QLabel("")
         self._context.setStyleSheet(
             f"color: {p.text_muted}; font-size: {t.size_sm}pt; border: none;"
         )
         layout.addWidget(self._context)
+        layout.addStretch()                 # cards of a row are as tall as the tallest; the text stays at the top
 
     def set_value(self, value: str, context: str) -> None:
         """Update the headline number and the muted context line below it."""
         self._value.setText(value)
         self._context.setText(context)
+
+    def set_change(self, change: Optional[StatChange], against: str = "") -> None:
+        """Show how the figure moved: ``▲ +$100 · +10%``, green for good news, coral for bad, muted for no change.
+
+        Parameters
+        ----------
+        change : Optional[StatChange]
+            The change; ``None`` hides the line (nothing to compare with).
+        against : str
+            What the figure is compared with ("February 2026"), for the tooltip: "was $1,000 in February 2026".
+        """
+        if change is None:
+            self._change.hide()
+            return
+        app = BudgieApp.instance()
+        p, t = app.palette, app.typo
+        color = {Tone.GOOD: p.income, Tone.BAD: p.expense, Tone.NEUTRAL: p.text_muted}[change.tone]
+        self._change.setText(f"{change.arrow} {change.change}".strip())
+        self._change.setToolTip(f"{change.before} in {against}")
+        self._change.setStyleSheet(f"color: {color}; font-size: {t.size_sm}pt; font-weight: {t.weight_semibold};"
+                                   f" border: none;")
+        self._change.show()
 
 
 class DashboardCard(QFrame):
