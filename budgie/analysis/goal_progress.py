@@ -36,7 +36,7 @@ from budgie.analysis.entries import CategoryView, Entry
 from budgie.analysis.measures import flow_amount
 from budgie.analysis.span import Span
 from budgie.ledger.goals import goal_order, limiting_goals
-from budgie.ledger.ids import CategoryId
+from budgie.ledger.ids import CategoryId, GoalId
 from budgie.ledger.records.categories import CategoryLevel, CategoryType
 from budgie.ledger.records.goals import GoalRecord, GoalUnit
 from budgie.ledger.state import LedgerState
@@ -333,13 +333,31 @@ def goals_progress(state: LedgerState, everything: Iterable[Entry], viewed: Iter
     return sorted(found, key=order)
 
 
-def budget_progress(state: LedgerState, everything: Iterable[Entry], viewed: Iterable[Entry], span: Span,
-                    as_of: date) -> list[GoalProgress]:
-    """Measure the caps that start a budget: the goals on expense categories that no goal above holds down.
+@dataclass(frozen=True)
+class BudgetNode:
+    """A budget and the budgets inside it.
 
-    A budget for Food holds Groceries and Coffee to at most its amount, so the goals below it are parts of the same
-    budget and are left out; a goal on a category with no goal above it starts one. Targets (income, savings) and
-    goals on groups are not part of a budget.
+    Attributes
+    ----------
+    progress : GoalProgress
+        The cap, measured over the span.
+    children : tuple[BudgetNode, ...]
+        The caps whose nearest goal above is this one, by the path of their category. A cap may skip a level: a goal on
+        Coffee with none on Food hangs directly under a goal on all expenses.
+    """
+
+    progress: GoalProgress
+    children: tuple["BudgetNode", ...] = ()
+
+
+def budget_tree(state: LedgerState, everything: Iterable[Entry], viewed: Iterable[Entry], span: Span,
+                as_of: date) -> list[BudgetNode]:
+    """Measure the caps of the ledger as a tree, each below the nearest goal that holds it down.
+
+    A budget for Food holds Groceries and Coffee to at most its amount, so their goals are budgets inside it; a goal on
+    a category with no goal above it starts a tree. Targets (income, savings) and goals on groups are not budgets.
+    Every goal is measured as ``goal_progress`` measures it, so the allowance of a goal below is scaled to the span and
+    already lowered by the goals above.
 
     Parameters
     ----------
@@ -354,21 +372,32 @@ def budget_progress(state: LedgerState, everything: Iterable[Entry], viewed: Ite
 
     Returns
     -------
-    list[GoalProgress]
-        One for each such goal, by the path of its category (``goals_progress`` order).
+    list[BudgetNode]
+        The goals with no goal above, by the path of their category (``goals_progress`` order), each with the goals
+        below it in the same order.
     """
     pool, seen = list(everything), list(viewed)
     view = CategoryView(state)
-    found = [p for goal in state.goals.values()
-             if goal.category_id is not None and not limiting_goals(state, goal)
-             and (p := goal_progress(state, goal, pool, seen, span, as_of, view)) and p.kind is GoalKind.CAP]
+    measured: dict[GoalId, GoalProgress] = {}
+    for goal in state.goals.values():
+        if goal.category_id is not None and (p := goal_progress(state, goal, pool, seen, span, as_of, view)) \
+                and p.kind is GoalKind.CAP:
+            measured[goal.id] = p
+
+    below: dict[Optional[GoalId], list[GoalProgress]] = {}
+    for p in measured.values():
+        parent = next((above.id for above in limiting_goals(state, p.goal) if above.id in measured), None)
+        below.setdefault(parent, []).append(p)
 
     def order(p: GoalProgress) -> tuple[str, tuple[int, str]]:
         assert p.goal.category_id is not None                   # chosen above
         return " > ".join(view.path(p.goal.category_id)).lower(), goal_order(p.goal)
 
-    return sorted(found, key=order)
+    def build(parent: Optional[GoalId]) -> list[BudgetNode]:
+        return [BudgetNode(p, tuple(build(p.goal.id))) for p in sorted(below.get(parent, ()), key=order)]
+
+    return build(None)
 
 
-__all__ = ["Allowance", "GoalKind", "GoalProgress", "MIN_ELAPSED", "Standing", "allowance", "budget_progress",
-           "goal_progress", "goals_progress", "kind_of", "typical_cap"]
+__all__ = ["Allowance", "BudgetNode", "GoalKind", "GoalProgress", "MIN_ELAPSED", "Standing", "allowance",
+           "budget_tree", "goal_progress", "goals_progress", "kind_of", "typical_cap"]

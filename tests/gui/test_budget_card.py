@@ -35,13 +35,14 @@ class BudgetCase(TestCase):
         self.income = cat("Income", CategoryLevel.One)
         self.food = cat("Food", CategoryLevel.Two, self.expense)
         self.coffee = cat("Coffee", CategoryLevel.Three, self.food)
+        self.groceries = cat("Groceries", CategoryLevel.Three, self.food)
         self.fun = cat("Fun", CategoryLevel.Two, self.expense)
         self.housing = cat("Housing", CategoryLevel.Two, self.expense)
         self.pay = cat("Employment", CategoryLevel.Two, self.income)
         self.mine = AccountRecord(uuid4(), "Mine", AccountType.CHECKING)
         self.theirs = AccountRecord(uuid4(), "Theirs", AccountType.CHECKING)
         self.state = (LedgerState().with_accounts([self.mine, self.theirs]).with_categories(
-            [self.expense, self.income, self.food, self.coffee, self.fun, self.housing, self.pay]))
+            [self.expense, self.income, self.food, self.coffee, self.groceries, self.fun, self.housing, self.pay]))
 
     def spend(self, amount, target, day=2, account=None):
         txn = TransactionRecord(uuid4(), (account or self.mine).id, as_utc(datetime(2026, 3, day)), Decimal(-amount), "X")
@@ -164,24 +165,151 @@ class TestTheHousehold(BudgetCase):
 
 
 class TestWhichBudgets(BudgetCase):
-    def test_a_goal_below_a_budget_is_part_of_it(self):
+    def test_a_goal_below_a_budget_is_a_row_inside_it(self):
         self.goal(self.food, 500)
         self.goal(self.coffee, 50)
-        self.assertEqual(["Food"], [r.name for r in self.rows()])
+        food, = self.rows()
+        self.assertEqual("Food", food.name)
+        self.assertEqual(["Coffee"], [r.name for r in food.children])
 
     def test_a_subcategory_with_a_goal_of_its_own_is_named_by_its_path(self):
         self.goal(self.coffee, 50)
         self.assertEqual(["Food › Coffee"], [r.name for r in self.rows()])
 
-    def test_a_budget_for_all_expenses_is_named_so(self):
-        self.goal(self.expense, 2000)
-        self.goal(self.food, 500)
-        self.assertEqual(["All expenses"], [r.name for r in self.rows()])
-
     def test_income_is_not_a_budget(self):
         self.goal(self.pay, 3000)
         self.assertEqual([], self.rows())
 
+
+class TestTheTotal(BudgetCase):
+    """A budget for all expenses stands apart above the rest, so rows nest one level at most."""
+
+    def test_a_budget_for_all_expenses_comes_first_and_holds_no_rows(self):
+        self.goal(self.expense, 2000)
+        self.goal(self.food, 500)
+        total, food = self.rows()
+        self.assertEqual(("All expenses", True, ()), (total.name, total.total, total.children))
+        self.assertEqual(("Food", False), (food.name, food.total))
+
+    def test_the_rows_it_holds_nest_one_level_at_most(self):
+        self.goal(self.expense, 2000)
+        self.goal(self.food, 500)
+        self.goal(self.coffee, 50)
+        found = self.rows()
+        self.assertEqual(["All expenses", "Food"], [r.name for r in found])
+        self.assertEqual(["Coffee"], [r.name for r in found[1].children])
+
+    def test_a_level_that_is_skipped_is_named_by_its_path(self):
+        self.goal(self.expense, 2000)
+        self.goal(self.coffee, 50)                                  # no goal on Food
+        self.assertEqual(["All expenses", "Food › Coffee"], [r.name for r in self.rows()])
+
+    def test_it_says_nothing_about_the_rows_it_holds(self):
+        self.spend(110, self.coffee)
+        self.goal(self.expense, 2000)
+        self.goal(self.coffee, 60)
+        total, coffee = self.rows()
+        self.assertEqual(Tone.BAD, coffee.tone)
+        self.assertEqual(("", Tone.NEUTRAL), (total.note, total.note_tone))
+
+    def test_a_row_without_a_total_is_not_marked_as_one(self):
+        self.goal(self.food, 500)
+        self.assertFalse(self.row().total)
+
+
+class TestRowsInside(BudgetCase):
+    def test_a_row_inside_knows_its_category_and_what_a_click_sends(self):
+        self.goal(self.food, 500)
+        self.goal(self.coffee, 50)
+        food = self.row()
+        coffee, = food.children
+        self.assertEqual((self.food.id, self.coffee.id), (food.id, coffee.id))
+        self.assertEqual(frozenset({("sub", self.coffee.id)}), coffee.keys)
+        self.assertEqual((), coffee.children)
+
+    def test_a_row_inside_is_measured_like_a_budget(self):
+        self.spend(40, self.coffee)
+        self.goal(self.food, 500)
+        self.goal(self.coffee, 50)
+        coffee, = self.row().children
+        self.assertEqual(("$10 left", "$40 of $50"), (coffee.left, coffee.detail.split(" · ")[0]))
+        self.assertAlmostEqual(0.8, coffee.used)
+
+    def test_a_goal_that_a_goal_above_holds_lower_says_so(self):
+        self.spend(10, self.coffee)
+        self.goal(self.food, 300)
+        self.goal(self.coffee, 100, per=GoalUnit.WEEK)              # 443 dollars in March, held to 300
+        food = self.row()
+        coffee, = food.children
+        self.assertEqual("$10 of $300 · held by Food", coffee.detail)
+        self.assertEqual("$10 of $300", food.detail)
+
+    def test_a_goal_that_nothing_holds_lower_does_not(self):
+        self.goal(self.food, 300)
+        self.goal(self.coffee, 50)
+        coffee, = self.row().children
+        self.assertNotIn("held", coffee.detail)
+
+    def test_the_total_can_hold_a_goal_lower(self):
+        self.goal(self.expense, 2000)
+        self.goal(self.food, 3000)
+        food = self.rows()[1]
+        self.assertEqual("$0 of $2,000 · held by All expenses", food.detail)
+
+    def test_the_order_is_asked_for_inside_every_budget(self):
+        self.goal(self.food, 1000)
+        self.goal(self.groceries, 400)
+        self.goal(self.coffee, 100)
+        self.spend(380, self.groceries)                             # 95%
+        self.spend(10, self.coffee)                                 # 10%
+        self.assertEqual(["Groceries", "Coffee"], [r.name for r in self.row(order=Order.MOST_USED).children])
+        self.assertEqual(["Coffee", "Groceries"], [r.name for r in self.row(order=Order.CATEGORY).children])
+
+
+class TestWhatIsWrongInside(BudgetCase):
+    """A row that is closed says in its figures what is wrong in the rows under it."""
+
+    def setUp(self):
+        super().setUp()
+        self.goal(self.food, 500)
+
+    def test_nothing_wrong_says_nothing(self):
+        self.spend(10, self.coffee)
+        self.goal(self.coffee, 50)
+        self.assertEqual(("", Tone.NEUTRAL), (self.row().note, self.row().note_tone))
+
+    def test_a_row_that_is_passed_is_named(self):
+        self.spend(110, self.coffee)
+        self.goal(self.coffee, 60)
+        food = self.row()
+        self.assertEqual(("Coffee over", Tone.BAD), (food.note, food.note_tone))
+        self.assertEqual(Tone.GOOD, food.tone)                      # the row keeps its own colour
+
+    def test_a_row_at_risk_is_named(self):
+        self.spend(60, self.coffee)                                 # 60 in 16 of 31 days is about 116 for the month
+        self.goal(self.coffee, 100)
+        food = self.row()
+        self.assertEqual(("Coffee at risk", Tone.WARN), (food.note, food.note_tone))
+
+    def test_a_row_that_is_passed_comes_before_one_that_is_at_risk(self):
+        self.spend(60, self.coffee)                                 # at risk, and first by path
+        self.goal(self.coffee, 100)
+        self.spend(450, self.groceries)
+        self.goal(self.groceries, 400)                              # over
+        food = self.row(order=Order.CATEGORY)                       # by use, the one that is over comes first anyway
+        self.assertEqual(("Groceries over +1", Tone.BAD), (food.note, food.note_tone))
+
+    def test_more_than_one_are_counted_and_the_first_by_the_order_is_named(self):
+        self.spend(110, self.coffee)
+        self.goal(self.coffee, 60)
+        self.spend(150, self.groceries)
+        self.goal(self.groceries, 100)
+        self.assertEqual("Coffee over +1", self.row().note)
+
+    def test_a_budget_with_no_rows_inside_has_no_note(self):
+        self.spend(600, self.food)
+        self.assertEqual("", self.row().note)
+        self.assertEqual(Tone.BAD, self.row().tone)
 
 class TestWhatAClickShows(BudgetCase):
     def test_the_filter_keys_follow_the_level_of_the_category(self):

@@ -2,17 +2,17 @@
 budgie/gui/widgets/budget_list.py
 
 The rows of the "Budget" card: for each budget its name, a bar that fills as the allowance is used up with a marker where
-an even pace would stand, what is left, and under them the figures. A row can be clicked to show the transactions of its
-category.
+an even pace would stand, what is left, and under them the figures. A budget that holds others has a chevron that opens
+them under it; a click anywhere else on a row shows the transactions of its category.
 """
 from __future__ import annotations
 
 from functools import partial
 from typing import Optional
 
-from PyQt5.QtCore import QRectF, Qt, pyqtSignal
+from PyQt5.QtCore import QRectF, QSize, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPaintEvent
-from PyQt5.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic.budget_card import BudgetRow
@@ -20,9 +20,14 @@ from budgie.gui.widgets.dashboard_charts import ClickableRow
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.tone import tone_color
 from budgie.gui.widgets.transparent import make_transparent
+from budgie.ledger.ids import CategoryId
 
 _BAR = 8            # the height of the bar
 _MARKER_OVERHANG = 2  # how far the pace marker stands out above and below the bar
+_NAME = 190         # the width of the cell that holds the indent, the chevron and the name, so every bar starts alike
+_CHEVRON = 20       # the size of the chevron button, or the room kept for it
+_INDENT = 18        # how far a row inside a budget steps in
+_GAP = 4            # between the chevron and the name
 
 
 class BudgetBar(QWidget):
@@ -85,16 +90,22 @@ class BudgetBar(QWidget):
 class BudgetList(QWidget):
     """The rows of the card.
 
+    Rows start closed. The list remembers which are open (by category) across new rows, so a change of the filter or an
+    edit does not fold them; opening or closing one draws the rows it already has, with no new measure. A total (the
+    budget for all expenses) is drawn first with a rule under it.
+
     Signals
     -------
     rowClicked : pyqtSignal(object)
-        A row was clicked; the argument is the ``frozenset`` of filter keys of its category.
+        A row was clicked; the argument is the ``frozenset`` of filter keys of its category. The chevron does not send it.
     """
 
     rowClicked = pyqtSignal(object)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
+        self._rows: list[BudgetRow] = []
+        self._open: set[CategoryId] = set()
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(10)
@@ -105,47 +116,112 @@ class BudgetList(QWidget):
         Parameters
         ----------
         rows : list[BudgetRow]
-            The budgets to show, in order.
+            The budgets to show, in order; a row with ``children`` can be opened.
         """
+        self._rows = rows
+        self._draw()
+
+    def _toggle(self, category_id: CategoryId) -> None:
+        """Open a closed row or close an open one."""
+        self._open ^= {category_id}
+        self._draw()
+
+    def _draw(self) -> None:
         clear_layout(self._layout)
+        for row in self._rows:
+            self._add(row, 0)
+            if row.total:
+                self._layout.addWidget(self._rule())
+        self._layout.addStretch()
+
+    def _rule(self) -> QFrame:
+        """The thin line under a total."""
+        rule = QFrame()
+        rule.setFixedHeight(1)
+        rule.setStyleSheet(f"background: {BudgieApp.instance().palette.border}; border: none;")
+        return rule
+
+    def _add(self, row: BudgetRow, depth: int) -> None:
+        """Add the row, then the rows inside it when it is open."""
         app = BudgieApp.instance()
         p, t = app.palette, app.typo
-        label_font = QFont(self.font())
-        label_font.setPointSizeF(float(t.size_body))
-        for row in rows:
-            color = tone_color(row.tone)
-            box = ClickableRow()
-            make_transparent(box)
-            box.setCursor(Qt.CursorShape.PointingHandCursor)
-            box.setToolTip("Show these transactions")
-            box.clicked.connect(partial(self.rowClicked.emit, row.keys))
-            column = QVBoxLayout(box)
-            column.setContentsMargins(0, 0, 0, 0)
-            column.setSpacing(2)
+        color = tone_color(row.tone)
+        is_open = row.id in self._open
 
-            line = QHBoxLayout()
-            line.setSpacing(10)
-            name = QLabel(QFontMetrics(label_font).elidedText(row.name, Qt.TextElideMode.ElideRight, 150))
-            name.setToolTip(row.name)
-            name.setFixedWidth(150)
-            name.setStyleSheet(f"color: {p.text_primary}; font-size: {t.size_body}pt; border: none;")
-            line.addWidget(name)
-            bar = BudgetBar(color)
-            bar.set_values(row.used, row.household, row.pace)
-            line.addWidget(bar, stretch=1)
-            left = QLabel(row.left)
-            left.setFixedWidth(84)
-            left.setAlignment(Qt.Alignment(Qt.AlignmentFlag.AlignRight) | Qt.AlignmentFlag.AlignVCenter)
-            left.setStyleSheet(f"color: {color}; font-size: {t.size_body}pt; font-weight: {t.weight_semibold};"
-                               " border: none;")
-            line.addWidget(left)
-            column.addLayout(line)
+        box = ClickableRow()
+        make_transparent(box)
+        box.setCursor(Qt.CursorShape.PointingHandCursor)
+        box.setToolTip("Show these transactions")
+        box.clicked.connect(partial(self.rowClicked.emit, row.keys))
+        column = QVBoxLayout(box)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(2)
 
-            detail = QLabel(row.detail)
-            detail.setStyleSheet(f"color: {p.text_muted}; font-size: {t.size_sm}pt; border: none;")
-            column.addWidget(detail)
-            self._layout.addWidget(box)
-        self._layout.addStretch()
+        line = QHBoxLayout()
+        line.setSpacing(10)
+        cell = QWidget()                                    # the indent, the chevron and the name in a cell of one width
+        make_transparent(cell)
+        cell.setFixedWidth(_NAME)
+        head = QHBoxLayout(cell)
+        head.setContentsMargins(depth * _INDENT, 0, 0, 0)
+        head.setSpacing(_GAP)
+        if row.children:
+            chevron = QToolButton()
+            chevron.setObjectName("chevron")
+            chevron.setAutoRaise(True)
+            chevron.setFixedSize(_CHEVRON, _CHEVRON)
+            chevron.setCursor(Qt.CursorShape.PointingHandCursor)
+            chevron.setIcon(app.icons.tinted("chevron_down" if is_open else "chevron_right", p.text_muted))
+            chevron.setIconSize(QSize(10, 10))
+            chevron.setToolTip("Hide the budgets inside" if is_open else "Show the budgets inside")
+            chevron.clicked.connect(partial(self._toggle, row.id))      # the button takes the click: the row does not
+            head.addWidget(chevron)
+        else:
+            head.addSpacing(_CHEVRON + _GAP)                # a spacer gets no gap of its own after it
+        name_font = QFont(self.font())
+        name_font.setPointSizeF(float(t.size_body))
+        room = _NAME - depth * _INDENT - _CHEVRON - _GAP
+        name = QLabel(QFontMetrics(name_font).elidedText(row.name, Qt.TextElideMode.ElideRight, room))
+        name.setObjectName("name")
+        name.setToolTip(row.name)
+        name.setStyleSheet(f"color: {p.text_primary}; font-size: {t.size_body}pt; border: none;")
+        head.addWidget(name, stretch=1)
+        line.addWidget(cell)
+        bar = BudgetBar(color)
+        bar.set_values(row.used, row.household, row.pace)
+        line.addWidget(bar, stretch=1)
+        left = QLabel(row.left)
+        left.setObjectName("left")
+        left.setFixedWidth(84)
+        left.setAlignment(Qt.Alignment(Qt.AlignmentFlag.AlignRight) | Qt.AlignmentFlag.AlignVCenter)
+        left.setStyleSheet(f"color: {color}; font-size: {t.size_body}pt; font-weight: {t.weight_semibold};"
+                           " border: none;")
+        line.addWidget(left)
+        column.addLayout(line)
+
+        figures = QHBoxLayout()
+        figures.setContentsMargins(depth * _INDENT + _CHEVRON + _GAP, 0, 0, 0)       # under the name
+        figures.setSpacing(_GAP)
+        muted = f"color: {p.text_muted}; font-size: {t.size_sm}pt; border: none;"
+        detail = QLabel(row.detail)
+        detail.setObjectName("detail")
+        detail.setStyleSheet(muted)
+        figures.addWidget(detail)
+        if row.note and not is_open:                        # inside a budget that is open the rows say it themselves
+            dot = QLabel("·")
+            dot.setStyleSheet(muted)
+            figures.addWidget(dot)
+            note = QLabel(row.note)
+            note.setObjectName("note")
+            note.setStyleSheet(f"color: {tone_color(row.note_tone)}; font-size: {t.size_sm}pt; border: none;")
+            figures.addWidget(note)
+        figures.addStretch()
+        column.addLayout(figures)
+        self._layout.addWidget(box)
+
+        if is_open:
+            for child in row.children:
+                self._add(child, depth + 1)
 
 
 __all__ = ["BudgetBar", "BudgetList"]

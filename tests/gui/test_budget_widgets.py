@@ -22,8 +22,10 @@ from tests.gui.test_gui_smoke import HAVE_QT, GuiCase
 pytestmark = pytest.mark.integration
 
 if HAVE_QT:
+    from PyQt5.QtCore import QPoint, Qt
     from PyQt5.QtGui import QColor
-    from PyQt5.QtWidgets import QAction, QLabel
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtWidgets import QAction, QFrame, QLabel, QToolButton
 
     from budgie.gui.app import BudgieApp
     from budgie.gui.widgets.budget_list import BudgetBar, BudgetList
@@ -32,17 +34,30 @@ if HAVE_QT:
     from budgie.gui.widgets.overview_cards import BudgetCard
 
 
-def row_of(name="Food", used=0.5, household=0.5, pace=0.25, tone=Tone.GOOD):
-    return BudgetRow(name, used, household, pace, "$250 left", "$250 of $500", frozenset({("cat", name)}), tone)
+def row_of(name="Food", used=0.5, household=0.5, pace=0.25, tone=Tone.GOOD, children=(), note="",
+           note_tone=Tone.NEUTRAL, total=False):
+    return BudgetRow(name, used, household, pace, "$250 left", "$250 of $500", frozenset({("cat", name)}), tone, name,
+                     tuple(children), note, note_tone, total)
 
 
 def rows_of(budget_list):
-    """``(name, left, detail)`` of every row of a list, in order."""
+    """``(name, left, detail)`` of every row drawn in a list, in order."""
     found = []
     for row in budget_list.findChildren(ClickableRow):
-        name, left, detail = row.findChildren(QLabel)
+        name, left, detail = (row.findChild(QLabel, label) for label in ("name", "left", "detail"))
         found.append((name.toolTip(), left.text(), detail.text()))
     return found
+
+
+def chevrons(budget_list):
+    """The buttons that open a row, in order."""
+    return budget_list.findChildren(QToolButton, "chevron")
+
+
+def note_of(budget_list, index):
+    """The note of the row at ``index`` (the text under it that says what is wrong inside), or ``None``."""
+    note = budget_list.findChildren(ClickableRow)[index].findChild(QLabel, "note")
+    return None if note is None else note.text()
 
 
 def checked(widget):
@@ -133,6 +148,146 @@ class TestTheList(GuiCase):
         self.list.findChildren(ClickableRow)[1].clicked.emit()
         self.assertEqual([frozenset({("cat", "Fun")})], got)
 
+    def test_a_long_name_is_cut_and_the_tooltip_keeps_it_whole(self):
+        self.list.set_rows([row_of("A" * 80)])
+        name = self.list.findChild(QLabel, "name")
+        self.assertTrue(name.text().endswith("…"))
+        self.assertEqual("A" * 80, name.toolTip())
+
+
+class TestOpeningRows(GuiCase):
+    """Food holds Coffee, and Fun holds nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self.list = BudgetList()
+        self.addCleanup(self.list.deleteLater)
+        self.rows = [row_of("Food", children=[row_of("Coffee"), row_of("Games")]), row_of("Fun")]
+        self.list.set_rows(self.rows)
+
+    def names(self):
+        return [name for name, _, _ in rows_of(self.list)]
+
+    def test_only_a_row_with_rows_inside_has_a_chevron(self):
+        self.assertEqual(1, len(chevrons(self.list)))
+        self.assertTrue(self.list.findChildren(ClickableRow)[0].isAncestorOf(chevrons(self.list)[0]))
+
+    def test_the_rows_start_closed(self):
+        self.assertEqual(["Food", "Fun"], self.names())
+
+    def test_the_chevron_opens_the_rows_under_their_row_and_closes_them_again(self):
+        chevrons(self.list)[0].click()
+        self.assertEqual(["Food", "Coffee", "Games", "Fun"], self.names())
+        chevrons(self.list)[0].click()
+        self.assertEqual(["Food", "Fun"], self.names())
+
+    def test_the_tip_of_the_chevron_follows_the_state(self):
+        self.assertEqual("Show the budgets inside", chevrons(self.list)[0].toolTip())
+        chevrons(self.list)[0].click()
+        self.assertEqual("Hide the budgets inside", chevrons(self.list)[0].toolTip())
+
+    def test_the_chevron_points_down_while_the_row_is_open(self):
+        app = BudgieApp.instance()
+
+        def picture(name):
+            return app.icons.tinted(name, app.palette.text_muted).pixmap(10, 10).toImage()
+
+        def shown():
+            return chevrons(self.list)[0].icon().pixmap(10, 10).toImage()
+
+        self.assertNotEqual(picture("chevron_right"), picture("chevron_down"))
+        self.assertEqual(picture("chevron_right"), shown())
+        chevrons(self.list)[0].click()
+        self.assertEqual(picture("chevron_down"), shown())
+
+    def test_a_row_stays_open_when_new_rows_come(self):
+        chevrons(self.list)[0].click()
+        self.list.set_rows([row_of("Food", children=[row_of("Coffee")]), row_of("Fun")])
+        self.assertEqual(["Food", "Coffee", "Fun"], self.names())
+
+    def test_a_row_is_opened_by_its_category_not_by_its_place(self):
+        chevrons(self.list)[0].click()
+        self.list.set_rows([row_of("Fun"), self.rows[0]])
+        self.assertEqual(["Fun", "Food", "Coffee", "Games"], self.names())
+
+    def test_a_click_on_the_chevron_opens_the_row_and_does_not_show_transactions(self):
+        shown = []
+        self.list.rowClicked.connect(shown.append)
+        QTest.mouseClick(chevrons(self.list)[0], Qt.LeftButton)
+        self.assertEqual([], shown)
+        self.assertEqual(["Food", "Coffee", "Games", "Fun"], self.names())
+
+    def test_a_click_on_the_name_shows_the_transactions_and_does_not_open_the_row(self):
+        shown = []
+        self.list.rowClicked.connect(shown.append)
+        QTest.mouseClick(self.list.findChildren(QLabel, "name")[0], Qt.LeftButton)
+        self.assertEqual([frozenset({("cat", "Food")})], shown)
+        self.assertEqual(["Food", "Fun"], self.names())
+
+    def test_a_row_inside_steps_in_and_the_bars_still_start_together(self):
+        chevrons(self.list)[0].click()
+        self.list.resize(700, 400)
+        self.list.grab()                                            # lays the rows out
+
+        def at(widget):
+            return widget.mapTo(self.list, QPoint(0, 0)).x()
+
+        names = self.list.findChildren(QLabel, "name")
+        self.assertEqual(18, at(names[1]) - at(names[0]))
+        self.assertEqual(at(names[0]), at(names[3]))                # Fun has no chevron and still lines up with Food
+        self.assertEqual(1, len({at(bar) for bar in self.list.findChildren(BudgetBar)}))
+
+    def test_the_figures_start_under_the_name(self):
+        chevrons(self.list)[0].click()
+        self.list.resize(700, 400)
+        self.list.grab()
+        for name, detail in zip(self.list.findChildren(QLabel, "name"), self.list.findChildren(QLabel, "detail")):
+            self.assertEqual(name.mapTo(self.list, QPoint(0, 0)).x(), detail.mapTo(self.list, QPoint(0, 0)).x())
+
+    def test_the_note_of_a_closed_row_says_what_is_wrong_inside(self):
+        self.list.set_rows([row_of("Food", note="Coffee over", note_tone=Tone.BAD, children=[row_of("Coffee")])])
+        self.assertEqual("Coffee over", note_of(self.list, 0))
+
+    def test_the_note_goes_while_the_row_is_open(self):
+        self.list.set_rows([row_of("Food", note="Coffee over", note_tone=Tone.BAD, children=[row_of("Coffee")])])
+        chevrons(self.list)[0].click()
+        self.assertIsNone(note_of(self.list, 0))
+        chevrons(self.list)[0].click()
+        self.assertEqual("Coffee over", note_of(self.list, 0))
+
+    def test_the_note_takes_the_colour_of_its_tone(self):
+        from budgie.gui.widgets.tone import tone_color
+        self.list.set_rows([row_of("Food", note="Coffee over", note_tone=Tone.BAD, children=[row_of("Coffee")])])
+        self.assertIn(tone_color(Tone.BAD), self.list.findChild(QLabel, "note").styleSheet())
+
+    def test_a_row_with_nothing_wrong_has_no_note(self):
+        self.assertIsNone(note_of(self.list, 0))
+
+
+class TestTheTotalRow(GuiCase):
+    def setUp(self):
+        super().setUp()
+        self.list = BudgetList()
+        self.addCleanup(self.list.deleteLater)
+
+    def rules(self):
+        return [f for f in self.list.findChildren(QFrame) if type(f) is QFrame and f.maximumHeight() == 1]
+
+    def test_a_total_has_a_rule_under_it(self):
+        self.list.set_rows([row_of("All expenses", total=True), row_of("Food")])
+        self.assertEqual(1, len(self.rules()))
+        self.assertEqual(["All expenses", "Food"], [name for name, _, _ in rows_of(self.list)])
+
+    def test_without_a_total_there_is_no_rule(self):
+        self.list.set_rows([row_of("Food"), row_of("Fun")])
+        self.assertEqual([], self.rules())
+
+    def test_the_rule_comes_between_the_total_and_the_rest(self):
+        self.list.set_rows([row_of("All expenses", total=True), row_of("Food")])
+        layout = self.list.layout()
+        kinds = [type(layout.itemAt(i).widget()).__name__ for i in range(layout.count()) if layout.itemAt(i).widget()]
+        self.assertEqual(["ClickableRow", "QFrame", "ClickableRow"], kinds)
+
 
 class TestTheCard(BudgetCase, GuiCase):
     def setUp(self):
@@ -188,6 +343,35 @@ class TestTheCard(BudgetCase, GuiCase):
         self.card._list.findChildren(ClickableRow)[0].clicked.emit()
         self.assertEqual([frozenset({("cat", self.food.id)})], asked)
 
+    def test_a_goal_below_a_budget_is_a_row_that_the_chevron_opens(self):
+        self.goal(self.food, 500)
+        self.goal(self.coffee, 50)
+        self.card.refresh(self.context())
+        self.assertEqual(["Food"], [name for name, _, _ in rows_of(self.card._list)])
+        chevrons(self.card._list)[0].click()
+        self.assertEqual(["Food", "Coffee"], [name for name, _, _ in rows_of(self.card._list)])
+
+    def test_a_row_that_is_open_stays_open_when_the_card_measures_again(self):
+        self.goal(self.food, 500)
+        self.goal(self.coffee, 50)
+        self.card.refresh(self.context())
+        chevrons(self.card._list)[0].click()
+        self.card.refresh(self.context(as_of=date(2026, 3, 20)))
+        self.assertEqual(["Food", "Coffee"], [name for name, _, _ in rows_of(self.card._list)])
+
+    def test_a_closed_row_says_what_is_wrong_inside(self):
+        self.spend(110, self.coffee)
+        self.goal(self.food, 500)
+        self.goal(self.coffee, 60)
+        self.card.refresh(self.context())
+        self.assertEqual("Coffee over", note_of(self.card._list, 0))
+
+    def test_a_total_comes_first_with_the_budgets_it_holds_after_it(self):
+        self.goal(self.expense, 2000)
+        self.goal(self.food, 500)
+        self.card.refresh(self.context())
+        self.assertEqual(["All expenses", "Food"], [name for name, _, _ in rows_of(self.card._list)])
+
 
 class TestTheOptions(BudgetCase, GuiCase):
     def setUp(self):
@@ -216,6 +400,20 @@ class TestTheOptions(BudgetCase, GuiCase):
         self.assertEqual(["Food", "Fun"], self.names())
         pick(self.card, "Most used first")
         self.assertEqual(["Fun", "Food"], self.names())
+
+    def test_the_order_holds_inside_an_open_row_too(self):
+        self.spend(380, self.groceries)
+        self.spend(10, self.coffee)
+        self.goal(self.groceries, 400)                              # inside the Food goal of the setup
+        self.goal(self.coffee, 100)
+        everything = build_entries(self.state)
+        self.context = CardContext([], None, everything, MARCH, None, MID, self.state, everything)
+        self.card.refresh(self.context)
+        chevrons(self.card._list)[0].click()
+        inside = ["Groceries", "Coffee"]
+        self.assertEqual(inside, [n for n in self.names() if n in inside])
+        pick(self.card, "By category")
+        self.assertEqual(inside[::-1], [n for n in self.names() if n in inside])
 
     def test_the_order_stays_when_the_set_changes(self):
         pick(self.card, "By category")
@@ -252,7 +450,14 @@ class TestOnThePage(GuiCase):
         from budgie.ledger.goals import remove_goal
         self.projects.apply(remove_goal(goal.id), "Remove the goal")
         self.assertTrue(self.card._list.isHidden())
-        self.assertIn("No budget yet", self.card._message.text())
+        self.assertIn("No expense budget yet", self.card._message.text())
+
+    def test_a_row_stays_open_when_the_filters_change(self):
+        self.projects.apply(set_category_goal(self.coffee.id, Decimal(50), GoalUnit.MONTH), "Goal under Food")
+        chevrons(self.card._list)[0].click()
+        self.assertEqual(["Food", "Coffee"], [name for name, _, _ in rows_of(self.card._list)])
+        self.dash._panel._search.setText("ALPHA")
+        self.assertEqual(["Food", "Coffee"], [name for name, _, _ in rows_of(self.card._list)])
 
     def test_the_card_sits_after_the_movers_in_the_default_layout(self):
         from budgie.gui.widgets.overview_cards import MoversCard

@@ -7,7 +7,7 @@ from uuid import uuid4
 from budgie.analysis.aggregate import Period
 from budgie.analysis.entries import build_entries
 from budgie.analysis.goal_progress import (
-    GoalKind, MIN_ELAPSED, Standing, allowance, budget_progress, goal_progress, goals_progress, kind_of,
+    GoalKind, MIN_ELAPSED, Standing, allowance, budget_tree, goal_progress, goals_progress, kind_of,
     typical_cap,
 )
 from budgie.analysis.span import Span
@@ -417,49 +417,72 @@ class TestAllGoals(World):
 
 
 class TestTheBudget(World):
-    def budget(self, mine_only=False):
+    def tree(self, mine_only=False):
         everything = build_entries(self.state)
         viewed = [e for e in everything if e.account.id == self.mine.id] if mine_only else everything
-        return budget_progress(self.state, everything, viewed, MARCH, LATE)
+        return budget_tree(self.state, everything, viewed, MARCH, LATE)
 
-    def test_a_goal_that_no_goal_above_holds_down_starts_a_budget(self):
+    def shape(self, nodes=None):
+        """The goals of the tree as nested lists: ``[goal, [children...]]``."""
+        nodes = self.tree() if nodes is None else nodes
+        return [[n.progress.goal, self.shape(n.children)] if n.children else n.progress.goal for n in nodes]
+
+    def test_a_goal_that_no_goal_above_holds_down_starts_a_tree(self):
         fun = self.goal(self.fun, "50")
         food = self.goal(self.food, "500")
-        self.assertEqual([food, fun], [p.goal for p in self.budget()])
+        self.assertEqual([food, fun], self.shape())
 
-    def test_the_goals_below_a_budget_are_parts_of_it_whatever_their_unit(self):
+    def test_the_goals_below_a_budget_are_inside_it_whatever_their_unit(self):
         food = self.goal(self.food, "500")
-        self.goal(self.groceries, "100", per=W)
-        self.goal(self.coffee, "30")
-        self.assertEqual([food], [p.goal for p in self.budget()])
+        groceries = self.goal(self.groceries, "100", per=W)
+        coffee = self.goal(self.coffee, "30")
+        self.assertEqual([[food, [coffee, groceries]]], self.shape())            # by path: Coffee before Groceries
 
     def test_a_budget_for_all_expenses_holds_every_other_goal(self):
         everything = self.goal(self.expense, "2000")
-        self.goal(self.food, "500")
-        self.goal(self.fun, "50")
-        self.assertEqual([everything], [p.goal for p in self.budget()])
+        food = self.goal(self.food, "500")
+        fun = self.goal(self.fun, "50")
+        self.assertEqual([[everything, [food, fun]]], self.shape())
 
-    def test_a_goal_starts_a_budget_once_the_goal_above_it_is_gone(self):
+    def test_a_goal_hangs_under_the_nearest_goal_above_it(self):
+        everything = self.goal(self.expense, "2000")
+        food = self.goal(self.food, "500")
+        coffee = self.goal(self.coffee, "30")
+        self.assertEqual([[everything, [[food, [coffee]]]]], self.shape())
+
+    def test_a_level_may_be_skipped(self):
+        everything = self.goal(self.expense, "2000")
+        coffee = self.goal(self.coffee, "30")                                   # no goal on Food
+        self.assertEqual([[everything, [coffee]]], self.shape())
+
+    def test_a_goal_moves_up_once_the_goal_above_it_is_gone(self):
         food = self.goal(self.food, "500")
         groceries = self.goal(self.groceries, "100")
         self.state = self.state.without_goals([food.id])
-        self.assertEqual([groceries], [p.goal for p in self.budget()])
+        self.assertEqual([groceries], self.shape())
 
-    def test_targets_transfers_and_groups_are_not_part_of_a_budget(self):
+    def test_targets_transfers_and_groups_are_not_budgets(self):
         self.goal(self.pay, "3000")
         self.goal(self.tfsa, "200")
         self.goal(self.moves, "10")
         self.goal(group=self.trip, amount="900", per=None)
-        self.assertEqual([], self.budget())
+        self.assertEqual([], self.tree())
 
     def test_each_goal_is_measured_as_goal_progress_measures_it(self):
         self.add(-120, 3, 2, self.food)
         self.add(-80, 3, 3, self.food, account=self.theirs)
         food = self.goal(self.food, "500")
-        found, = self.budget(mine_only=True)
-        self.assertEqual(self.progress(food, mine_only=True), found)
-        self.assertEqual((dec("120"), dec("200")), (found.viewed, found.household))
+        found, = self.tree(mine_only=True)
+        self.assertEqual(self.progress(food, mine_only=True), found.progress)
+        self.assertEqual((dec("120"), dec("200")), (found.progress.viewed, found.progress.household))
+
+    def test_a_goal_below_is_scaled_to_the_span_and_held_by_the_goal_above(self):
+        food = self.goal(self.food, "300")
+        weekly = self.goal(self.coffee, "100", per=W)                            # 4.43 weeks of March, 443 dollars
+        found, = self.tree()[0].children
+        self.assertEqual(weekly, found.progress.goal)
+        self.assertEqual((dec("300"), food), (found.progress.allowance, found.progress.capped_by))
 
     def test_a_ledger_with_no_goal_has_no_budget(self):
         self.add(-120, 3, 2, self.food)
-        self.assertEqual([], self.budget())
+        self.assertEqual([], self.tree())

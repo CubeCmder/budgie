@@ -191,10 +191,12 @@ class MoversCard(OverviewCard):
 class BudgetCard(OverviewCard):
     """How much of each expense budget is used up, against how much of the period is over.
 
-    A budget is a cap on an expense category that no goal above holds down; the goals below it are parts of it. Every
-    goal is turned into the dollars of the date range of the filter, and the filters narrow what counts as spent. The
-    bar fills with the spending, a line marks an even pace, and a click on a row shows the transactions of its category.
-    The options button chooses the order. Where no budget is set, a sentence says where to set one.
+    A budget is a cap on an expense category. The caps below it (Coffee under Food) are rows that a chevron opens under
+    it, closed at the start, and a closed row says in its figures what is wrong inside; a cap on all expenses is a total
+    drawn above the rest. Every goal is turned into the dollars of the date range of the filter, and the filters narrow
+    what counts as spent. The bar fills with the spending, a line marks an even pace, and a click on a row shows the
+    transactions of its category. The options button chooses the order. Where no budget is set, a sentence says where to
+    set one.
     """
 
     info = card_info("budget")
@@ -225,7 +227,7 @@ class BudgetCard(OverviewCard):
         if rows is None:
             self._say("Nothing to measure yet: no project is open, or it has no transactions.")
         elif not rows:
-            self._say("No budget yet. Give an expense category a goal on the Categories page to follow it here.")
+            self._say("No expense budget yet. Give an expense category a goal on the Categories page to follow it here.")
         else:
             self._message.hide()
             self._list.set_rows(rows)

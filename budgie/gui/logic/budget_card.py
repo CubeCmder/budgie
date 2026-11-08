@@ -1,19 +1,20 @@
 """
 budgie/gui/logic/budget_card.py
 
-What the "Budget" card says, without Qt: one row for each budget (a cap on an expense category that no goal above holds
-down), how much of it is used up, where the pace of the span stands, and the words and tone of each.
+What the "Budget" card says, without Qt: one row for each budget (a cap on an expense category), how much of it is used
+up, where the pace of the span stands, and the words and tone of each. A budget holds the budgets below it as the rows
+that open under it; a budget for all expenses is a total and stands apart above the rest.
 """
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from enum import Enum
 from typing import Optional
 
 from budgie.analysis.entries import CategoryView, Entry
-from budgie.analysis.goal_progress import GoalProgress, Standing, budget_progress
+from budgie.analysis.goal_progress import BudgetNode, Standing, budget_tree
 from budgie.analysis.span import Span
 from budgie.gui.logic.money import fmt_money
 from budgie.gui.logic.stat_changes import Tone
@@ -42,7 +43,8 @@ class BudgetRow:
     Attributes
     ----------
     name : str
-        The category (``"Food"``, ``"Food › Coffee"``, ``"All expenses"``).
+        The category, named from the budget it is inside (``"Coffee"`` under Food, ``"Food › Coffee"`` under all
+        expenses, which is a total and so no parent of its rows); a budget for all expenses is ``"All expenses"``.
     used : float
         What the filtered spending is, as a share of the allowance (1 is all of it, 1.2 is a fifth over).
     household : float
@@ -54,11 +56,24 @@ class BudgetRow:
         What is left of the allowance (``"$88 left"``), or by how much it is passed (``"$20 over"``).
     detail : str
         The spending against the allowance (``"$212 of $300"``), then, where it applies, the pace that would pass the
-        cap (``"on pace for $410"``) and the household's figure when the filters show less (``"household $380"``).
+        cap (``"on pace for $410"``), the budget above when it holds this one lower (``"held by Food"``) and the
+        household's figure when the filters show less (``"household $380"``).
     keys : frozenset[object]
         The filter keys that a click sends to the Transactions tab.
     tone : Tone
         Green while on track, amber when the pace would pass the cap, coral once it is passed.
+    id : CategoryId
+        The category of the budget; the card keeps which rows are open by it.
+    children : tuple[BudgetRow, ...]
+        The budgets inside this one, in the order asked for.
+    note : str
+        What is wrong inside, for a row that is closed (``"Coffee over"``, ``"Coffee over +1"`` when one more is wrong,
+        ``"Games at risk"``); empty when nothing below is at risk or over. It names the worst row below, and a row that
+        is passed comes before one that is at risk.
+    note_tone : Tone
+        The tone of the row the note names.
+    total : bool
+        The budget is for all expenses: the card shows it apart from the rest, with no rows to open.
     """
 
     name: str
@@ -69,12 +84,33 @@ class BudgetRow:
     detail: str
     keys: frozenset[object]
     tone: Tone
+    id: CategoryId
+    children: tuple["BudgetRow", ...] = ()
+    note: str = ""
+    note_tone: Tone = Tone.NEUTRAL
+    total: bool = False
 
 
-def _name(view: CategoryView, category_id: CategoryId) -> str:
-    """The category as the card names it: the path below its type, joined by ``›``; the type itself is "All expenses"."""
+def _name(view: CategoryView, category_id: CategoryId, above: int = 1) -> str:
+    """The category as the card names it: its path joined by ``›`` from ``above`` steps down; the type is "All expenses".
+
+    Parameters
+    ----------
+    view : CategoryView
+        The paths of the categories.
+    category_id : CategoryId
+        The category.
+    above : int
+        How many names of the path to leave off: the length of the path of the budget it is inside. 1 leaves off the
+        type, which every budget is below.
+
+    Returns
+    -------
+    str
+        ``"Coffee"`` below Food, ``"Food › Coffee"`` below the type, ``"All expenses"`` for the type itself.
+    """
     path = view.path(category_id)
-    return " › ".join(path[1:]) if len(path) > 1 else "All expenses"       # only an expense takes a cap
+    return " › ".join(path[above:]) if len(path) > above else "All expenses"       # only an expense takes a cap
 
 
 def _keys(state: LedgerState, category_id: CategoryId) -> frozenset[object]:
@@ -87,9 +123,46 @@ def _keys(state: LedgerState, category_id: CategoryId) -> frozenset[object]:
     return frozenset({("cat", category_id)})
 
 
-def _row(state: LedgerState, view: CategoryView, progress: GoalProgress) -> BudgetRow:
+def _sorted(nodes: Iterable[BudgetNode], order: Order) -> list[BudgetNode]:
+    """Budgets of one level in the order asked for; the tree gives them by the path of the category."""
+    if order is Order.MOST_USED:
+        return sorted(nodes, key=lambda node: node.progress.used, reverse=True)    # a stable sort: a tie keeps the path
+    return list(nodes)
+
+
+def _note(children: tuple[BudgetRow, ...]) -> tuple[str, Tone]:
+    """What to say about the rows inside a budget that is closed: the worst one that is over or at risk.
+
+    Parameters
+    ----------
+    children : tuple[BudgetRow, ...]
+        The rows inside the budget. They hold no rows of their own: a category has three levels, so a budget has rows
+        inside it only one level down (all expenses, which has more, is a total and stands apart).
+
+    Returns
+    -------
+    tuple[str, Tone]
+        ``("Coffee over +1", Tone.BAD)``: the name of the row that is passed (else the first one at risk), the word,
+        and how many more are in trouble. ``("", Tone.NEUTRAL)`` when none is.
+    """
+    trouble = [row for row in children if row.tone in (Tone.BAD, Tone.WARN)]
+    if not trouble:
+        return "", Tone.NEUTRAL
+    worst = next((row for row in trouble if row.tone is Tone.BAD), trouble[0])
+    text = f"{worst.name} {'over' if worst.tone is Tone.BAD else 'at risk'}"
+    if len(trouble) > 1:
+        text += f" +{len(trouble) - 1}"
+    return text, worst.tone
+
+
+def _row(state: LedgerState, view: CategoryView, node: BudgetNode, above: int, order: Order) -> BudgetRow:
+    """The row of a budget with the rows inside it; ``above`` is the length of the path of the budget it is inside."""
+    progress = node.progress
     category_id = progress.goal.category_id
     assert category_id is not None                                  # a budget is always on a category
+    depth = len(view.path(category_id))
+    children = tuple(_row(state, view, child, depth, order) for child in _sorted(node.children, order))
+    note, note_tone = _note(children)
     allowance = progress.allowance
     elapsed = progress.elapsed
     pace = float(elapsed) if elapsed is not None and 0 < elapsed < 1 else None
@@ -98,10 +171,14 @@ def _row(state: LedgerState, view: CategoryView, progress: GoalProgress) -> Budg
     detail = f"{fmt_money(progress.viewed)} of {fmt_money(allowance)}"
     if progress.standing is Standing.AT_RISK and elapsed:
         detail += f" · on pace for {fmt_money(progress.viewed / elapsed)}"
+    if progress.capped_by is not None:
+        assert progress.capped_by.category_id is not None           # a goal above is on a category
+        detail += f" · held by {_name(view, progress.capped_by.category_id)}"
     if progress.household != progress.viewed:
         detail += f" · household {fmt_money(progress.household)}"
-    return BudgetRow(_name(view, category_id), float(progress.used), float(progress.household / allowance), pace,
-                     left, detail, _keys(state, category_id), _TONES[progress.standing])
+    return BudgetRow(_name(view, category_id, above), float(progress.used), float(progress.household / allowance), pace,
+                     left, detail, _keys(state, category_id), _TONES[progress.standing], category_id, children, note,
+                     note_tone)
 
 
 def budget_rows(state: Optional[LedgerState], everything: Iterable[Entry], viewed: Iterable[Entry], span: Optional[Span],
@@ -122,20 +199,27 @@ def budget_rows(state: Optional[LedgerState], everything: Iterable[Entry], viewe
         The day that counts as today; the part of the span that is over sets the pace.
     order : Order
         ``MOST_USED`` puts the budget with the largest share used first (the passed ones lead), ``CATEGORY`` orders by
-        the path of the category.
+        the path of the category. It orders the rows inside every budget too.
 
     Returns
     -------
     Optional[list[BudgetRow]]
-        ``None`` when there is no project or no span to measure. An empty list when no budget is set.
+        ``None`` when there is no project or no span to measure. An empty list when no budget is set. A budget for all
+        expenses comes first, as a total with no rows inside it (``total``); the budgets that it holds follow at the
+        top level, so rows nest one level at most (a category and its subcategories).
     """
     if state is None or span is None:
         return None
     view = CategoryView(state)
-    found = budget_progress(state, everything, viewed, span, as_of)
-    if order is Order.MOST_USED:
-        found = sorted(found, key=lambda p: p.used, reverse=True)           # a stable sort: a tie keeps the path order
-    return [_row(state, view, p) for p in found]
+    rows: list[BudgetRow] = []
+    for node in _sorted(budget_tree(state, everything, viewed, span, as_of), order):
+        row = _row(state, view, node, 1, order)
+        if state.categories[row.id].level is CategoryLevel.One:
+            rows.append(replace(row, children=(), note="", note_tone=Tone.NEUTRAL, total=True))
+            rows.extend(row.children)
+        else:
+            rows.append(row)
+    return rows
 
 
 __all__ = ["BudgetRow", "ORDERS", "Order", "budget_rows"]
