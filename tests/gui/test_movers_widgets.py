@@ -119,7 +119,7 @@ class TestTheCard(GuiCase):
         self.assertFalse(self.card._lists[1].isHidden())
 
     def test_the_card_takes_the_width_of_the_grid(self):
-        self.assertEqual(2, MoversCard.columns)
+        self.assertEqual(2, self.card.columns)
         self.assertIsInstance(self.card, OverviewCard)
 
     def test_a_click_on_a_row_asks_for_the_transactions_of_its_category(self):

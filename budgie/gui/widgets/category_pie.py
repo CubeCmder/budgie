@@ -26,6 +26,7 @@ from PyQt5.QtCore import (
 from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 
 from budgie.gui.logic import dashboard_data as data
+from budgie.gui.logic.card_registry import card_info
 from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.overview_card import CardContext, OverviewCard
 from budgie.gui.widgets.menus import ShadowLessQMenu
@@ -365,10 +366,11 @@ class CategoryPieCard(OverviewCard):
     It reports through ``showCategories`` (a set of category filter keys, the ``_category_key`` vocabulary).
     """
 
+    info = card_info("category_breakdown")
     _MAX_SLICES = 8    # beyond this, the smallest wedges fold into "Other"
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Expense breakdown", parent)
+        super().__init__("Expense breakdown", parent)       # the title follows the bucket and the drill from here on
         app = BudgieApp.instance()
         p, s = app.palette, app.sizing
 

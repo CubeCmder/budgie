@@ -21,11 +21,12 @@ if HAVE_QT:
     from PyQt5.QtTest import QTest
     from PyQt5.QtWidgets import QAction, QLabel, QPushButton
 
+    from budgie.gui.logic.card_registry import CARDS, DEFAULT_ORDER, CardGroup, CardInfo
     from budgie.gui.widgets.category_pie import CategoryPieCard
     from budgie.gui.widgets.dashboard_charts import ClickableRow
     from budgie.gui.widgets.overview_card import CardContext, OverviewCard
     from budgie.gui.widgets.overview_cards import (
-        CashFlowCard, HealthCard, MoversCard, RecentCard, TopExpensesCard, build_cards)
+        CARD_TYPES, CashFlowCard, HealthCard, MoversCard, RecentCard, TopExpensesCard, build_cards)
 
 NAMES = ["Rent", "Food", "Fuel", "Fun", "Gym", "Gifts", "Pets"]
 
@@ -61,12 +62,46 @@ class TestTheInterface(GuiCase):
 
     def test_a_card_that_does_not_draw_says_so(self):
         class Bare(OverviewCard):
-            pass
+            info = CardInfo("bare", "Bare", "A card that draws nothing.", CardGroup.UPKEEP, 1)
 
         card = Bare("Bare")
         self.addCleanup(card.deleteLater)
         with self.assertRaises(NotImplementedError):
             card.refresh(CardContext([], None))
+
+    def test_every_card_is_in_the_registry_and_every_entry_of_it_is_a_card(self):
+        # a card with no entry has no id to be kept by; an entry with no card is a gallery line that shows nothing
+        self.assertEqual(set(DEFAULT_ORDER), set(CARD_TYPES))
+        for card_id, cls in CARD_TYPES.items():
+            self.assertEqual(card_id, cls.info.id)
+
+    def test_a_card_takes_its_title_and_width_from_the_registry(self):
+        for info in CARDS:
+            card = CARD_TYPES[info.id]()
+            self.addCleanup(card.deleteLater)
+            self.assertEqual(info.columns, card.columns, info.id)
+            if info.id != "category_breakdown":         # the only card whose heading follows what it shows
+                self.assertEqual(info.title, card._title_lbl.text(), info.id)
+
+    def test_a_card_can_start_with_a_heading_of_its_own(self):
+        card = CategoryPieCard()
+        self.addCleanup(card.deleteLater)
+        self.assertEqual("Expense breakdown", card._title_lbl.text())
+
+    def test_the_cards_are_made_in_the_order_of_the_ids_given(self):
+        cards = build_cards(["recent_transactions", "cash_flow"])
+        for card in cards:
+            self.addCleanup(card.deleteLater)
+        self.assertEqual([RecentCard, CashFlowCard], [type(c) for c in cards])
+
+    def test_an_id_that_no_card_has_and_an_id_seen_twice_are_skipped(self):
+        cards = build_cards(["cash_flow", "gone_in_a_later_version", "cash_flow", "recent_transactions"])
+        for card in cards:
+            self.addCleanup(card.deleteLater)
+        self.assertEqual([CashFlowCard, RecentCard], [type(c) for c in cards])
+
+    def test_no_ids_make_no_cards(self):
+        self.assertEqual([], build_cards([]))
 
     def test_the_overview_shows_these_cards_in_this_order(self):
         self.seed()

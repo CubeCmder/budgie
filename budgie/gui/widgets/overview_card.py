@@ -15,10 +15,11 @@ from datetime import date
 from typing import Optional, TypeVar
 
 from PyQt5.QtCore import pyqtSignal
-from PyQt5.QtWidgets import QAction, QActionGroup, QToolButton
+from PyQt5.QtWidgets import QAction, QActionGroup, QToolButton, QWidget
 
 from budgie.analysis.entries import CategoryView, Entry
 from budgie.analysis.span import Span
+from budgie.gui.logic.card_registry import CardInfo
 from budgie.gui.widgets.dashboard_cards import DashboardCard
 from budgie.gui.widgets.menus import ShadowLessQMenu
 
@@ -57,13 +58,14 @@ class CardContext:
 class OverviewCard(DashboardCard):
     """A card of the Overview grid.
 
-    A subclass draws in ``refresh`` and sets ``columns``. To send the person to the transactions behind a figure it
-    emits one of the signals; the page relays them to the Ledger page, so a card knows nothing of its tabs.
+    A subclass sets ``info`` (its entry in ``logic.card_registry``, which holds its id, title and width) and draws in
+    ``refresh``. To send the person to the transactions behind a figure it emits one of the signals; the page relays
+    them to the Ledger page, so a card knows nothing of its tabs.
 
     Attributes
     ----------
-    columns : int
-        How many of the grid's columns the card takes: 1 (half the width) or 2 (the whole width).
+    info : CardInfo
+        The card's entry in the registry; a subclass looks it up with ``card_info("the_id")``.
 
     Signals
     -------
@@ -75,11 +77,29 @@ class OverviewCard(DashboardCard):
         Show the Transactions tab as it is.
     """
 
-    columns: int = 2
+    info: CardInfo
 
     showCategories = pyqtSignal(object)
     showPeriod = pyqtSignal(object, object)
     showAll = pyqtSignal()
+
+    def __init__(self, heading: Optional[str] = None, parent: Optional[QWidget] = None) -> None:
+        """Build the frame of the card.
+
+        Parameters
+        ----------
+        heading : Optional[str]
+            The title to start with; the registry's title by default. A card whose title tells where it is (a drill
+            path) passes its first one and changes it with ``set_title``.
+        parent : Optional[QWidget]
+            The parent widget.
+        """
+        super().__init__(self.info.title if heading is None else heading, parent)
+
+    @property
+    def columns(self) -> int:
+        """How many of the grid's columns the card takes: 1 (half the width) or 2 (the whole width)."""
+        return self.info.columns
 
     def refresh(self, context: CardContext) -> None:
         """Draw the card again for a new set.

@@ -3,10 +3,12 @@ budgie/gui/widgets/overview_cards.py
 
 The cards of the Overview grid, each one an ``OverviewCard``: the cash flow over time, the biggest movers against the
 span before, the ranking of the expense categories, the latest transactions and the health of the categorization.
-``build_cards`` makes them in the order the page shows them.
+Each one names its entry in ``logic.card_registry`` (``info``); ``CARD_TYPES`` finds a card by id and ``build_cards``
+makes them in the order the page shows them.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date
 from heapq import nlargest
 
@@ -17,6 +19,7 @@ from budgie.analysis import measures
 from budgie.analysis.entries import Entry
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic import dashboard_data as data
+from budgie.gui.logic.card_registry import DEFAULT_ORDER, card_info
 from budgie.gui.logic.movers_card import COUNTS, FLOWS, mover_lists
 from budgie.gui.widgets.category_pie import CategoryPieCard
 from budgie.gui.widgets.dashboard_charts import GroupedBarChart, HealthBars, RankedBarList, RecentList
@@ -31,10 +34,10 @@ class CashFlowCard(OverviewCard):
     A click on a group shows the transactions of that period. The options button chooses the length of a period.
     """
 
-    columns = 2
+    info = card_info("cash_flow")
 
     def __init__(self) -> None:
-        super().__init__("Cash flow")
+        super().__init__()
         app = BudgieApp.instance()
         p, t = app.palette, app.typo
         self._mode = "monthly"
@@ -93,11 +96,10 @@ class MoversCard(OverviewCard):
     a row shows the transactions of its category. Where there is nothing before the period, a sentence says so.
     """
 
-    columns = 2
-    _TITLE = "Biggest movers"
+    info = card_info("biggest_movers")
 
     def __init__(self) -> None:
-        super().__init__(self._TITLE)
+        super().__init__()
         app = BudgieApp.instance()
         p, t = app.palette, app.typo
         self._flow = CategoryType.Expense
@@ -186,11 +188,11 @@ class MoversCard(OverviewCard):
 class TopExpensesCard(OverviewCard):
     """The expense categories that took the most money, as a ranked list; a click shows a category's transactions."""
 
-    columns = 1
+    info = card_info("top_expenses")
     _CHOICES = (5, 8, 10)
 
     def __init__(self) -> None:
-        super().__init__("Top expense categories")
+        super().__init__()
         self._n = 5
         self._context = CardContext([], None)
 
@@ -217,11 +219,11 @@ class TopExpensesCard(OverviewCard):
 class RecentCard(OverviewCard):
     """The latest transactions of the set, with a link to all of them."""
 
-    columns = 1
+    info = card_info("recent_transactions")
     _SHOWN = 5
 
     def __init__(self) -> None:
-        super().__init__("Recent transactions")
+        super().__init__()
         view_all = QPushButton("View all →")
         view_all.setProperty("role", "ghost")
         view_all.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -239,10 +241,10 @@ class RecentCard(OverviewCard):
 class HealthCard(OverviewCard):
     """Who filed the transactions of the set (the rules, a person, an import, nobody), and the commonest unmatched text."""
 
-    columns = 2
+    info = card_info("categorization_health")
 
     def __init__(self) -> None:
-        super().__init__("Categorization health")
+        super().__init__()
         self._bars = HealthBars()
         self.body.addWidget(self._bars)
 
@@ -252,15 +254,32 @@ class HealthCard(OverviewCard):
         self._bars.set_data(result.counts, len(context.entries), result.unmatched)
 
 
-def build_cards() -> list[OverviewCard]:
+#: The class of every card, by id. A card is on the Overview only when it is here and in ``logic.card_registry``.
+CARD_TYPES: dict[str, type[OverviewCard]] = {
+    cls.info.id: cls for cls in (CashFlowCard, CategoryPieCard, MoversCard, TopExpensesCard, RecentCard, HealthCard)}
+
+
+def build_cards(ids: Iterable[str] = DEFAULT_ORDER) -> list[OverviewCard]:
     """Make the cards of the Overview.
+
+    Parameters
+    ----------
+    ids : Iterable[str]
+        The ids of the cards to make, in the order the grid shows them; the registry's order by default. An id that
+        no card has (a card a later version dropped) and an id seen before are skipped.
 
     Returns
     -------
     list[OverviewCard]
-        One new card of each kind, in the order the grid shows them.
+        One new card for each id.
     """
-    return [CashFlowCard(), CategoryPieCard(), MoversCard(), TopExpensesCard(), RecentCard(), HealthCard()]
+    cards: list[OverviewCard] = []
+    seen: set[str] = set()
+    for card_id in ids:
+        if card_id in CARD_TYPES and card_id not in seen:
+            seen.add(card_id)
+            cards.append(CARD_TYPES[card_id]())
+    return cards
 
 
-__all__ = ["CashFlowCard", "HealthCard", "MoversCard", "RecentCard", "TopExpensesCard", "build_cards"]
+__all__ = ["CARD_TYPES", "CashFlowCard", "HealthCard", "MoversCard", "RecentCard", "TopExpensesCard", "build_cards"]
