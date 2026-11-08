@@ -233,10 +233,10 @@ class TestTheList(GuiCase):
 
 
 class TestToneColor(GuiCase):
-    def test_good_is_green_bad_is_coral_and_no_change_is_muted(self):
+    def test_good_is_green_bad_is_coral_a_warning_is_amber_and_no_change_is_muted(self):
         p = BudgieApp.instance().palette
-        self.assertEqual((p.income, p.expense, p.text_muted),
-                         (tone_color(Tone.GOOD), tone_color(Tone.BAD), tone_color(Tone.NEUTRAL)))
+        self.assertEqual((p.income, p.expense, p.amber, p.text_muted),
+                         (tone_color(Tone.GOOD), tone_color(Tone.BAD), tone_color(Tone.WARN), tone_color(Tone.NEUTRAL)))
 
 
 class TestOnThePage(GuiCase):

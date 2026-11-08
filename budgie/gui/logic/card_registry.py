@@ -19,6 +19,7 @@ class CardGroup(Enum):
 
     TRENDS = "Trends"
     SPENDING = "Spending"
+    GOALS = "Goals"
     ACTIVITY = "Activity"
     UPKEEP = "Housekeeping"
 
@@ -59,6 +60,9 @@ CARDS: tuple[CardInfo, ...] = (
     CardInfo("biggest_movers", "Biggest movers",
              "The categories that grew the most and the ones that shrank the most against the period before.",
              CardGroup.TRENDS, 2),
+    CardInfo("budget", "Budget",
+             "How much of each expense budget is used up, against the share of the period that is over.",
+             CardGroup.GOALS, 2),
     CardInfo("top_expenses", "Top expense categories",
              "The expense categories that took the most money, as a ranked list.",
              CardGroup.SPENDING, 1),

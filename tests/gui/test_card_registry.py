@@ -7,7 +7,7 @@ from budgie.gui.logic.card_registry import CARDS, DEFAULT_ORDER, CardGroup, card
 #: Every id that a version has released. A saved layout holds these, so none may change or go: when a card is added
 #: its id joins this set (the test below fails until it does, so adding a card is a choice and renaming one is a catch).
 RELEASED = {
-    "cash_flow", "category_breakdown", "biggest_movers", "top_expenses", "recent_transactions",
+    "cash_flow", "category_breakdown", "biggest_movers", "budget", "top_expenses", "recent_transactions",
     "categorization_health",
 }
 

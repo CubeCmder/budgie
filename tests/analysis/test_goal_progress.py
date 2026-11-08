@@ -7,7 +7,8 @@ from uuid import uuid4
 from budgie.analysis.aggregate import Period
 from budgie.analysis.entries import build_entries
 from budgie.analysis.goal_progress import (
-    GoalKind, MIN_ELAPSED, Standing, allowance, goal_progress, goals_progress, kind_of, typical_cap,
+    GoalKind, MIN_ELAPSED, Standing, allowance, budget_progress, goal_progress, goals_progress, kind_of,
+    typical_cap,
 )
 from budgie.analysis.span import Span
 from budgie.ledger.records.account import AccountRecord, AccountType
@@ -413,3 +414,52 @@ class TestAllGoals(World):
 
     def test_there_are_none_without_goals(self):
         self.assertEqual(goals_progress(self.state, [], [], MARCH, LATE), [])
+
+
+class TestTheBudget(World):
+    def budget(self, mine_only=False):
+        everything = build_entries(self.state)
+        viewed = [e for e in everything if e.account.id == self.mine.id] if mine_only else everything
+        return budget_progress(self.state, everything, viewed, MARCH, LATE)
+
+    def test_a_goal_that_no_goal_above_holds_down_starts_a_budget(self):
+        fun = self.goal(self.fun, "50")
+        food = self.goal(self.food, "500")
+        self.assertEqual([food, fun], [p.goal for p in self.budget()])
+
+    def test_the_goals_below_a_budget_are_parts_of_it_whatever_their_unit(self):
+        food = self.goal(self.food, "500")
+        self.goal(self.groceries, "100", per=W)
+        self.goal(self.coffee, "30")
+        self.assertEqual([food], [p.goal for p in self.budget()])
+
+    def test_a_budget_for_all_expenses_holds_every_other_goal(self):
+        everything = self.goal(self.expense, "2000")
+        self.goal(self.food, "500")
+        self.goal(self.fun, "50")
+        self.assertEqual([everything], [p.goal for p in self.budget()])
+
+    def test_a_goal_starts_a_budget_once_the_goal_above_it_is_gone(self):
+        food = self.goal(self.food, "500")
+        groceries = self.goal(self.groceries, "100")
+        self.state = self.state.without_goals([food.id])
+        self.assertEqual([groceries], [p.goal for p in self.budget()])
+
+    def test_targets_transfers_and_groups_are_not_part_of_a_budget(self):
+        self.goal(self.pay, "3000")
+        self.goal(self.tfsa, "200")
+        self.goal(self.moves, "10")
+        self.goal(group=self.trip, amount="900", per=None)
+        self.assertEqual([], self.budget())
+
+    def test_each_goal_is_measured_as_goal_progress_measures_it(self):
+        self.add(-120, 3, 2, self.food)
+        self.add(-80, 3, 3, self.food, account=self.theirs)
+        food = self.goal(self.food, "500")
+        found, = self.budget(mine_only=True)
+        self.assertEqual(self.progress(food, mine_only=True), found)
+        self.assertEqual((dec("120"), dec("200")), (found.viewed, found.household))
+
+    def test_a_ledger_with_no_goal_has_no_budget(self):
+        self.add(-120, 3, 2, self.food)
+        self.assertEqual([], self.budget())

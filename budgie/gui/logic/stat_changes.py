@@ -23,10 +23,11 @@ from budgie.gui.logic.period_choice import DataSpan, compared_with
 
 
 class Tone(Enum):
-    """How a change reads: more income is good, more expenses are not."""
+    """How a figure reads: more income is good, more expenses are not; a figure that needs a look is a warning."""
     GOOD = "good"
     BAD = "bad"
     NEUTRAL = "neutral"
+    WARN = "warn"
 
 
 @dataclass(frozen=True)

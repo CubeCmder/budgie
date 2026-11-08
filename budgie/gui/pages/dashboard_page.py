@@ -209,7 +209,8 @@ class DashboardPage(ReloadingPage):
         self._set_line.set_entries(self._visible, len(self._all_rows))
         self._update_subtitle()
         context = CardContext(self._visible, self._view, undated_scope(state).select(self._all_rows),
-                              span_of(state, self._data_span), self._data_span, date.today())
+                              span_of(state, self._data_span), self._data_span, date.today(), self._state,
+                              self._all_rows)
         self._update_stats(context)
         for card in self._cards:
             card.refresh(context)

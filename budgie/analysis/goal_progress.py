@@ -333,5 +333,42 @@ def goals_progress(state: LedgerState, everything: Iterable[Entry], viewed: Iter
     return sorted(found, key=order)
 
 
-__all__ = ["Allowance", "GoalKind", "GoalProgress", "MIN_ELAPSED", "Standing", "allowance", "goal_progress",
-           "goals_progress", "kind_of", "typical_cap"]
+def budget_progress(state: LedgerState, everything: Iterable[Entry], viewed: Iterable[Entry], span: Span,
+                    as_of: date) -> list[GoalProgress]:
+    """Measure the caps that start a budget: the goals on expense categories that no goal above holds down.
+
+    A budget for Food holds Groceries and Coffee to at most its amount, so the goals below it are parts of the same
+    budget and are left out; a goal on a category with no goal above it starts one. Targets (income, savings) and
+    goals on groups are not part of a budget.
+
+    Parameters
+    ----------
+    state : LedgerState
+        The ledger.
+    everything, viewed : Iterable[Entry]
+        The household and the entries that the filters let through, whatever their date (see ``goal_progress``).
+    span : Span
+        The span to measure over.
+    as_of : date
+        The day that counts as today.
+
+    Returns
+    -------
+    list[GoalProgress]
+        One for each such goal, by the path of its category (``goals_progress`` order).
+    """
+    pool, seen = list(everything), list(viewed)
+    view = CategoryView(state)
+    found = [p for goal in state.goals.values()
+             if goal.category_id is not None and not limiting_goals(state, goal)
+             and (p := goal_progress(state, goal, pool, seen, span, as_of, view)) and p.kind is GoalKind.CAP]
+
+    def order(p: GoalProgress) -> tuple[str, tuple[int, str]]:
+        assert p.goal.category_id is not None                   # chosen above
+        return " > ".join(view.path(p.goal.category_id)).lower(), goal_order(p.goal)
+
+    return sorted(found, key=order)
+
+
+__all__ = ["Allowance", "GoalKind", "GoalProgress", "MIN_ELAPSED", "Standing", "allowance", "budget_progress",
+           "goal_progress", "goals_progress", "kind_of", "typical_cap"]

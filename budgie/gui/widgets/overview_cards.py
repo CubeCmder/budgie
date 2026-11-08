@@ -2,7 +2,8 @@
 budgie/gui/widgets/overview_cards.py
 
 The cards of the Overview grid, each one an ``OverviewCard``: the cash flow over time, the biggest movers against the
-span before, the ranking of the expense categories, the latest transactions and the health of the categorization.
+span before, the budget, the ranking of the expense categories, the latest transactions and the health of the
+categorization.
 Each one names its entry in ``logic.card_registry`` (``info``); ``CARD_TYPES`` finds a card by id and ``build_cards``
 makes them in the order the page shows them.
 """
@@ -19,8 +20,10 @@ from budgie.analysis import measures
 from budgie.analysis.entries import Entry
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic import dashboard_data as data
+from budgie.gui.logic.budget_card import ORDERS, Order, budget_rows
 from budgie.gui.logic.card_registry import DEFAULT_ORDER, card_info
 from budgie.gui.logic.movers_card import COUNTS, FLOWS, mover_lists
+from budgie.gui.widgets.budget_list import BudgetList
 from budgie.gui.widgets.category_pie import CategoryPieCard
 from budgie.gui.widgets.dashboard_charts import GroupedBarChart, HealthBars, RankedBarList, RecentList
 from budgie.gui.widgets.mover_list import MoverList
@@ -185,6 +188,60 @@ class MoversCard(OverviewCard):
         self.refresh(self._context)
 
 
+class BudgetCard(OverviewCard):
+    """How much of each expense budget is used up, against how much of the period is over.
+
+    A budget is a cap on an expense category that no goal above holds down; the goals below it are parts of it. Every
+    goal is turned into the dollars of the date range of the filter, and the filters narrow what counts as spent. The
+    bar fills with the spending, a line marks an even pace, and a click on a row shows the transactions of its category.
+    The options button chooses the order. Where no budget is set, a sentence says where to set one.
+    """
+
+    info = card_info("budget")
+
+    def __init__(self) -> None:
+        super().__init__()
+        p, t = BudgieApp.instance().palette, BudgieApp.instance().typo
+        self._order = Order.MOST_USED
+        self._context = CardContext([], None)
+
+        options = self.options_button()
+        options.setToolTip("How to order the budgets")
+        choice_menu(options, list(ORDERS), self._order, self._set_order)
+
+        self._message = QLabel("")
+        self._message.setStyleSheet(f"color: {p.text_muted}; font-size: {t.size_sm}pt; border: none;")
+        self._message.setWordWrap(True)
+        self.body.addWidget(self._message)
+        self._list = BudgetList()
+        self._list.rowClicked.connect(self.showCategories)
+        self.body.addWidget(self._list)
+        self.body.addStretch()
+
+    def refresh(self, context: CardContext) -> None:
+        """Measure every budget over the date range, or say why that cannot be done."""
+        self._context = context
+        rows = budget_rows(context.state, context.everything, context.undated, context.span, context.as_of, self._order)
+        if rows is None:
+            self._say("Nothing to measure yet: no project is open, or it has no transactions.")
+        elif not rows:
+            self._say("No budget yet. Give an expense category a goal on the Categories page to follow it here.")
+        else:
+            self._message.hide()
+            self._list.set_rows(rows)
+            self._list.show()
+
+    def _say(self, text: str) -> None:
+        """Show a sentence in place of the rows."""
+        self._list.hide()
+        self._message.setText(text)
+        self._message.show()
+
+    def _set_order(self, order: Order) -> None:
+        self._order = order
+        self.refresh(self._context)
+
+
 class TopExpensesCard(OverviewCard):
     """The expense categories that took the most money, as a ranked list; a click shows a category's transactions."""
 
@@ -256,7 +313,8 @@ class HealthCard(OverviewCard):
 
 #: The class of every card, by id. A card is on the Overview only when it is here and in ``logic.card_registry``.
 CARD_TYPES: dict[str, type[OverviewCard]] = {
-    cls.info.id: cls for cls in (CashFlowCard, CategoryPieCard, MoversCard, TopExpensesCard, RecentCard, HealthCard)}
+    cls.info.id: cls
+    for cls in (CashFlowCard, CategoryPieCard, MoversCard, BudgetCard, TopExpensesCard, RecentCard, HealthCard)}
 
 
 def build_cards(ids: Iterable[str] = DEFAULT_ORDER) -> list[OverviewCard]:
@@ -282,4 +340,4 @@ def build_cards(ids: Iterable[str] = DEFAULT_ORDER) -> list[OverviewCard]:
     return cards
 
 
-__all__ = ["CARD_TYPES", "CashFlowCard", "HealthCard", "MoversCard", "RecentCard", "TopExpensesCard", "build_cards"]
+__all__ = ["BudgetCard", "CARD_TYPES", "CashFlowCard", "HealthCard", "MoversCard", "RecentCard", "TopExpensesCard", "build_cards"]

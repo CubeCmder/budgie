@@ -22,6 +22,7 @@ from budgie.analysis.span import Span
 from budgie.gui.logic.card_registry import CardInfo
 from budgie.gui.widgets.dashboard_cards import DashboardCard
 from budgie.gui.widgets.menus import ShadowLessQMenu
+from budgie.ledger.state import LedgerState
 
 T = TypeVar("T")
 
@@ -45,6 +46,10 @@ class CardContext:
         The first and the last day that the ledger has data for, or ``None``.
     as_of : date
         The day that counts as today.
+    state : Optional[LedgerState]
+        The ledger the entries come from, for what an entry does not carry (the goals); ``None`` while no project is open.
+    everything : list[Entry]
+        Every entry of the ledger whatever the filters say: the household, which a goal is measured against.
     """
 
     entries: list[Entry]
@@ -53,6 +58,8 @@ class CardContext:
     span: Optional[Span] = None
     data_span: Optional[tuple[date, date]] = None
     as_of: date = field(default_factory=date.today)
+    state: Optional[LedgerState] = None
+    everything: list[Entry] = field(default_factory=list)
 
 
 class OverviewCard(DashboardCard):
