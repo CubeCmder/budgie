@@ -8,7 +8,7 @@ import pytest
 from budgie.analysis.aggregate import Period
 from budgie.analysis.entries import build_entries
 from budgie.analysis.span import Span
-from budgie.gui.logic.budget_card import BudgetRow, Order
+from budgie.gui.logic.budget_card import BudgetRow, Count, Order, Tick
 from budgie.gui.logic.stat_changes import Tone
 from budgie.ledger.goals import set_category_goal
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
@@ -16,19 +16,19 @@ from budgie.ledger.records.categorization import Categorization, CategorizationS
 from budgie.ledger.records.goals import GoalUnit
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.utils.timeutil import as_utc
-from tests.gui.test_budget_card import BudgetCase, MARCH, MID
+from tests.gui.test_budget_card import AFTER, BudgetCase, DATA, FREE, MARCH, MID
 from tests.gui.test_gui_smoke import HAVE_QT, GuiCase
 
 pytestmark = pytest.mark.integration
 
 if HAVE_QT:
-    from PyQt5.QtCore import QDate, QPoint, Qt
-    from PyQt5.QtGui import QColor
+    from PyQt5.QtCore import QDate, QEvent, QPoint, Qt
+    from PyQt5.QtGui import QColor, QHelpEvent
     from PyQt5.QtTest import QTest
-    from PyQt5.QtWidgets import QAction, QFrame, QLabel, QToolButton
+    from PyQt5.QtWidgets import QAction, QApplication, QFrame, QLabel, QToolButton, QToolTip
 
     from budgie.gui.app import BudgieApp
-    from budgie.gui.widgets.budget_list import BudgetBar, BudgetList
+    from budgie.gui.widgets.budget_list import BudgetBar, BudgetList, TickStrip
     from budgie.gui.widgets.dashboard_charts import ClickableRow
     from budgie.gui.widgets.overview_card import CardContext, OverviewCard
     from budgie.gui.widgets.overview_cards import BudgetCard
@@ -391,12 +391,12 @@ class TestTheOptions(BudgetCase, GuiCase):
         return [name for name, _, _ in rows_of(self.card._list)]
 
     def test_the_most_used_first_is_checked_at_the_start(self):
-        self.assertEqual(["Most used first"], checked(self.card))
+        self.assertEqual(["Most used first", "Total against the budget"], checked(self.card))
         self.assertEqual(["Fun", "Food"], self.names())
 
     def test_picking_an_order_reorders_the_rows_at_once(self):
         pick(self.card, "By category")
-        self.assertEqual(["By category"], checked(self.card))
+        self.assertEqual(["By category", "Total against the budget"], checked(self.card))
         self.assertEqual(["Food", "Fun"], self.names())
         pick(self.card, "Most used first")
         self.assertEqual(["Fun", "Food"], self.names())
@@ -461,13 +461,24 @@ class TestOnThePage(GuiCase):
         self.dash._panel._search.setText("ALPHA")
         self.assertEqual(["Food", "Coffee"], [name for name, _, _ in rows_of(self.card._list)])
 
-    def test_a_range_that_is_not_a_calendar_period_follows_no_budget_and_says_so(self):
+    def test_a_range_with_no_whole_month_says_so(self):
         self.dash._panel._date_to.setDate(QDate(2026, 3, 20))
         self.assertTrue(self.card._list.isHidden())
-        self.assertIn("a week, a month, a quarter or a year", self.card._message.text())
+        self.assertIn("No budget has a complete period", self.card._message.text())
         self.dash._panel._date_to.setDate(QDate(2026, 3, 31))
         self.assertFalse(self.card._list.isHidden())
         self.assertEqual(["Food"], [name for name, _, _ in rows_of(self.card._list)])
+
+    def test_a_free_range_counts_the_months_it_holds(self):
+        later = [TransactionRecord(uuid4(), self.account.id, as_utc(datetime(2026, m, 5)), Decimal("-1"), "X")
+                 for m in (1, 5)]                               # the data now runs from January to May
+        self.projects.apply(lambda s: s.with_transactions(later), "Cover the months")
+        self.dash._panel._date_from.setDate(QDate(2026, 2, 1))
+        self.dash._panel._date_to.setDate(QDate(2026, 4, 30))
+        (_, left, detail), = rows_of(self.card._list)
+        self.assertEqual(("All met", "3 of 3 months within budget"), (left, detail))
+        self.assertEqual(3, len(self.card._list.findChildren(TickStrip)[0].ticks))
+        self.assertFalse(self.card._left_out.isVisible())
 
     def test_a_yearly_goal_says_the_year_it_counts(self):
         (_, _, monthly), = rows_of(self.card._list)
@@ -480,3 +491,133 @@ class TestOnThePage(GuiCase):
         from budgie.gui.widgets.overview_cards import MoversCard
         kinds = [type(c) for c in self.dash._cards]
         self.assertEqual(kinds.index(MoversCard) + 1, kinds.index(BudgetCard))
+
+
+class TestTheTickStrip(GuiCase):
+    """Four ticks in a strip 200 pixels wide, 50 for each: kept, missed, kept, kept."""
+
+    WIDTH = 200
+    TICKS = (Tick(True, "A"), Tick(False, "B"), Tick(True, "C"), Tick(True, "D"))
+
+    def setUp(self):
+        super().setUp()
+        self.strip = TickStrip(self.TICKS)
+        self.addCleanup(self.strip.deleteLater)
+        self.strip.resize(self.WIDTH, self.strip.height())
+        self.palette = BudgieApp.instance().palette
+
+    def at(self, x):
+        image = self.strip.grab().toImage()
+        return QColor(image.pixel(x, image.height() // 2)).name().lower()
+
+    def test_a_kept_period_is_green_and_a_missed_one_coral(self):
+        from budgie.gui.widgets.tone import tone_color
+        self.assertEqual((tone_color(Tone.GOOD).lower(), tone_color(Tone.BAD).lower(), tone_color(Tone.GOOD).lower()),
+                         (self.at(25), self.at(75), self.at(125)))
+
+    def test_there_is_a_gap_between_two_ticks(self):
+        self.assertEqual(self.palette.main_bg.lower(), self.at(99))
+
+    def test_a_strip_with_no_ticks_is_only_the_track(self):
+        empty = TickStrip(())
+        self.addCleanup(empty.deleteLater)
+        empty.resize(self.WIDTH, empty.height())
+        image = empty.grab().toImage()
+        self.assertEqual(self.palette.main_bg.lower(), QColor(image.pixel(100, image.height() // 2)).name().lower())
+        self.assertIsNone(empty.tick_at(100))
+
+    def test_the_tick_under_a_position_is_the_one_whose_room_holds_it(self):
+        self.assertEqual(["A", "B", "C", "D"], [self.strip.tick_at(x).tip for x in (0, 60, 100, 199)])
+        self.assertIsNone(self.strip.tick_at(-1))
+        self.assertIsNone(self.strip.tick_at(self.WIDTH))
+
+    def test_pointing_at_a_tick_says_its_period(self):
+        spot = QPoint(75, 5)
+        QApplication.sendEvent(self.strip, QHelpEvent(QEvent.ToolTip, spot, self.strip.mapToGlobal(spot)))
+        self.assertEqual("B", QToolTip.text())
+        QToolTip.hideText()
+
+    def test_the_ticks_are_kept_in_order(self):
+        self.assertEqual(self.TICKS, self.strip.ticks)
+
+
+class TestRowsCountedByPeriods(BudgetCase, GuiCase):
+    """Food at 100 a month over January to March 20: 60 in January, 150 in February."""
+
+    def setUp(self):
+        GuiCase.setUp(self)
+        BudgetCase.setUp(self)
+        self.spend(60, self.food, month=1)
+        self.spend(150, self.food, month=2)
+        self.goal(self.food, 100)
+        self.spend(80, self.fun, day=3)
+        self.goal(self.fun, 50, per=GoalUnit.WEEK)
+        self.card = BudgetCard()
+        self.addCleanup(self.card.deleteLater)
+
+    def show(self, span, as_of, data_span=DATA):
+        everything = build_entries(self.state)
+        self.card.refresh(CardContext([], None, everything, span, data_span, as_of, self.state, everything))
+
+    def test_a_row_counted_by_periods_has_a_strip_and_no_bar(self):
+        self.show(FREE, AFTER)
+        self.assertEqual(([], 2), (self.card._list.findChildren(BudgetBar), len(self.card._list.findChildren(TickStrip))))
+
+    def test_a_row_measured_as_a_total_has_a_bar_and_no_strip(self):
+        self.show(MARCH, MID)
+        self.assertEqual((0, True), (len(self.card._list.findChildren(TickStrip)), bool(self.card._list.findChildren(BudgetBar))))
+
+    def test_the_figures_and_the_missed_count_are_drawn(self):
+        self.show(FREE, AFTER)
+        food, = [(left, detail) for name, left, detail in rows_of(self.card._list) if name == "Food"]
+        self.assertEqual("1 missed", food[0])
+        self.assertIn("1 of 2 months within budget", food[1])
+
+    def test_the_count_group_of_the_menu_starts_on_the_total(self):
+        self.show(MARCH, MID)
+        self.assertEqual(["Most used first", "Total against the budget"], checked(self.card))
+
+    def test_picking_periods_counts_the_budget_shorter_than_the_month_by_its_weeks(self):
+        self.show(MARCH, MID)
+        weekly = {name: detail for name, _, detail in rows_of(self.card._list)}["Fun"]
+        self.assertEqual("$80 of $221", weekly)
+        pick(self.card, "Periods within the budget")
+        self.assertEqual(Count.PERIODS, self.card._count)
+        self.assertEqual(["Most used first", "Periods within the budget"], checked(self.card))
+        rows = {name: detail for name, _, detail in rows_of(self.card._list)}
+        self.assertEqual("1 of 2 weeks within budget \u00b7 missed: week of Mar 2 (+$30)", rows["Fun"])
+        self.assertEqual("$0 of $100", rows["Food"])                       # the budget of the month itself stays a bar
+        pick(self.card, "Total against the budget")
+        self.assertEqual(Count.TOTAL, self.card._count)
+
+    def test_the_choice_of_count_is_for_a_calendar_period_only(self):
+        self.show(MARCH, MID)
+        self.assertTrue(all(a.isEnabled() for a in self.card._count_actions))
+        self.show(FREE, AFTER)
+        self.assertFalse(any(a.isEnabled() for a in self.card._count_actions))
+        self.show(MARCH, MID)
+        self.assertTrue(all(a.isEnabled() for a in self.card._count_actions))
+
+    def test_a_line_under_the_rows_names_the_budgets_that_have_no_period(self):
+        self.goal(self.housing, 5000, per=GoalUnit.YEAR)
+        self.show(FREE, AFTER)
+        self.assertTrue(self.card._left_out.isVisibleTo(self.card))
+        self.assertIn("1 yearly budget", self.card._left_out.text())
+        self.show(MARCH, MID)
+        self.assertFalse(self.card._left_out.isVisibleTo(self.card))
+
+    def test_a_weekly_budget_with_no_week_over_leaves_the_rows_when_counting_by_periods(self):
+        self.show(MARCH, date(2026, 3, 3))
+        self.assertIn("Fun", [name for name, _, _ in rows_of(self.card._list)])
+        pick(self.card, "Periods within the budget")
+        self.assertNotIn("Fun", [name for name, _, _ in rows_of(self.card._list)])
+        self.assertIn("1 weekly budget", self.card._left_out.text())
+        self.assertTrue(self.card._left_out.isVisibleTo(self.card))
+
+    def test_when_no_budget_has_a_period_the_message_stands_alone(self):
+        self.state = self.state.without_goals(list(self.state.goals))
+        self.goal(self.housing, 5000, per=GoalUnit.YEAR)
+        self.show(FREE, AFTER)
+        self.assertTrue(self.card._list.isHidden())
+        self.assertFalse(self.card._left_out.isVisibleTo(self.card))
+        self.assertIn("No budget has a complete period", self.card._message.text())

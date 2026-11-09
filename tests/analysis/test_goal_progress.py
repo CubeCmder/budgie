@@ -7,8 +7,8 @@ from uuid import uuid4
 from budgie.analysis.aggregate import Period
 from budgie.analysis.entries import build_entries
 from budgie.analysis.goal_progress import (
-    GoalKind, MIN_ELAPSED, Standing, allowance, budget_tree, goal_progress, goal_window, goals_progress, kind_of,
-    typical_cap,
+    GoalKind, MIN_ELAPSED, Standing, allowance, budget_tree, goal_periods, goal_progress, goal_window, goals_progress,
+    kind_of, typical_cap, unfollowed,
 )
 from budgie.analysis.span import Span
 from budgie.ledger.records.account import AccountRecord, AccountType
@@ -611,3 +611,161 @@ class TestALongerGoal(World):
         everything = build_entries(self.state)
         node, = budget_tree(self.state, everything, everything, MARCH, MID)
         self.assertEqual((node.progress.through, node.progress.viewed), (None, dec(230)))
+
+
+DATA = (date(2026, 1, 1), date(2026, 12, 31))                   # the days that the ledger covers, unless a test says less
+FREE = Span(date(2026, 1, 1), date(2026, 3, 20))                # January and February are whole, March is cut
+
+
+class TestCountingPeriods(World):
+    """Food at 100 a month: 60 in January, 150 in February, 90 in March."""
+
+    def setUp(self):
+        super().setUp()
+        self.add(-60, 1, 10, self.food)
+        self.add(-150, 2, 10, self.food)
+        self.add(-90, 3, 10, self.food)
+        self.monthly = self.goal(self.food, "100")
+
+    def count(self, goal=None, span=FREE, as_of=LATE, data=DATA, mine_only=False):
+        entries = build_entries(self.state)
+        if mine_only:
+            entries = [e for e in entries if e.account.id == self.mine.id]
+        return goal_periods(self.state, goal or self.monthly, entries, span, as_of, data)
+
+    def test_it_counts_the_whole_periods_and_says_which_were_kept(self):
+        found = self.count()
+        self.assertEqual([(date(2026, 1, 1), dec(60), True), (date(2026, 2, 1), dec(150), False)],
+                         [(r.span.first, r.counted, r.met) for r in found.periods])
+        self.assertEqual((found.met, found.kind), (1, GoalKind.CAP))
+
+    def test_each_period_has_the_dollars_of_the_goal_not_a_share_of_the_range(self):
+        self.assertEqual([dec(100), dec(100)], [r.allowance for r in self.count().periods])
+
+    def test_spending_exactly_the_goal_keeps_it(self):
+        self.add(-40, 1, 11, self.food)
+        self.assertTrue(self.count().periods[0].met)
+
+    def test_a_period_that_is_not_over_is_not_counted(self):
+        everything = Span(date(2026, 1, 1), date(2026, 3, 31))
+        found = self.count(span=everything, as_of=date(2026, 3, 15))
+        self.assertEqual([date(2026, 1, 1), date(2026, 2, 1)], [r.span.first for r in found.periods])
+
+    def test_the_last_day_of_a_period_is_not_over_until_the_day_has_gone(self):
+        found = self.count(span=Span(date(2026, 1, 1), date(2026, 2, 28)), as_of=date(2026, 2, 28))
+        self.assertEqual([date(2026, 1, 1)], [r.span.first for r in found.periods])
+
+    def test_a_period_that_the_data_does_not_cover_is_not_counted(self):
+        found = self.count(data=(date(2026, 1, 20), date(2026, 3, 31)))        # the data begins in the middle of January
+        self.assertEqual([date(2026, 2, 1)], [r.span.first for r in found.periods])
+        found = self.count(data=(date(2026, 1, 1), date(2026, 2, 27)))         # and stops before the end of February
+        self.assertEqual([date(2026, 1, 1)], [r.span.first for r in found.periods])
+
+    def test_with_no_data_there_is_no_period(self):
+        self.assertEqual((), self.count(data=None).periods)
+
+    def test_a_range_with_no_whole_period_has_none(self):
+        self.assertEqual((), self.count(span=Span(date(2026, 1, 5), date(2026, 1, 20))).periods)
+
+    def test_a_month_with_nothing_spent_is_kept(self):
+        found = self.count(span=Span(date(2026, 4, 1), date(2026, 4, 30)), as_of=date(2026, 5, 1))
+        self.assertEqual([True], [r.met for r in found.periods])
+
+    def test_a_goal_above_holds_it_down_in_each_period_whatever_its_own_amount(self):
+        self.add(-350, 1, 12, self.coffee)
+        coffee = self.goal(self.coffee, "400")                  # allows 400, but Food allows 100 a month
+        found = self.count(coffee)
+        self.assertEqual([dec(100)] * 2, [r.allowance for r in found.periods])
+        self.assertEqual([False, True], [r.met for r in found.periods])             # 350 in January, nothing in February
+
+    def test_only_what_the_filters_let_through_is_counted(self):
+        self.add(-100, 1, 12, self.food, account=self.theirs)
+        self.assertEqual(dec(160), self.count().periods[0].counted)
+        self.assertEqual(dec(60), self.count(mine_only=True).periods[0].counted)
+
+    def test_a_weekly_goal_counts_the_weeks(self):
+        weekly = self.goal(self.fun, "10", per=W)
+        self.add(-30, 1, 14, self.fun)                          # in the week of 12 January
+        found = self.count(weekly, span=Span(date(2026, 1, 1), date(2026, 1, 31)))
+        self.assertEqual([(date(2026, 1, 5), True), (date(2026, 1, 12), False), (date(2026, 1, 19), True)],
+                         [(r.span.first, r.met) for r in found.periods])
+
+    def test_a_target_is_kept_when_it_is_reached(self):
+        self.add(2500, 1, 5, self.pay)
+        self.add(1500, 2, 5, self.pay)
+        found = self.count(self.goal(self.pay, "2000"))
+        self.assertEqual((GoalKind.TARGET, [True, False]), (found.kind, [r.met for r in found.periods]))
+
+    def test_a_target_that_is_exactly_reached_is_kept(self):
+        self.add(2000, 1, 5, self.pay)
+        self.assertTrue(self.count(self.goal(self.pay, "2000")).periods[0].met)
+
+    def test_a_goal_with_no_unit_or_no_measure_has_no_count(self):
+        self.assertIsNone(self.count(self.goal(group=self.trip, amount="100", per=None)))
+        self.assertIsNone(self.count(self.goal(self.moves, "10")))
+
+
+class TestTheBudgetCountedByPeriods(World):
+    def setUp(self):
+        super().setUp()
+        self.add(-60, 1, 10, self.food)
+        self.add(-30, 1, 11, self.coffee)
+        self.add(-150, 2, 10, self.food)
+        self.add(-90, 3, 10, self.fun)
+
+    def tree(self, span=FREE, as_of=LATE, by_periods=False, data=DATA):
+        everything = build_entries(self.state)
+        return budget_tree(self.state, everything, everything, span, as_of, data, by_periods)
+
+    def test_over_a_free_range_every_budget_is_counted_by_periods(self):
+        self.goal(self.food, "100")
+        node, = self.tree()
+        self.assertIsNone(node.progress)
+        self.assertEqual(2, len(node.periods.periods))
+        self.assertEqual(node.goal, node.periods.goal)
+
+    def test_a_budget_below_another_stays_inside_it(self):
+        food, coffee = self.goal(self.food, "100"), self.goal(self.coffee, "40")
+        node, = self.tree()
+        inner, = node.children
+        self.assertEqual((food, coffee), (node.goal, inner.goal))
+        self.assertIsNotNone(inner.periods)
+
+    def test_a_budget_with_no_period_to_count_is_left_out_and_listed(self):
+        self.goal(self.food, "100")
+        yearly = self.goal(self.fun, "1200", per=Y)
+        self.assertEqual(["Food"], [self.state.categories[n.goal.category_id].name for n in self.tree()])
+        self.assertEqual([yearly], unfollowed(self.state, FREE, LATE, DATA))
+
+    def test_what_is_left_out_goes_from_the_shortest_unit_to_the_longest(self):
+        yearly, quarterly = self.goal(self.fun, "1200", per=Y), self.goal(self.food, "900", per=Q)
+        self.assertEqual([quarterly, yearly], unfollowed(self.state, Span(date(2026, 1, 5), date(2026, 1, 20)), LATE, DATA))
+
+    def test_a_budget_is_also_left_out_when_the_data_covers_none_of_its_periods(self):
+        monthly = self.goal(self.food, "100")
+        self.assertEqual([monthly], unfollowed(self.state, FREE, LATE, None))
+        self.assertEqual([], self.tree(data=None))
+
+    def test_a_calendar_period_counts_a_shorter_budget_as_a_total_unless_asked(self):
+        weekly = self.goal(self.food, "50", per=W)
+        march = Span.of(Period.MONTH, date(2026, 3, 1))
+        node, = self.tree(march, as_of=date(2026, 3, 16))
+        self.assertIsNotNone(node.progress)
+        node, = self.tree(march, as_of=date(2026, 3, 16), by_periods=True)
+        self.assertEqual((None, weekly), (node.progress, node.goal))
+        self.assertEqual([date(2026, 3, 2), date(2026, 3, 9)], [r.span.first for r in node.periods.periods])
+
+    def test_a_budget_of_the_same_or_a_longer_unit_is_a_total_even_when_asked_for_periods(self):
+        self.goal(self.food, "100")
+        self.goal(self.fun, "1200", per=Y)
+        march = Span.of(Period.MONTH, date(2026, 3, 1))
+        nodes = self.tree(march, as_of=date(2026, 3, 16), by_periods=True)
+        self.assertEqual([True, True], [n.progress is not None for n in nodes])
+
+    def test_nothing_is_left_out_of_a_calendar_period_that_counts_as_a_total(self):
+        self.goal(self.fun, "1200", per=Y)
+        self.assertEqual([], unfollowed(self.state, Span.of(Period.MONTH, date(2026, 3, 1)), LATE, DATA))
+
+    def test_a_budget_counted_by_periods_that_is_not_a_cap_is_not_a_budget(self):
+        self.goal(self.pay, "2000")
+        self.assertEqual([], self.tree())

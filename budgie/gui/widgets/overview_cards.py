@@ -20,7 +20,7 @@ from budgie.analysis import measures
 from budgie.analysis.entries import Entry
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic import dashboard_data as data
-from budgie.gui.logic.budget_card import ORDERS, Order, budget_rows, empty_message
+from budgie.gui.logic.budget_card import COUNT_CHOICES, ORDERS, Count, Order, budget_rows, empty_message, unfollowed_note
 from budgie.gui.logic.card_registry import DEFAULT_ORDER, card_info
 from budgie.gui.logic.movers_card import COUNTS, FLOWS, mover_lists
 from budgie.gui.widgets.budget_list import BudgetList
@@ -193,10 +193,12 @@ class BudgetCard(OverviewCard):
 
     A budget is a cap on an expense category. The caps below it (Coffee under Food) are rows that a chevron opens under
     it, closed at the start, and a closed row says in its figures what is wrong inside; a cap on all expenses is a total
-    drawn above the rest. Every goal is turned into the dollars of the date range of the filter, and the filters narrow
-    what counts as spent. The bar fills with the spending, a line marks an even pace, and a click on a row shows the
-    transactions of its category. The options button chooses the order. Where no budget is set, a sentence says where to
-    set one.
+    drawn above the rest. Every goal is followed over a calendar period (a goal of a longer unit over its own period)
+    and the filters narrow what counts as spent. The bar fills with the spending, a line marks an even pace, and a click
+    on a row shows the transactions of its category. Over a free range, and for a budget shorter than the period looked
+    at when the options button says so, a budget is counted by the whole periods it holds: a tick for each, green where
+    it was kept. The options button chooses the order and that count. A line under the rows names the budgets with no
+    period to count in the range. Where no budget is set, a sentence says where to set one.
     """
 
     info = card_info("budget")
@@ -205,37 +207,57 @@ class BudgetCard(OverviewCard):
         super().__init__()
         p, t = BudgieApp.instance().palette, BudgieApp.instance().typo
         self._order = Order.MOST_USED
+        self._count = Count.TOTAL
         self._context = CardContext([], None)
 
         options = self.options_button()
-        options.setToolTip("How to order the budgets")
-        choice_menu(options, list(ORDERS), self._order, self._set_order)
+        options.setToolTip("How to order the budgets, and how to count those shorter than the period")
+        menu = choice_menu(options, list(ORDERS), self._order, self._set_order)
+        choice_menu(options, list(COUNT_CHOICES), self._count, self._set_count, menu=menu)
+        # the count has no say over a free range, which always counts by periods
+        self._count_actions = [a for a in menu.actions() if not a.isSeparator()][len(ORDERS):]
 
+        muted = f"color: {p.text_muted}; font-size: {t.size_sm}pt; border: none;"
         self._message = QLabel("")
-        self._message.setStyleSheet(f"color: {p.text_muted}; font-size: {t.size_sm}pt; border: none;")
+        self._message.setStyleSheet(muted)
         self._message.setWordWrap(True)
         self.body.addWidget(self._message)
         self._list = BudgetList()
         self._list.rowClicked.connect(self.showCategories)
         self.body.addWidget(self._list)
+        self._left_out = QLabel("")
+        self._left_out.setStyleSheet(muted)
+        self._left_out.setWordWrap(True)
+        self.body.addWidget(self._left_out)
         self.body.addStretch()
 
     def refresh(self, context: CardContext) -> None:
         """Measure every budget over the date range, or say why that cannot be done."""
         self._context = context
-        rows = budget_rows(context.state, context.everything, context.undated, context.span, context.as_of, self._order)
+        rows = budget_rows(context.state, context.everything, context.undated, context.span, context.as_of, self._order,
+                           context.data_span, self._count)
+        left_out = unfollowed_note(context.state, context.span, context.as_of, context.data_span, self._count)
+        for action in self._count_actions:
+            action.setEnabled(context.span is not None and context.span.unit is not None)
         if not rows:
-            self._say(empty_message(context.state, context.span, rows))
+            self._say(empty_message(rows, left_out))
         else:
             self._message.hide()
             self._list.set_rows(rows)
             self._list.show()
+            self._left_out.setText(left_out)
+            self._left_out.setVisible(bool(left_out))
 
     def _say(self, text: str) -> None:
         """Show a sentence in place of the rows."""
         self._list.hide()
+        self._left_out.hide()
         self._message.setText(text)
         self._message.show()
+
+    def _set_count(self, count: Count) -> None:
+        self._count = count
+        self.refresh(self._context)
 
     def _set_order(self, order: Order) -> None:
         self._order = order

@@ -2,20 +2,22 @@
 budgie/gui/widgets/budget_list.py
 
 The rows of the "Budget" card: for each budget its name, a bar that fills as the allowance is used up with a marker where
-an even pace would stand, what is left, and under them the figures. A budget that holds others has a chevron that opens
-them under it; a click anywhere else on a row shows the transactions of its category.
+an even pace would stand (or, for a budget counted by periods, a tick for each period), what is left, and under them the
+figures. A budget that holds others has a chevron that opens them under it; a click anywhere else on a row shows the
+transactions of its category.
 """
 from __future__ import annotations
 
 from functools import partial
 from typing import Optional
 
-from PyQt5.QtCore import QRectF, QSize, Qt, pyqtSignal
-from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPaintEvent
-from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
+from PyQt5.QtCore import QEvent, QRectF, QSize, Qt, pyqtSignal
+from PyQt5.QtGui import QColor, QFont, QFontMetrics, QHelpEvent, QPainter, QPaintEvent
+from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QToolTip, QVBoxLayout, QWidget
 
 from budgie.gui.app import BudgieApp
-from budgie.gui.logic.budget_card import BudgetRow
+from budgie.gui.logic.budget_card import BudgetRow, Tick
+from budgie.gui.logic.stat_changes import Tone
 from budgie.gui.widgets.dashboard_charts import ClickableRow
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.tone import tone_color
@@ -84,6 +86,60 @@ class BudgetBar(QWidget):
             painter.setBrush(QColor(p.text_primary))
             x = min(max(width * self._pace, 1.0), width - 1.0)
             painter.drawRect(QRectF(x - 1, 0, 2, _BAR + 2 * _MARKER_OVERHANG))
+        painter.end()
+
+
+class TickStrip(QWidget):
+    """A tick for each period of a budget counted by periods: green where it was kept, coral where it was not.
+
+    Pointing at a tick says its period and its figures. With no ticks (too many periods to draw) only the track shows.
+    """
+
+    def __init__(self, ticks: tuple[Tick, ...], parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._ticks = ticks
+        self.setFixedHeight(_BAR + 2 * _MARKER_OVERHANG)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    @property
+    def ticks(self) -> tuple[Tick, ...]:
+        """The ticks drawn, oldest first."""
+        return self._ticks
+
+    def _slot(self) -> float:
+        """The width of the room of one tick."""
+        return self.width() / len(self._ticks) if self._ticks else 0.0
+
+    def tick_at(self, x: float) -> Optional[Tick]:
+        """The tick whose room holds the horizontal position ``x``; ``None`` outside the ticks."""
+        slot = self._slot()
+        index = int(x // slot) if slot else -1
+        return self._ticks[index] if 0 <= index < len(self._ticks) else None
+
+    def event(self, event: Optional[QEvent]) -> bool:
+        if isinstance(event, QHelpEvent):                   # a tip that follows the tick under the pointer
+            tick = self.tick_at(event.pos().x())
+            if tick is None:
+                QToolTip.hideText()
+                event.ignore()
+            else:
+                QToolTip.showText(event.globalPos(), tick.tip, self)
+            return True
+        return super().event(event)
+
+    def paintEvent(self, event: Optional[QPaintEvent]) -> None:
+        p = BudgieApp.instance().palette
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        width, top = float(self.width()), float(_MARKER_OVERHANG)
+        painter.setBrush(QColor(p.main_bg))
+        painter.drawRoundedRect(QRectF(0, top, width, _BAR), _BAR / 2, _BAR / 2)
+        slot = self._slot()
+        gap = 1.0 if slot > 4 else 0.0
+        for index, tick in enumerate(self._ticks):
+            painter.setBrush(QColor(tone_color(Tone.GOOD if tick.met else Tone.BAD)))
+            painter.drawRoundedRect(QRectF(index * slot, top, max(1.0, slot - gap), _BAR), 1.5, 1.5)
         painter.end()
 
 
@@ -187,9 +243,14 @@ class BudgetList(QWidget):
         name.setStyleSheet(f"color: {p.text_primary}; font-size: {t.size_body}pt; border: none;")
         head.addWidget(name, stretch=1)
         line.addWidget(cell)
-        bar = BudgetBar(color)
-        bar.set_values(row.used, row.household, row.pace)
-        line.addWidget(bar, stretch=1)
+        if row.ticks is None:
+            bar = BudgetBar(color)
+            bar.set_values(row.used, row.household, row.pace)
+            line.addWidget(bar, stretch=1)
+        else:
+            strip = TickStrip(row.ticks)
+            strip.setObjectName("ticks")
+            line.addWidget(strip, stretch=1)
         left = QLabel(row.left)
         left.setObjectName("left")
         left.setFixedWidth(84)
@@ -224,4 +285,4 @@ class BudgetList(QWidget):
                 self._add(child, depth + 1)
 
 
-__all__ = ["BudgetBar", "BudgetList"]
+__all__ = ["BudgetBar", "BudgetList", "TickStrip"]

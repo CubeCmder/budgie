@@ -3,7 +3,8 @@ budgie/gui/logic/budget_card.py
 
 What the "Budget" card says, without Qt: one row for each budget (a cap on an expense category), how much of it is used
 up, where the pace of the span stands, and the words and tone of each. A budget holds the budgets below it as the rows
-that open under it; a budget for all expenses is a total and stands apart above the rest.
+that open under it; a budget for all expenses is a total and stands apart above the rest. A budget can also be counted by
+the whole periods it holds ("9 of 10 months within budget"): a row of ticks, one for each period, in place of a bar.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from typing import Optional
 
 from budgie.analysis.aggregate import Period
 from budgie.analysis.entries import CategoryView, Entry
-from budgie.analysis.goal_progress import BudgetNode, GoalProgress, Standing, budget_tree
+from budgie.analysis.goal_progress import BudgetNode, GoalPeriods, GoalProgress, Standing, budget_tree, unfollowed
 from budgie.analysis.span import Span
 from budgie.gui.logic.money import fmt_money
 from budgie.gui.logic.stat_changes import Tone
@@ -34,7 +35,39 @@ class Order(Enum):
 #: The orders the card offers, with the words of the options menu.
 ORDERS = ((Order.MOST_USED, "Most used first"), (Order.CATEGORY, "By category"))
 
+
+
+class Count(Enum):
+    """How a budget shorter than the range looked at is counted (a calendar period only; a free range counts by periods)."""
+
+    TOTAL = "total"
+    PERIODS = "periods"
+
+
+#: The ways to count that the card offers, with the words of the options menu.
+COUNT_CHOICES = ((Count.TOTAL, "Total against the budget"), (Count.PERIODS, "Periods within the budget"))
+
+#: A row of ticks with more periods than this is not drawn (a tick would be a hair thin); the figures still say it all.
+MAX_TICKS = 60
+
 _TONES = {Standing.ON_TRACK: Tone.GOOD, Standing.AT_RISK: Tone.WARN, Standing.OVER: Tone.BAD}
+_NOUNS = {Period.WEEK: "week", Period.MONTH: "month", Period.QUARTER: "quarter", Period.YEAR: "year"}
+
+
+@dataclass(frozen=True)
+class Tick:
+    """One period of a budget counted by periods.
+
+    Attributes
+    ----------
+    met : bool
+        The budget was kept in it.
+    tip : str
+        What the tick says when pointed at (``"March 2026: $612 of $400"``).
+    """
+
+    met: bool
+    tip: str
 
 
 @dataclass(frozen=True)
@@ -76,6 +109,12 @@ class BudgetRow:
         The tone of the row the note names.
     total : bool
         The budget is for all expenses: the card shows it apart from the rest, with no rows to open.
+    ticks : tuple[Tick, ...] or None
+        ``None`` for a budget measured as a total, which is drawn as a bar. A tuple for a budget counted by periods: the
+        periods, oldest first (empty when there are too many to draw), drawn as ticks in place of the bar. Then ``used``,
+        ``household`` and ``pace`` mean nothing.
+    misses : int
+        In how many periods a budget counted by periods was not kept.
     """
 
     name: str
@@ -91,6 +130,20 @@ class BudgetRow:
     note: str = ""
     note_tone: Tone = Tone.NEUTRAL
     total: bool = False
+    ticks: Optional[tuple[Tick, ...]] = None
+    misses: int = 0
+
+
+def _period_name(span: Span, short: bool = False) -> str:
+    """A calendar period in words: ``"2026"``, ``"Q1 2026"``, ``"March 2026"`` (``"Mar 2026"`` when short), ``"week of Mar 2"``."""
+    first = span.first
+    if span.unit is Period.YEAR:
+        return str(first.year)
+    if span.unit is Period.QUARTER:
+        return f"Q{(first.month - 1) // 3 + 1} {first.year}"
+    if span.unit is Period.WEEK:
+        return f"week of {first.strftime('%b')} {first.day}"
+    return first.strftime("%b %Y" if short else "%B %Y")
 
 
 def _name(view: CategoryView, category_id: CategoryId, above: int = 1) -> str:
@@ -136,13 +189,7 @@ def _window_label(progress: GoalProgress, span: Span, as_of: date) -> str:
     window = progress.span
     if window is None or window == span:
         return ""
-    first = window.first
-    if window.unit is Period.YEAR:
-        name = str(first.year)
-    elif window.unit is Period.QUARTER:
-        name = f"Q{(first.month - 1) // 3 + 1} {first.year}"
-    else:
-        name = first.strftime("%B %Y")
+    name = _period_name(window)
     through = progress.through
     if through is None or through >= window.last:
         return name
@@ -159,10 +206,19 @@ def _keys(state: LedgerState, category_id: CategoryId) -> frozenset[object]:
     return frozenset({("cat", category_id)})
 
 
+def _weight(node: BudgetNode) -> float:
+    """How much trouble a budget is in, to put it first: the share used, or for a count the share of periods missed."""
+    if node.progress is not None:
+        return float(node.progress.used)
+    assert node.periods is not None
+    count = len(node.periods.periods)
+    return (count - node.periods.met) / count if count else 0.0
+
+
 def _sorted(nodes: Iterable[BudgetNode], order: Order) -> list[BudgetNode]:
     """Budgets of one level in the order asked for; the tree gives them by the path of the category."""
     if order is Order.MOST_USED:
-        return sorted(nodes, key=lambda node: node.progress.used, reverse=True)    # a stable sort: a tie keeps the path
+        return sorted(nodes, key=_weight, reverse=True)             # a stable sort: a tie keeps the path
     return list(nodes)
 
 
@@ -179,11 +235,16 @@ def _note(children: tuple[BudgetRow, ...]) -> tuple[str, Tone]:
     -------
     tuple[str, Tone]
         ``("Coffee over +1", Tone.BAD)``: the name of the row that is passed (else the first one at risk), the word,
-        and how many more are in trouble. ``("", Tone.NEUTRAL)`` when none is.
+        and how many more are in trouble. When none is but some budgets counted by periods were missed in some,
+        ``("Coffee missed 3", Tone.NEUTRAL)`` names the one with most misses. ``("", Tone.NEUTRAL)`` when none is.
     """
     trouble = [row for row in children if row.tone in (Tone.BAD, Tone.WARN)]
     if not trouble:
-        return "", Tone.NEUTRAL
+        lagging = [row for row in children if row.misses]          # budgets counted by periods that were missed in some
+        if not lagging:
+            return "", Tone.NEUTRAL
+        most = max(lagging, key=lambda row: row.misses)             # the first of equals
+        return f"{most.name} missed {most.misses}" + (f" +{len(lagging) - 1}" if len(lagging) > 1 else ""), Tone.NEUTRAL
     worst = next((row for row in trouble if row.tone is Tone.BAD), trouble[0])
     text = f"{worst.name} {'over' if worst.tone is Tone.BAD else 'at risk'}"
     if len(trouble) > 1:
@@ -191,15 +252,37 @@ def _note(children: tuple[BudgetRow, ...]) -> tuple[str, Tone]:
     return text, worst.tone
 
 
+def _count_row(state: LedgerState, view: CategoryView, counted: GoalPeriods, above: int, category_id: CategoryId,
+               children: tuple[BudgetRow, ...], note: str, note_tone: Tone) -> BudgetRow:
+    """The row of a budget counted by periods: how many were kept, which were not, and a tick for each period."""
+    assert counted.goal.per is not None                             # only a goal with a unit has periods
+    periods, missed = counted.periods, [result for result in counted.periods if not result.met]
+    noun = _NOUNS[Period(counted.goal.per.value)] + ("" if len(periods) == 1 else "s")
+    detail = f"{counted.met} of {len(periods)} {noun} within budget"
+    if missed:
+        shown = [f"{_period_name(result.span, True)} (+{fmt_money(result.counted - result.allowance)})"
+                 for result in missed[:3]]
+        more = f", +{len(missed) - 3} more" if len(missed) > 3 else ""
+        detail += f" · missed: {', '.join(shown)}{more}"
+    ticks = tuple(Tick(result.met, f"{_period_name(result.span)}: {fmt_money(result.counted)} of {fmt_money(result.allowance)}")
+                  for result in periods) if len(periods) <= MAX_TICKS else ()
+    return BudgetRow(_name(view, category_id, above), 0.0, 0.0, None, f"{len(missed)} missed" if missed else "All met",
+                     detail, _keys(state, category_id), Tone.NEUTRAL if missed else Tone.GOOD, category_id, children, note,
+                     note_tone, ticks=ticks, misses=len(missed))
+
+
 def _row(state: LedgerState, view: CategoryView, node: BudgetNode, above: int, order: Order, span: Span,
          as_of: date) -> BudgetRow:
     """The row of a budget with the rows inside it; ``above`` is the length of the path of the budget it is inside."""
-    progress = node.progress
-    category_id = progress.goal.category_id
+    category_id = node.goal.category_id
     assert category_id is not None                                  # a budget is always on a category
     depth = len(view.path(category_id))
     children = tuple(_row(state, view, child, depth, order, span, as_of) for child in _sorted(node.children, order))
     note, note_tone = _note(children)
+    if node.periods is not None:
+        return _count_row(state, view, node.periods, above, category_id, children, note, note_tone)
+    progress = node.progress
+    assert progress is not None                                     # a node has one or the other
     allowance = progress.allowance
     elapsed = progress.elapsed
     pace = float(elapsed) if elapsed is not None and 0 < elapsed < 1 else None
@@ -221,7 +304,8 @@ def _row(state: LedgerState, view: CategoryView, node: BudgetNode, above: int, o
 
 
 def budget_rows(state: Optional[LedgerState], everything: Iterable[Entry], viewed: Iterable[Entry], span: Optional[Span],
-                as_of: date, order: Order = Order.MOST_USED) -> Optional[list[BudgetRow]]:
+                as_of: date, order: Order = Order.MOST_USED, data_span: Optional[tuple[date, date]] = None,
+                count: Count = Count.TOTAL) -> Optional[list[BudgetRow]]:
     """The rows of the card.
 
     Parameters
@@ -235,18 +319,23 @@ def budget_rows(state: Optional[LedgerState], everything: Iterable[Entry], viewe
     span : Optional[Span]
         The range of the date filter. A budget of a shorter or equal unit is turned into the dollars of this range; one of
         a longer unit is followed over its own period (see ``goal_window``). A free range, which is not one whole week,
-        month, quarter or year, follows none.
+        month, quarter or year, counts every budget by the whole periods it holds.
     as_of : date
         The day that counts as today; the part of the period that is over sets the pace.
     order : Order
-        ``MOST_USED`` puts the budget with the largest share used first (the passed ones lead), ``CATEGORY`` orders by
-        the path of the category. It orders the rows inside every budget too.
+        ``MOST_USED`` puts the budget with the largest share used first (the passed ones lead; a budget counted by
+        periods stands where its share of missed periods puts it), ``CATEGORY`` orders by the path of the category. It
+        orders the rows inside every budget too.
+    data_span : tuple[date, date], optional
+        The first and the last day of the data: a period counts only inside them.
+    count : Count
+        ``PERIODS`` counts the budgets of a unit shorter than a calendar period looked at by the periods they hold, too.
 
     Returns
     -------
     Optional[list[BudgetRow]]
-        ``None`` when there is no project or no span to measure. An empty list when no budget is set or the range is
-        free (``empty_message`` says which). A budget for all
+        ``None`` when there is no project or no span to measure. An empty list when no budget is set or none has a period
+        to count (``empty_message`` says which). A budget for all
         expenses comes first, as a total with no rows inside it (``total``); the budgets that it holds follow at the
         top level, so rows nest one level at most (a category and its subcategories).
     """
@@ -254,7 +343,7 @@ def budget_rows(state: Optional[LedgerState], everything: Iterable[Entry], viewe
         return None
     view = CategoryView(state)
     rows: list[BudgetRow] = []
-    for node in _sorted(budget_tree(state, everything, viewed, span, as_of), order):
+    for node in _sorted(budget_tree(state, everything, viewed, span, as_of, data_span, count is Count.PERIODS), order):
         row = _row(state, view, node, 1, order, span, as_of)
         if state.categories[row.id].level is CategoryLevel.One:
             rows.append(replace(row, children=(), note="", note_tone=Tone.NEUTRAL, total=True))
@@ -264,17 +353,15 @@ def budget_rows(state: Optional[LedgerState], everything: Iterable[Entry], viewe
     return rows
 
 
-def empty_message(state: Optional[LedgerState], span: Optional[Span], rows: Optional[list[BudgetRow]]) -> str:
+def empty_message(rows: Optional[list[BudgetRow]], left_out: str = "") -> str:
     """What the card says in place of the rows, when there are none.
 
     Parameters
     ----------
-    state : Optional[LedgerState]
-        The ledger; ``None`` while no project is open.
-    span : Optional[Span]
-        The range of the date filter.
     rows : Optional[list[BudgetRow]]
         What ``budget_rows`` gave.
+    left_out : str
+        What ``unfollowed_note`` gave: not empty when budgets are set but none has a period to count.
 
     Returns
     -------
@@ -285,9 +372,41 @@ def empty_message(state: Optional[LedgerState], span: Optional[Span], rows: Opti
         return "Nothing to measure yet: no project is open, or it has no transactions."
     if rows:
         return ""
-    if span is not None and span.unit is None:
-        return "Budgets are followed over a week, a month, a quarter or a year. Pick one of those in the date selector."
+    if left_out:
+        return "No budget has a complete period with data in this range. Pick a longer range, or a week, month, quarter or year."
     return "No expense budget yet. Give an expense category a goal on the Categories page to follow it here."
 
 
-__all__ = ["BudgetRow", "ORDERS", "Order", "budget_rows", "empty_message"]
+def unfollowed_note(state: Optional[LedgerState], span: Optional[Span], as_of: date,
+                    data_span: Optional[tuple[date, date]], count: Count = Count.TOTAL) -> str:
+    """The line under the rows that names the budgets left out because no period of their unit counts in the range.
+
+    Parameters
+    ----------
+    state : Optional[LedgerState]
+        The ledger; ``None`` while no project is open.
+    span, as_of, data_span, count
+        As for ``budget_rows``.
+
+    Returns
+    -------
+    str
+        ``"Not shown, as this range holds no complete period of their unit with data: 1 yearly budget and 2 quarterly
+        budgets."``; empty when every budget is followed.
+    """
+    if state is None or span is None:
+        return ""
+    goals = unfollowed(state, span, as_of, data_span, count is Count.PERIODS)
+    counts: dict[str, int] = {}
+    for goal in goals:
+        assert goal.per is not None                                 # a goal that has periods to count has a unit
+        counts[goal.per.value] = counts.get(goal.per.value, 0) + 1  # goals come from the shortest unit to the longest
+    parts = [f"{n} {unit} budget{'' if n == 1 else 's'}" for unit, n in counts.items()]
+    if not parts:
+        return ""
+    names = parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+    return f"Not shown, as this range holds no complete period of their unit with data: {names}."
+
+
+__all__ = ["BudgetRow", "COUNT_CHOICES", "Count", "MAX_TICKS", "ORDERS", "Order", "Tick", "budget_rows", "empty_message",
+           "unfollowed_note"]

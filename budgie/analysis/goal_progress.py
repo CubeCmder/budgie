@@ -19,6 +19,9 @@ A goal (``budgie.ledger.records.goals.GoalRecord``) is an amount. This module wo
 * **The pace.** The share of the span that is over on the day that counts as today. A cap is at risk when the spending so
   far, carried over the whole span, would pass it. A target is at risk when it would fall short. A yearly goal is never
   at risk: one payment (the insurance) would "project" four times the cap.
+* **The periods.** Over a free range (and, when asked, over a calendar period that is longer than the goal's unit) a goal is
+  not scaled: ``goal_periods`` counts the whole periods of its own unit that lie in the range, are over and have data,
+  and says for each whether the goal was kept, so "9 of 10 months within budget". Nothing is judged on a part of a unit.
 * **The window.** A goal is followed over a calendar period, never a free range. Looking at a whole week, month, quarter or
   year, a goal of a shorter or equal unit is scaled to what is looked at, and a goal of a longer unit is followed over
   its own period (``goal_window``): in March a yearly goal reads "so far in 2026", counted to the end of March, or to
@@ -28,14 +31,14 @@ The entries passed in are cut by span here, so the caller gives them whatever th
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from enum import Enum
-from typing import Optional
+from typing import Optional, Union
 
-from budgie.analysis.aggregate import Period, Total, group_by
+from budgie.analysis.aggregate import Period, Total, by_period, group_by
 from budgie.analysis.compare import within
 from budgie.analysis.entries import CategoryView, Entry
 from budgie.analysis.measures import flow_amount
@@ -280,6 +283,36 @@ def goal_window(goal: GoalRecord, span: Span) -> Optional[Span]:
     return span if _LENGTH[unit] <= _LENGTH[span.unit] else Span.of(unit, span.last)
 
 
+def _matcher(state: LedgerState, goal: GoalRecord, view: CategoryView
+             ) -> Optional[tuple[GoalKind, CategoryType, Callable[[Entry], bool]]]:
+    """What a goal counts: whether it is a cap or a target, the cash-flow bucket it is measured in, and which entries count.
+
+    Returns
+    -------
+    Optional[tuple[GoalKind, CategoryType, Callable[[Entry], bool]]]
+        ``None`` when the goal takes no measure: its category is gone, or is a transfer or has no type. A goal on a
+        level-One category counts the whole bucket by cash flow, so the expenses that are not filed count toward a budget
+        for all expenses, as they do in the dashboard; a goal on a group caps what the group costs.
+    """
+    if goal.category_id is None:
+        group_id = goal.group_id
+
+        def in_group(entry: Entry) -> bool:
+            return entry.flow is CategoryType.Expense and any(g.id == group_id for g in entry.groups)
+
+        return GoalKind.CAP, CategoryType.Expense, in_group
+    category = state.categories.get(goal.category_id)
+    kind = kind_of(view.type_of(goal.category_id)) if category is not None else None
+    if category is None or kind is None:
+        return None
+    flow = view.type_of(goal.category_id)
+    assert flow is not None
+    if category.level is CategoryLevel.One:
+        return kind, flow, lambda entry: entry.flow is flow
+    subtree = _subtree(state, goal.category_id)
+    return kind, flow, lambda entry: entry.target is not None and entry.target.id in subtree
+
+
 def goal_progress(state: LedgerState, goal: GoalRecord, everything: Iterable[Entry], viewed: Iterable[Entry],
                   span: Span, as_of: date, view: Optional[CategoryView] = None,
                   through: Optional[date] = None) -> Optional[GoalProgress]:
@@ -312,27 +345,10 @@ def goal_progress(state: LedgerState, goal: GoalRecord, everything: Iterable[Ent
         count toward a budget for all expenses, as they do in the dashboard.
     """
     view = view or CategoryView(state)
-    if goal.category_id is not None:
-        category = state.categories.get(goal.category_id)
-        kind = kind_of(view.type_of(goal.category_id)) if category is not None else None
-        if category is None or kind is None:
-            return None
-        flow = view.type_of(goal.category_id)
-        assert flow is not None
-        if category.level is CategoryLevel.One:
-            def matches(entry: Entry) -> bool:
-                return entry.flow is flow
-        else:
-            subtree = _subtree(state, goal.category_id)
-
-            def matches(entry: Entry) -> bool:
-                return entry.target is not None and entry.target.id in subtree
-    else:
-        kind, flow = GoalKind.CAP, CategoryType.Expense      # a group's goal caps what the group costs
-        group_id = goal.group_id
-
-        def matches(entry: Entry) -> bool:
-            return entry.flow is CategoryType.Expense and any(g.id == group_id for g in entry.groups)
+    found = _matcher(state, goal, view)
+    if found is None:
+        return None
+    kind, flow, matches = found
 
     counted_to = span if through is None else span.cut(through)     # None: the days counted have not begun
 
@@ -383,31 +399,156 @@ def goals_progress(state: LedgerState, everything: Iterable[Entry], viewed: Iter
 
 
 @dataclass(frozen=True)
+class PeriodResult:
+    """One whole period of a goal's unit and whether the goal was kept in it.
+
+    Attributes
+    ----------
+    span : Span
+        The period (one calendar unit).
+    allowance : Decimal
+        The dollars of the goal for the period (see ``allowance``).
+    counted : Decimal
+        What the filtered entries add up to in the period.
+    met : bool
+        A cap is met when ``counted`` is not above the allowance, a target when it reaches it.
+    """
+
+    span: Span
+    allowance: Decimal
+    counted: Decimal
+    met: bool
+
+
+@dataclass(frozen=True)
+class GoalPeriods:
+    """A goal counted by the whole periods of its own unit that a range holds, not scaled to the range.
+
+    Attributes
+    ----------
+    goal : GoalRecord
+        The goal.
+    kind : GoalKind
+        Whether it is a cap or a target.
+    periods : tuple[PeriodResult, ...]
+        The periods that count, oldest first: whole, over, and inside the days that the data covers.
+    """
+
+    goal: GoalRecord
+    kind: GoalKind
+    periods: tuple[PeriodResult, ...]
+
+    @property
+    def met(self) -> int:
+        """In how many periods the goal was kept."""
+        return sum(1 for result in self.periods if result.met)
+
+
+def _periods_of(goal: GoalRecord, span: Span, as_of: date, data_span: Optional[tuple[date, date]]) -> list[Span]:
+    """The periods of the goal's unit that count in ``span``: whole, over by ``as_of`` and inside the data's days."""
+    if goal.per is None or data_span is None:
+        return []
+    first, last = data_span
+    return [period for period in span.whole(Period(goal.per.value))
+            if period.last < as_of and first <= period.first and period.last <= last]
+
+
+def goal_periods(state: LedgerState, goal: GoalRecord, viewed: Iterable[Entry], span: Span, as_of: date,
+                 data_span: Optional[tuple[date, date]], view: Optional[CategoryView] = None) -> Optional[GoalPeriods]:
+    """Count the whole periods in which a goal was kept.
+
+    A period counts only when it lies inside ``span``, is over (its last day is before ``as_of``) and lies inside the
+    days that the data covers, so a month before the first import or after the last transaction is never "kept".
+
+    Parameters
+    ----------
+    state : LedgerState
+        The ledger the goal is in.
+    goal : GoalRecord
+        The goal.
+    viewed : Iterable[Entry]
+        The entries that the filters let through, whatever their date.
+    span : Span
+        The range looked at, a calendar period or a free range.
+    as_of : date
+        The day that counts as today.
+    data_span : tuple[date, date], optional
+        The first and the last day of the data; ``None`` when there is none.
+    view : CategoryView, optional
+        The paths and types of the categories; made from ``state`` when left out.
+
+    Returns
+    -------
+    Optional[GoalPeriods]
+        ``None`` when the goal takes no measure or has no unit; otherwise the periods, which may be none.
+    """
+    view = view or CategoryView(state)
+    found = _matcher(state, goal, view)
+    if found is None or goal.per is None:
+        return None
+    kind, flow, matches = found
+    unit = Period(goal.per.value)
+    totals = group_by([entry for entry in viewed if matches(entry)], by_period(unit))
+    results = []
+    for period in _periods_of(goal, span, as_of, data_span):
+        counted = flow_amount(flow, totals.get(period.first, Total()))
+        allowed = allowance(state, goal, period).amount
+        met = counted <= allowed if kind is GoalKind.CAP else counted >= allowed
+        results.append(PeriodResult(period, allowed, counted, met))
+    return GoalPeriods(goal, kind, tuple(results))
+
+
+@dataclass(frozen=True)
 class BudgetNode:
     """A budget and the budgets inside it.
 
     Attributes
     ----------
-    progress : GoalProgress
-        The cap, measured over the span.
+    progress : GoalProgress or None
+        The cap, measured over a period as a total; ``None`` for a budget counted by periods.
     children : tuple[BudgetNode, ...]
         The caps whose nearest goal above is this one, by the path of their category. A cap may skip a level: a goal on
         Coffee with none on Food hangs directly under a goal on all expenses.
+    periods : GoalPeriods or None
+        The cap counted by whole periods; ``None`` for a budget measured as a total. One of the two is set.
     """
 
-    progress: GoalProgress
+    progress: Optional[GoalProgress]
     children: tuple["BudgetNode", ...] = ()
+    periods: Optional[GoalPeriods] = None
+
+    @property
+    def goal(self) -> GoalRecord:
+        """The goal of the budget."""
+        measured = self.progress or self.periods
+        assert measured is not None
+        return measured.goal
 
 
-def budget_tree(state: LedgerState, everything: Iterable[Entry], viewed: Iterable[Entry], span: Span,
-                as_of: date) -> list[BudgetNode]:
+def _by_periods(goal: GoalRecord, span: Span, by_periods: bool) -> bool:
+    """Whether a goal is counted by the periods it holds, and not as a total over a window.
+
+    A free range holds no calendar period to follow a total over, so every goal is counted by periods there. In a
+    calendar period only a goal of a shorter unit can be, and only when asked.
+    """
+    if goal.per is None:
+        return False
+    if span.unit is None:
+        return True
+    return by_periods and _LENGTH[Period(goal.per.value)] < _LENGTH[span.unit]
+
+
+def budget_tree(state: LedgerState, everything: Iterable[Entry], viewed: Iterable[Entry], span: Span, as_of: date,
+                data_span: Optional[tuple[date, date]] = None, by_periods: bool = False) -> list[BudgetNode]:
     """Measure the caps of the ledger as a tree, each below the nearest goal that holds it down.
 
     A budget for Food holds Groceries and Coffee to at most its amount, so their goals are budgets inside it; a goal on
     a category with no goal above it starts a tree. Targets (income, savings) and goals on groups are not budgets.
-    Every goal is measured as ``goal_progress`` measures it, so the allowance of a goal below is scaled to its window and
-    already lowered by the goals above. The window is ``goal_window``: the span for a goal of a shorter or equal unit, the
-    goal's own calendar period for a longer one, counted only up to the end of the span (or today).
+    A goal is measured as a total as ``goal_progress`` measures it, so the allowance of a goal below is scaled to its
+    window and already lowered by the goals above. The window is ``goal_window``: the span for a goal of a shorter or
+    equal unit, the goal's own calendar period for a longer one, counted only up to the end of the span (or today). A goal
+    counted by periods (see ``goal_periods``) is a node with ``periods`` and no ``progress``; a goal that has no period to
+    count is left out (``unfollowed`` lists them).
 
     Parameters
     ----------
@@ -419,42 +560,90 @@ def budget_tree(state: LedgerState, everything: Iterable[Entry], viewed: Iterabl
         What is looked at.
     as_of : date
         The day that counts as today.
+    data_span : tuple[date, date], optional
+        The first and the last day of the data, for the periods that count.
+    by_periods : bool
+        Count the goals of a unit shorter than the span by periods too, and not as a total scaled up to the span. A free
+        range counts every goal by periods whatever this says.
 
     Returns
     -------
     list[BudgetNode]
         The goals with no goal above, by the path of their category (``goals_progress`` order), each with the goals
-        below it in the same order. Empty when ``span`` is a free range, as no goal is followed there.
+        below it in the same order.
     """
     pool, seen = list(everything), list(viewed)
     view = CategoryView(state)
-    measured: dict[GoalId, GoalProgress] = {}
+    measured: dict[GoalId, Union[GoalProgress, GoalPeriods]] = {}
     for goal in state.goals.values():
-        window = goal_window(goal, span) if goal.category_id is not None else None
-        if window is None:
+        if goal.category_id is None:
             continue
-        if window == span:
-            p = goal_progress(state, goal, pool, seen, span, as_of, view)
+        found: Union[GoalProgress, GoalPeriods, None]
+        if _by_periods(goal, span, by_periods):
+            found = goal_periods(state, goal, seen, span, as_of, data_span, view)
+            if found is not None and not found.periods:
+                continue
+        elif (window := goal_window(goal, span)) is None:
+            continue
+        elif window == span:
+            found = goal_progress(state, goal, pool, seen, span, as_of, view)
         else:                                                  # a longer goal stands where the span ends, or today
             through = min(as_of, span.last)
-            p = goal_progress(state, goal, pool, seen, window, through, view, through)
-        if p and p.kind is GoalKind.CAP:
-            measured[goal.id] = p
+            found = goal_progress(state, goal, pool, seen, window, through, view, through)
+        if found and found.kind is GoalKind.CAP:
+            measured[goal.id] = found
 
-    below: dict[Optional[GoalId], list[GoalProgress]] = {}
+    below: dict[Optional[GoalId], list[Union[GoalProgress, GoalPeriods]]] = {}
     for p in measured.values():
         parent = next((above.id for above in limiting_goals(state, p.goal) if above.id in measured), None)
         below.setdefault(parent, []).append(p)
 
-    def order(p: GoalProgress) -> tuple[str, tuple[int, str]]:
+    def order(p: Union[GoalProgress, GoalPeriods]) -> tuple[str, tuple[int, str]]:
         assert p.goal.category_id is not None                   # chosen above
         return " > ".join(view.path(p.goal.category_id)).lower(), goal_order(p.goal)
 
     def build(parent: Optional[GoalId]) -> list[BudgetNode]:
-        return [BudgetNode(p, tuple(build(p.goal.id))) for p in sorted(below.get(parent, ()), key=order)]
+        nodes = []
+        for p in sorted(below.get(parent, ()), key=order):
+            inside = tuple(build(p.goal.id))
+            nodes.append(BudgetNode(p, inside) if isinstance(p, GoalProgress) else BudgetNode(None, inside, p))
+        return nodes
 
     return build(None)
 
 
-__all__ = ["Allowance", "BudgetNode", "GoalKind", "GoalProgress", "MIN_ELAPSED", "Standing", "allowance",
-           "budget_tree", "goal_progress", "goal_window", "goals_progress", "kind_of", "typical_cap"]
+def unfollowed(state: LedgerState, span: Span, as_of: date, data_span: Optional[tuple[date, date]],
+               by_periods: bool = False) -> list[GoalRecord]:
+    """The caps that ``budget_tree`` leaves out because no period of their unit counts in the range.
+
+    Parameters
+    ----------
+    state : LedgerState
+        The ledger.
+    span, as_of, data_span, by_periods
+        As for ``budget_tree``.
+
+    Returns
+    -------
+    list[GoalRecord]
+        The goals on expense categories counted by periods that have none, from the shortest unit to the longest, then by
+        the path of their category.
+    """
+    view = CategoryView(state)
+    left = [goal for goal in state.goals.values()
+            if goal.category_id is not None and goal.category_id in state.categories
+            and kind_of(view.type_of(goal.category_id)) is GoalKind.CAP and _by_periods(goal, span, by_periods)
+            and not _periods_of(goal, span, as_of, data_span)]
+
+    def order(goal: GoalRecord) -> tuple[int, str]:
+        assert goal.category_id is not None                     # chosen above
+        return goal_order(goal)[0], " > ".join(view.path(goal.category_id)).lower()
+
+    return sorted(left, key=order)
+
+
+__all__ = ["Allowance", "BudgetNode", "GoalKind", "GoalPeriods", "GoalProgress", "MIN_ELAPSED", "PeriodResult", "Standing",
+           "allowance", "budget_tree", "goal_periods", "goal_progress", "goal_window", "goals_progress", "kind_of",
+           "typical_cap", "unfollowed"]
+
+

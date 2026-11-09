@@ -227,3 +227,39 @@ class TestResolvingADateRange(TestCase):
 
     def test_a_range_of_a_whole_month_is_that_month(self):
         self.assertIs(Period.MONTH, DateRange(d(3, 1), d(3, 31)).resolve(self.data).unit)
+
+
+class TestWholeUnitsInside(TestCase):
+    """The calendar units that lie wholly inside a span: an edge that is cut does not count."""
+
+    def test_a_range_holds_the_months_that_it_covers_from_the_first_to_the_last_day(self):
+        found = Span(d(1, 1), d(3, 31)).whole(Period.MONTH)
+        self.assertEqual([(d(1, 1), d(1, 31)), (d(2, 1), d(2, 28)), (d(3, 1), d(3, 31))], [(s.first, s.last) for s in found])
+        self.assertTrue(all(s.unit is Period.MONTH for s in found))
+
+    def test_a_month_that_is_cut_at_either_end_is_left_out(self):
+        found = Span(d(1, 15), d(3, 30)).whole(Period.MONTH)
+        self.assertEqual([d(2, 1)], [s.first for s in found])
+
+    def test_the_end_of_the_year_and_the_start_of_the_next_hold_no_month(self):
+        self.assertEqual([], Span(d(12, 15), d(1, 25, 2027)).whole(Period.MONTH))
+        self.assertEqual([d(12, 1)], [s.first for s in Span(d(12, 1), d(1, 25, 2027)).whole(Period.MONTH)])
+
+    def test_weeks_begin_on_monday(self):
+        found = Span(d(1, 1), d(1, 31)).whole(Period.WEEK)                 # 1 January 2026 is a Thursday
+        self.assertEqual([d(1, 5), d(1, 12), d(1, 19)], [s.first for s in found])
+
+    def test_a_span_that_is_one_unit_holds_that_unit(self):
+        self.assertEqual([Span.of(Period.QUARTER, d(2, 1))], Span.of(Period.QUARTER, d(2, 1)).whole(Period.QUARTER))
+
+    def test_a_short_span_holds_none_of_a_longer_unit(self):
+        for unit in (Period.MONTH, Period.QUARTER, Period.YEAR):
+            self.assertEqual([], Span(d(3, 1), d(3, 3)).whole(unit))
+
+    def test_a_year_holds_four_quarters_and_twelve_months(self):
+        year = Span.of(Period.YEAR, d(6, 1))
+        self.assertEqual((4, 12, 1), tuple(len(year.whole(unit)) for unit in (Period.QUARTER, Period.MONTH, Period.YEAR)))
+
+    def test_a_range_from_a_january_to_the_next_summer_holds_one_whole_year(self):
+        self.assertEqual([d(1, 1, 2025)], [s.first for s in Span(d(1, 1, 2025), d(8, 9, 2026)).whole(Period.YEAR)])
+        self.assertEqual([], Span(d(6, 1, 2025), d(8, 9, 2026)).whole(Period.YEAR))
