@@ -20,7 +20,7 @@ from budgie.analysis import measures
 from budgie.analysis.entries import Entry
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic import dashboard_data as data
-from budgie.gui.logic.budget_card import ORDERS, Order, budget_rows
+from budgie.gui.logic.budget_card import ORDERS, Order, budget_rows, empty_message
 from budgie.gui.logic.card_registry import DEFAULT_ORDER, card_info
 from budgie.gui.logic.movers_card import COUNTS, FLOWS, mover_lists
 from budgie.gui.widgets.budget_list import BudgetList
@@ -224,10 +224,8 @@ class BudgetCard(OverviewCard):
         """Measure every budget over the date range, or say why that cannot be done."""
         self._context = context
         rows = budget_rows(context.state, context.everything, context.undated, context.span, context.as_of, self._order)
-        if rows is None:
-            self._say("Nothing to measure yet: no project is open, or it has no transactions.")
-        elif not rows:
-            self._say("No expense budget yet. Give an expense category a goal on the Categories page to follow it here.")
+        if not rows:
+            self._say(empty_message(context.state, context.span, rows))
         else:
             self._message.hide()
             self._list.set_rows(rows)

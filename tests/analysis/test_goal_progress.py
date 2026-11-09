@@ -7,7 +7,7 @@ from uuid import uuid4
 from budgie.analysis.aggregate import Period
 from budgie.analysis.entries import build_entries
 from budgie.analysis.goal_progress import (
-    GoalKind, MIN_ELAPSED, Standing, allowance, budget_tree, goal_progress, goals_progress, kind_of,
+    GoalKind, MIN_ELAPSED, Standing, allowance, budget_tree, goal_progress, goal_window, goals_progress, kind_of,
     typical_cap,
 )
 from budgie.analysis.span import Span
@@ -486,3 +486,128 @@ class TestTheBudget(World):
     def test_a_ledger_with_no_goal_has_no_budget(self):
         self.add(-120, 3, 2, self.food)
         self.assertEqual([], self.tree())
+
+
+class TestTheWindow(World):
+    """A goal is followed over a calendar period; a longer goal is followed over its own period, never scaled down."""
+
+    WEEK_INTO_APRIL = Span.of(Period.WEEK, date(2026, 4, 1))            # Monday 30 March to Sunday 5 April
+    WEEK_INTO_2027 = Span.of(Period.WEEK, date(2026, 12, 30))           # Monday 28 December to Sunday 3 January
+
+    def window(self, per, span=MARCH):
+        return goal_window(GoalRecord(uuid4(), dec(100), self.food.id, None, per), span)
+
+    def test_a_goal_of_a_shorter_or_equal_unit_is_followed_over_the_span(self):
+        for per in (W, M):
+            self.assertEqual(MARCH, self.window(per))
+        self.assertEqual(Span.of(Period.YEAR, date(2026, 1, 1)), self.window(Y, span=Span.of(Period.YEAR, date(2026, 5, 1))))
+
+    def test_a_goal_of_a_longer_unit_is_followed_over_its_own_period(self):
+        self.assertEqual(Span.of(Period.QUARTER, date(2026, 3, 1)), self.window(Q))
+        self.assertEqual(Span.of(Period.YEAR, date(2026, 3, 1)), self.window(Y))
+
+    def test_each_unit_is_longer_than_the_one_before_it(self):
+        year, quarter, week = (Span.of(unit, date(2026, 5, 20)) for unit in (Period.YEAR, Period.QUARTER, Period.WEEK))
+        self.assertEqual(year, self.window(Q, year))                       # a year holds four quarters: scaled up
+        self.assertEqual(Span.of(Period.YEAR, date(2026, 5, 20)), self.window(Y, quarter))
+        self.assertEqual(Span.of(Period.QUARTER, date(2026, 5, 20)), self.window(Q, week))
+        self.assertEqual(quarter, self.window(M, quarter))
+        self.assertEqual(week, self.window(W, week))
+
+    def test_a_week_belongs_to_the_period_that_holds_its_last_day(self):
+        self.assertEqual(Span.of(Period.MONTH, date(2026, 4, 1)), self.window(M, self.WEEK_INTO_APRIL))
+        self.assertEqual(Span.of(Period.QUARTER, date(2026, 4, 1)), self.window(Q, self.WEEK_INTO_APRIL))
+        self.assertEqual(Span.of(Period.YEAR, date(2027, 1, 1)), self.window(Y, self.WEEK_INTO_2027))
+
+    def test_a_free_range_follows_no_goal(self):
+        free = Span(date(2026, 3, 1), date(2026, 3, 20))
+        for per in (W, M, Q, Y):
+            self.assertIsNone(self.window(per, free))
+
+    def test_a_goal_with_no_unit_takes_any_span(self):
+        total = GoalRecord(uuid4(), dec(100), None, self.trip.id, None)
+        self.assertEqual(Span(date(2026, 3, 1), date(2026, 3, 20)), goal_window(total, Span(date(2026, 3, 1), date(2026, 3, 20))))
+
+
+class TestALongerGoal(World):
+    """A yearly goal of 1200 for Food: 100 in January, 200 in March, 50 in May."""
+
+    def setUp(self):
+        super().setUp()
+        self.add(-100, 1, 10, self.food)
+        self.add(-200, 3, 10, self.food)
+        self.add(-50, 5, 10, self.food)
+        self.yearly = self.goal(self.food, "1200", per=Y)
+
+    def only(self, span=MARCH, as_of=MID):
+        everything = build_entries(self.state)
+        node, = budget_tree(self.state, everything, everything, span, as_of)
+        return node.progress
+
+    def test_it_counts_the_year_so_far(self):
+        p = self.only()
+        self.assertEqual((p.span, p.viewed, p.allowance), (Span.of(Period.YEAR, MID), dec(300), dec(1200)))
+        self.assertEqual(p.elapsed, dec(75) / dec(365))                  # 31 + 28 + 16 days of the year are over
+        self.assertEqual(p.through, MID)
+
+    def test_what_comes_after_the_day_that_ends_the_count_is_left_out(self):
+        self.add(-30, 3, 20, self.food)                      # in March, but after today
+        self.assertEqual(dec(300), self.only(as_of=MID).viewed)
+        self.assertEqual(dec(330), self.only(as_of=date(2026, 6, 1)).viewed)       # March is over: up to its end, not May
+
+    def test_from_a_past_month_it_counts_only_up_to_the_end_of_that_month(self):
+        february = Span.of(Period.MONTH, date(2026, 2, 1))
+        p = self.only(february, as_of=date(2026, 11, 9))
+        self.assertEqual((p.viewed, p.through, p.elapsed), (dec(100), date(2026, 2, 28), dec(59) / dec(365)))
+
+    def test_looked_at_from_the_last_month_it_is_the_whole_year(self):
+        december = Span.of(Period.MONTH, date(2026, 12, 1))
+        p = self.only(december, as_of=date(2027, 2, 1))
+        self.assertEqual((p.viewed, p.through, p.elapsed), (dec(350), date(2026, 12, 31), dec(1)))
+
+    def test_from_a_month_of_a_year_that_has_not_begun_nothing_is_counted(self):
+        txn = TransactionRecord(uuid4(), self.mine.id, as_utc(datetime(2027, 2, 10)), dec(-70), "X")      # dated ahead
+        self.state = self.state.with_transactions([txn]).with_categorizations(
+            {txn.id: Categorization(self.food.id, CategorizationSource.MANUAL)})
+        p = self.only(Span.of(Period.MONTH, date(2027, 2, 1)), as_of=MID)
+        self.assertEqual((p.viewed, p.elapsed, p.standing), (dec(0), dec(0), Standing.ON_TRACK))
+
+    def test_a_year_looked_at_is_the_goal_itself_and_counts_the_whole_year(self):
+        year = Span.of(Period.YEAR, date(2026, 1, 1))
+        p = self.only(year, as_of=date(2026, 6, 1))
+        self.assertEqual((p.span, p.viewed, p.through), (year, dec(350), None))
+
+    def test_one_payment_under_the_cap_is_on_track_whatever_the_pace(self):
+        year = Span.of(Period.YEAR, date(2026, 1, 1))
+        self.add(-800, 3, 12, self.food)                    # 1150 by the end of June: the pace says 2300
+        self.assertEqual(Standing.ON_TRACK, self.only(year, as_of=date(2026, 6, 30)).standing)
+
+    def test_a_quarterly_goal_still_has_a_pace(self):
+        self.state = self.state.without_goals([self.yearly.id])
+        self.add(-200, 2, 10, self.fun)
+        self.goal(self.fun, "300", per=Q)
+        q1 = Span.of(Period.QUARTER, date(2026, 1, 1))
+        p = self.only(q1, as_of=date(2026, 2, 15))           # 200 in 46 of 90 days is about 391
+        self.assertEqual(Standing.AT_RISK, p.standing)
+
+    def test_the_goals_above_are_scaled_to_the_same_period(self):
+        self.state = self.state.without_goals([self.yearly.id])
+        monthly = self.goal(self.food, "300", per=M)         # Food at 300 a month holds Coffee to 3600 over a year
+        coffee = self.goal(self.coffee, "5000", per=Y)
+        everything = build_entries(self.state)
+        food, = budget_tree(self.state, everything, everything, MARCH, MID)
+        inner, = food.children
+        self.assertEqual((inner.progress.goal, inner.progress.allowance, inner.progress.capped_by),
+                         (coffee, dec(3600), monthly))
+
+    def test_a_free_range_has_no_budgets(self):
+        everything = build_entries(self.state)
+        self.assertEqual([], budget_tree(self.state, everything, everything, Span(date(2026, 3, 1), date(2026, 3, 12)), MID))
+
+    def test_a_goal_of_the_same_unit_has_no_stop_before_the_end_of_the_span(self):
+        self.state = self.state.without_goals([self.yearly.id])
+        self.goal(self.food, "500")
+        self.add(-30, 3, 20, self.food)                      # after the day that counts as today, in the span
+        everything = build_entries(self.state)
+        node, = budget_tree(self.state, everything, everything, MARCH, MID)
+        self.assertEqual((node.progress.through, node.progress.viewed), (None, dec(230)))

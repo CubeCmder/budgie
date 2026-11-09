@@ -22,7 +22,7 @@ from tests.gui.test_gui_smoke import HAVE_QT, GuiCase
 pytestmark = pytest.mark.integration
 
 if HAVE_QT:
-    from PyQt5.QtCore import QPoint, Qt
+    from PyQt5.QtCore import QDate, QPoint, Qt
     from PyQt5.QtGui import QColor
     from PyQt5.QtTest import QTest
     from PyQt5.QtWidgets import QAction, QFrame, QLabel, QToolButton
@@ -435,6 +435,8 @@ class TestOnThePage(GuiCase):
         self.projects.apply(set_category_goal(self.food.id, Decimal(500), GoalUnit.MONTH), "Goal")
         self.dash = self.page("Dashboard")
         self.card = next(c for c in self.dash._cards if isinstance(c, BudgetCard))
+        self.dash._panel._date_from.setDate(QDate(2026, 3, 1))              # budgets are followed over a whole month
+        self.dash._panel._date_to.setDate(QDate(2026, 3, 31))
 
     def test_a_goal_that_is_set_shows_on_the_card_at_once(self):
         self.assertEqual(["Food"], [name for name, _, _ in rows_of(self.card._list)])
@@ -458,6 +460,21 @@ class TestOnThePage(GuiCase):
         self.assertEqual(["Food", "Coffee"], [name for name, _, _ in rows_of(self.card._list)])
         self.dash._panel._search.setText("ALPHA")
         self.assertEqual(["Food", "Coffee"], [name for name, _, _ in rows_of(self.card._list)])
+
+    def test_a_range_that_is_not_a_calendar_period_follows_no_budget_and_says_so(self):
+        self.dash._panel._date_to.setDate(QDate(2026, 3, 20))
+        self.assertTrue(self.card._list.isHidden())
+        self.assertIn("a week, a month, a quarter or a year", self.card._message.text())
+        self.dash._panel._date_to.setDate(QDate(2026, 3, 31))
+        self.assertFalse(self.card._list.isHidden())
+        self.assertEqual(["Food"], [name for name, _, _ in rows_of(self.card._list)])
+
+    def test_a_yearly_goal_says_the_year_it_counts(self):
+        (_, _, monthly), = rows_of(self.card._list)
+        self.assertEqual("$100 of $500", monthly)
+        self.projects.apply(set_category_goal(self.food.id, Decimal(6000), GoalUnit.YEAR), "Yearly goal")
+        (_, _, yearly), = rows_of(self.card._list)
+        self.assertEqual("$100 of $6,000 \u00b7 2026 to Mar 31", yearly)           # March is over: the count ends with it
 
     def test_the_card_sits_after_the_movers_in_the_default_layout(self):
         from budgie.gui.widgets.overview_cards import MoversCard

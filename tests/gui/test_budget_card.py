@@ -7,7 +7,7 @@ from uuid import uuid4
 from budgie.analysis.aggregate import Period
 from budgie.analysis.entries import build_entries
 from budgie.analysis.span import Span
-from budgie.gui.logic.budget_card import ORDERS, Order, budget_rows
+from budgie.gui.logic.budget_card import ORDERS, Order, budget_rows, empty_message
 from budgie.gui.logic.stat_changes import Tone
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
@@ -44,8 +44,8 @@ class BudgetCase(TestCase):
         self.state = (LedgerState().with_accounts([self.mine, self.theirs]).with_categories(
             [self.expense, self.income, self.food, self.coffee, self.groceries, self.fun, self.housing, self.pay]))
 
-    def spend(self, amount, target, day=2, account=None):
-        txn = TransactionRecord(uuid4(), (account or self.mine).id, as_utc(datetime(2026, 3, day)), Decimal(-amount), "X")
+    def spend(self, amount, target, day=2, account=None, month=3):
+        txn = TransactionRecord(uuid4(), (account or self.mine).id, as_utc(datetime(2026, month, day)), Decimal(-amount), "X")
         self.state = self.state.with_transactions([txn]).with_categorizations(
             {txn.id: Categorization(target.id, CategorizationSource.MANUAL)})
 
@@ -76,6 +76,15 @@ class TestWhenThereIsNothingToMeasure(BudgetCase):
     def test_no_goal_is_an_empty_list_not_none(self):
         self.spend(100, self.food)
         self.assertEqual([], self.rows())
+
+    def test_each_case_says_what_to_do(self):
+        self.goal(self.food, 500)
+        rows = self.rows()
+        self.assertEqual("", empty_message(self.state, MARCH, rows))
+        self.assertIn("Nothing to measure", empty_message(None, MARCH, None))
+        self.assertIn("Nothing to measure", empty_message(self.state, None, None))
+        self.state = self.state.without_goals(list(self.state.goals))
+        self.assertIn("No expense budget yet", empty_message(self.state, MARCH, self.rows()))
 
 
 class TestARow(BudgetCase):
@@ -354,3 +363,86 @@ class TestTheOrder(BudgetCase):
 
     def test_the_menu_offers_both_orders_with_words(self):
         self.assertEqual([(Order.MOST_USED, "Most used first"), (Order.CATEGORY, "By category")], list(ORDERS))
+
+
+class TestAFreeRange(BudgetCase):
+    FREE = Span(date(2026, 3, 1), date(2026, 3, 12))
+
+    def test_no_budget_is_followed_over_a_range_that_is_not_a_calendar_period(self):
+        self.goal(self.food, 500)
+        self.assertEqual([], self.rows(span=self.FREE))
+
+    def test_the_card_says_which_ranges_it_follows(self):
+        self.goal(self.food, 500)
+        message = empty_message(self.state, self.FREE, self.rows(span=self.FREE))
+        self.assertIn("a week, a month, a quarter or a year", message)
+        self.assertNotIn("No expense budget", message)
+
+
+class TestABudgetOfALongerUnit(BudgetCase):
+    YEAR = Span.of(Period.YEAR, date(2026, 1, 1))
+
+    def setUp(self):
+        super().setUp()
+        self.spend(100, self.food, month=1)
+        self.spend(200, self.food)
+        self.goal(self.food, 1200, per=GoalUnit.YEAR)
+
+    def test_it_says_the_year_so_far(self):
+        row = self.row()
+        self.assertEqual(("$900 left", "$300 of $1,200 \u00b7 2026 so far"), (row.left, row.detail))
+        self.assertAlmostEqual(0.25, row.used)
+        self.assertAlmostEqual(75 / 365, row.pace)               # where the year stands, not where March stands
+
+    def test_looked_at_from_a_past_month_it_counts_to_the_end_of_that_month(self):
+        february = Span.of(Period.MONTH, date(2026, 2, 1))
+        row = self.row(span=february, as_of=date(2026, 11, 9))
+        self.assertEqual("$100 of $1,200 \u00b7 2026 to Feb 28", row.detail)
+        self.assertAlmostEqual(59 / 365, row.pace)
+
+    def test_once_the_year_is_over_it_is_just_the_year_and_has_no_marker(self):
+        december = Span.of(Period.MONTH, date(2026, 12, 1))
+        row = self.row(span=december, as_of=date(2027, 2, 1))
+        self.assertEqual("$300 of $1,200 \u00b7 2026", row.detail)
+        self.assertIsNone(row.pace)
+
+    def test_a_year_looked_at_is_the_goal_itself(self):
+        self.assertEqual("$300 of $1,200", self.row(span=self.YEAR, as_of=date(2026, 6, 30)).detail)
+
+    def test_one_payment_does_not_put_a_yearly_budget_at_risk(self):
+        self.spend(800, self.food, day=12)                      # 1100 by June, which the pace would double
+        row = self.row(span=self.YEAR, as_of=date(2026, 6, 30))
+        self.assertEqual(Tone.GOOD, row.tone)
+        self.assertNotIn("on pace", row.detail)
+
+    def test_a_yearly_budget_that_is_passed_is_over(self):
+        self.spend(1000, self.food, day=12)
+        row = self.row()
+        self.assertEqual((Tone.BAD, "$100 over"), (row.tone, row.left))
+
+    def test_a_quarterly_budget_is_followed_over_the_quarter(self):
+        self.state = self.state.without_goals(list(self.state.goals))
+        self.goal(self.food, 300, per=GoalUnit.QUARTER)
+        january = Span.of(Period.MONTH, date(2026, 1, 1))
+        row = self.row(span=january, as_of=date(2026, 1, 20))
+        self.assertEqual("$100 of $300 \u00b7 Q1 2026 so far", row.detail)
+
+    def test_the_second_quarter_is_named_as_such(self):
+        self.state = self.state.without_goals(list(self.state.goals))
+        self.goal(self.food, 300, per=GoalUnit.QUARTER)
+        row = self.row(span=Span.of(Period.MONTH, date(2026, 5, 1)), as_of=date(2026, 5, 20))
+        self.assertEqual("$0 of $300 \u00b7 Q2 2026 so far", row.detail)
+
+    def test_a_week_into_april_follows_a_monthly_budget_over_april(self):
+        self.state = self.state.without_goals(list(self.state.goals))
+        self.spend(40, self.food, day=2, month=4)
+        self.goal(self.food, 200, per=GoalUnit.MONTH)
+        week = Span.of(Period.WEEK, date(2026, 4, 1))              # 30 March to 5 April
+        row = self.row(span=week, as_of=date(2026, 4, 3))
+        self.assertEqual("$40 of $200 \u00b7 April 2026 so far", row.detail)
+
+    def test_a_shorter_budget_inside_it_is_scaled_to_the_month_and_held_by_it(self):
+        self.goal(self.groceries, 100, per=GoalUnit.WEEK)          # 4.4 weeks of March is 443, the year lets 102 through
+        food, = self.rows()
+        groceries, = food.children
+        self.assertEqual(("Groceries", "$0 of $102 \u00b7 held by Food"), (groceries.name, groceries.detail))

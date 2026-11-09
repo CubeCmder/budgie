@@ -13,8 +13,9 @@ from datetime import date
 from enum import Enum
 from typing import Optional
 
+from budgie.analysis.aggregate import Period
 from budgie.analysis.entries import CategoryView, Entry
-from budgie.analysis.goal_progress import BudgetNode, Standing, budget_tree
+from budgie.analysis.goal_progress import BudgetNode, GoalProgress, Standing, budget_tree
 from budgie.analysis.span import Span
 from budgie.gui.logic.money import fmt_money
 from budgie.gui.logic.stat_changes import Tone
@@ -55,8 +56,9 @@ class BudgetRow:
     left : str
         What is left of the allowance (``"$88 left"``), or by how much it is passed (``"$20 over"``).
     detail : str
-        The spending against the allowance (``"$212 of $300"``), then, where it applies, the pace that would pass the
-        cap (``"on pace for $410"``), the budget above when it holds this one lower (``"held by Food"``) and the
+        The spending against the allowance (``"$212 of $300"``), then, where it applies, the period it counts when that is
+        not the range looked at (``"2026 so far"``, ``"2026 to Feb 28"``), the pace that would pass the cap
+        (``"on pace for $410"``), the budget above when it holds this one lower (``"held by Food"``) and the
         household's figure when the filters show less (``"household $380"``).
     keys : frozenset[object]
         The filter keys that a click sends to the Transactions tab.
@@ -113,6 +115,40 @@ def _name(view: CategoryView, category_id: CategoryId, above: int = 1) -> str:
     return " › ".join(path[above:]) if len(path) > above else "All expenses"       # only an expense takes a cap
 
 
+def _window_label(progress: GoalProgress, span: Span, as_of: date) -> str:
+    """The period a budget counts when it is not the range looked at: a yearly budget looked at from March.
+
+    Parameters
+    ----------
+    progress : GoalProgress
+        The budget, measured.
+    span : Span
+        The range looked at.
+    as_of : date
+        The day that counts as today.
+
+    Returns
+    -------
+    str
+        ``"2026"`` for a period that is over, ``"2026 so far"`` while it runs, ``"2026 to Feb 28"`` when the range looked at
+        is in the past and the count stops there; empty when the budget counts the range itself.
+    """
+    window = progress.span
+    if window is None or window == span:
+        return ""
+    first = window.first
+    if window.unit is Period.YEAR:
+        name = str(first.year)
+    elif window.unit is Period.QUARTER:
+        name = f"Q{(first.month - 1) // 3 + 1} {first.year}"
+    else:
+        name = first.strftime("%B %Y")
+    through = progress.through
+    if through is None or through >= window.last:
+        return name
+    return f"{name} so far" if through >= as_of else f"{name} to {through.strftime('%b')} {through.day}"
+
+
 def _keys(state: LedgerState, category_id: CategoryId) -> frozenset[object]:
     """The filter keys of the category and everything below it (the roll-up vocabulary of the filter)."""
     record = state.categories[category_id]
@@ -155,13 +191,14 @@ def _note(children: tuple[BudgetRow, ...]) -> tuple[str, Tone]:
     return text, worst.tone
 
 
-def _row(state: LedgerState, view: CategoryView, node: BudgetNode, above: int, order: Order) -> BudgetRow:
+def _row(state: LedgerState, view: CategoryView, node: BudgetNode, above: int, order: Order, span: Span,
+         as_of: date) -> BudgetRow:
     """The row of a budget with the rows inside it; ``above`` is the length of the path of the budget it is inside."""
     progress = node.progress
     category_id = progress.goal.category_id
     assert category_id is not None                                  # a budget is always on a category
     depth = len(view.path(category_id))
-    children = tuple(_row(state, view, child, depth, order) for child in _sorted(node.children, order))
+    children = tuple(_row(state, view, child, depth, order, span, as_of) for child in _sorted(node.children, order))
     note, note_tone = _note(children)
     allowance = progress.allowance
     elapsed = progress.elapsed
@@ -169,6 +206,8 @@ def _row(state: LedgerState, view: CategoryView, node: BudgetNode, above: int, o
     remaining = progress.remaining
     left = f"{fmt_money(remaining)} left" if remaining >= 0 else f"{fmt_money(-remaining)} over"
     detail = f"{fmt_money(progress.viewed)} of {fmt_money(allowance)}"
+    if label := _window_label(progress, span, as_of):
+        detail += f" · {label}"
     if progress.standing is Standing.AT_RISK and elapsed:
         detail += f" · on pace for {fmt_money(progress.viewed / elapsed)}"
     if progress.capped_by is not None:
@@ -194,9 +233,11 @@ def budget_rows(state: Optional[LedgerState], everything: Iterable[Entry], viewe
     viewed : Iterable[Entry]
         The entries that every filter but the dates lets through.
     span : Optional[Span]
-        The range of the date filter; every goal is turned into the dollars of this span.
+        The range of the date filter. A budget of a shorter or equal unit is turned into the dollars of this range; one of
+        a longer unit is followed over its own period (see ``goal_window``). A free range, which is not one whole week,
+        month, quarter or year, follows none.
     as_of : date
-        The day that counts as today; the part of the span that is over sets the pace.
+        The day that counts as today; the part of the period that is over sets the pace.
     order : Order
         ``MOST_USED`` puts the budget with the largest share used first (the passed ones lead), ``CATEGORY`` orders by
         the path of the category. It orders the rows inside every budget too.
@@ -204,7 +245,8 @@ def budget_rows(state: Optional[LedgerState], everything: Iterable[Entry], viewe
     Returns
     -------
     Optional[list[BudgetRow]]
-        ``None`` when there is no project or no span to measure. An empty list when no budget is set. A budget for all
+        ``None`` when there is no project or no span to measure. An empty list when no budget is set or the range is
+        free (``empty_message`` says which). A budget for all
         expenses comes first, as a total with no rows inside it (``total``); the budgets that it holds follow at the
         top level, so rows nest one level at most (a category and its subcategories).
     """
@@ -213,7 +255,7 @@ def budget_rows(state: Optional[LedgerState], everything: Iterable[Entry], viewe
     view = CategoryView(state)
     rows: list[BudgetRow] = []
     for node in _sorted(budget_tree(state, everything, viewed, span, as_of), order):
-        row = _row(state, view, node, 1, order)
+        row = _row(state, view, node, 1, order, span, as_of)
         if state.categories[row.id].level is CategoryLevel.One:
             rows.append(replace(row, children=(), note="", note_tone=Tone.NEUTRAL, total=True))
             rows.extend(row.children)
@@ -222,4 +264,30 @@ def budget_rows(state: Optional[LedgerState], everything: Iterable[Entry], viewe
     return rows
 
 
-__all__ = ["BudgetRow", "ORDERS", "Order", "budget_rows"]
+def empty_message(state: Optional[LedgerState], span: Optional[Span], rows: Optional[list[BudgetRow]]) -> str:
+    """What the card says in place of the rows, when there are none.
+
+    Parameters
+    ----------
+    state : Optional[LedgerState]
+        The ledger; ``None`` while no project is open.
+    span : Optional[Span]
+        The range of the date filter.
+    rows : Optional[list[BudgetRow]]
+        What ``budget_rows`` gave.
+
+    Returns
+    -------
+    str
+        A sentence that says why there is nothing and what to do. Empty when there are rows.
+    """
+    if rows is None:
+        return "Nothing to measure yet: no project is open, or it has no transactions."
+    if rows:
+        return ""
+    if span is not None and span.unit is None:
+        return "Budgets are followed over a week, a month, a quarter or a year. Pick one of those in the date selector."
+    return "No expense budget yet. Give an expense category a goal on the Categories page to follow it here."
+
+
+__all__ = ["BudgetRow", "ORDERS", "Order", "budget_rows", "empty_message"]
