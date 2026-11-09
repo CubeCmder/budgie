@@ -23,7 +23,7 @@ pytestmark = pytest.mark.integration
 
 if HAVE_QT:
     from PyQt5.QtCore import QDate, QEvent, QPoint, Qt
-    from PyQt5.QtGui import QColor, QHelpEvent
+    from PyQt5.QtGui import QColor, QHelpEvent, QMouseEvent
     from PyQt5.QtTest import QTest
     from PyQt5.QtWidgets import QAction, QApplication, QFrame, QLabel, QToolButton, QToolTip
 
@@ -41,11 +41,11 @@ def row_of(name="Food", used=0.5, household=0.5, pace=0.25, tone=Tone.GOOD, chil
 
 
 def rows_of(budget_list):
-    """``(name, left, detail)`` of every row drawn in a list, in order."""
+    """``(name, left, detail)`` of every row drawn in a list, in order (the detail of a count is in the tip of ``left``)."""
     found = []
     for row in budget_list.findChildren(ClickableRow):
         name, left, detail = (row.findChild(QLabel, label) for label in ("name", "left", "detail"))
-        found.append((name.toolTip(), left.text(), detail.text()))
+        found.append((name.toolTip(), left.text(), left.toolTip() if detail is None else detail.text()))   # a count has no label
     return found
 
 
@@ -506,9 +506,13 @@ class TestTheTickStrip(GuiCase):
         self.strip.resize(self.WIDTH, self.strip.height())
         self.palette = BudgieApp.instance().palette
 
-    def at(self, x):
+    def at(self, x, y=None):
         image = self.strip.grab().toImage()
-        return QColor(image.pixel(x, image.height() // 2)).name().lower()
+        return QColor(image.pixel(x, image.height() // 2 if y is None else y)).name().lower()
+
+    def point(self, x, y=5):
+        """Tell the strip that the pointer moved to ``x`` (the event, as a tracked move with no button down)."""
+        QApplication.sendEvent(self.strip, QMouseEvent(QEvent.MouseMove, QPoint(x, y), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
 
     def test_a_kept_period_is_green_and_a_missed_one_coral(self):
         from budgie.gui.widgets.tone import tone_color
@@ -539,6 +543,48 @@ class TestTheTickStrip(GuiCase):
 
     def test_the_ticks_are_kept_in_order(self):
         self.assertEqual(self.TICKS, self.strip.ticks)
+
+    def test_the_tick_under_the_pointer_grows_to_the_height_of_the_strip(self):
+        from budgie.gui.widgets.tone import tone_color
+        bad, beside = tone_color(Tone.BAD).lower(), self.at(25, 0)
+        self.assertNotEqual(bad, self.at(75, 0))                    # at rest the tick stands inside the strip
+        self.point(75)
+        self.assertEqual(1, self.strip.hovered)
+        self.assertEqual(bad, self.at(75, 0))
+        self.assertEqual(bad, self.at(75, self.strip.height() - 1))
+        self.assertEqual(beside, self.at(25, 0))                    # the others stay as they were
+
+    def test_the_tick_under_the_pointer_is_wider_by_a_pixel_each_side(self):
+        from budgie.gui.widgets.tone import tone_color
+        good = tone_color(Tone.GOOD).lower()
+        self.assertEqual(self.palette.main_bg.lower(), self.at(99))                # the gap after the second tick
+        self.point(75)
+        self.assertEqual(tone_color(Tone.BAD).lower(), self.at(99))
+        self.assertEqual(tone_color(Tone.BAD).lower(), self.at(49))                # the gap before it
+        self.assertEqual(good, self.at(25))
+
+    def test_the_growth_follows_the_pointer_and_ends_when_it_leaves(self):
+        self.point(25)
+        self.assertEqual(0, self.strip.hovered)
+        self.point(175)
+        self.assertEqual(3, self.strip.hovered)
+        self.point(500)                                             # off the ticks
+        self.assertIsNone(self.strip.hovered)
+        self.point(75)
+        QApplication.sendEvent(self.strip, QEvent(QEvent.Leave))
+        self.assertIsNone(self.strip.hovered)
+
+    def test_the_strip_is_drawn_again_only_when_the_tick_under_the_pointer_changes(self):
+        redraws = []
+        self.strip.update = lambda *args: redraws.append(args)
+        self.point(75)
+        self.point(80)                                              # still the second tick
+        self.assertEqual(1, len(redraws))
+        self.point(125)
+        self.assertEqual(2, len(redraws))
+
+    def test_the_strip_asks_for_moves_without_a_button(self):
+        self.assertTrue(self.strip.hasMouseTracking())
 
 
 class TestRowsCountedByPeriods(BudgetCase, GuiCase):
@@ -573,6 +619,30 @@ class TestRowsCountedByPeriods(BudgetCase, GuiCase):
         self.assertEqual("1 missed", food[0])
         self.assertIn("1 of 2 months within budget", food[1])
 
+    def test_a_count_has_no_figures_line_and_keeps_its_count_in_a_tip(self):
+        self.show(FREE, AFTER)
+        food = next(row for row in self.card._list.findChildren(ClickableRow) if row.findChild(QLabel, "name").toolTip() == "Food")
+        self.assertIsNone(food.findChild(QLabel, "detail"))
+        self.assertIsNone(food.findChild(QLabel, "note"))
+        self.assertEqual(1, food.layout().count())                  # the line of the bar and nothing under it
+        self.assertEqual("1 of 2 months within budget", food.findChild(QLabel, "left").toolTip())
+
+    def test_a_count_with_a_miss_inside_keeps_the_note_and_nothing_else_under_it(self):
+        self.spend(80, self.coffee, month=1)
+        self.goal(self.coffee, 50)
+        self.show(FREE, AFTER)
+        food = next(row for row in self.card._list.findChildren(ClickableRow) if row.findChild(QLabel, "name").toolTip() == "Food")
+        self.assertIsNone(food.findChild(QLabel, "detail"))
+        self.assertEqual("Coffee missed 1", food.findChild(QLabel, "note").text())
+        self.assertNotIn("\u00b7", [label.text() for label in food.findChildren(QLabel)])     # no figures for a dot to part
+        chevrons(self.card._list)[0].click()                        # open: the rows inside say it, so the note goes
+        food = self.card._list.findChildren(ClickableRow)[0]
+        self.assertIsNone(food.findChild(QLabel, "note"))
+
+    def test_a_bar_row_still_has_its_figures_line(self):
+        self.show(MARCH, MID)
+        self.assertEqual(2, len(self.card._list.findChildren(QLabel, "detail")))
+
     def test_the_count_group_of_the_menu_starts_on_the_total(self):
         self.show(MARCH, MID)
         self.assertEqual(["Most used first", "Total against the budget"], checked(self.card))
@@ -585,7 +655,7 @@ class TestRowsCountedByPeriods(BudgetCase, GuiCase):
         self.assertEqual(Count.PERIODS, self.card._count)
         self.assertEqual(["Most used first", "Periods within the budget"], checked(self.card))
         rows = {name: detail for name, _, detail in rows_of(self.card._list)}
-        self.assertEqual("1 of 2 weeks within budget \u00b7 missed: week of Mar 2 (+$30)", rows["Fun"])
+        self.assertEqual("1 of 2 weeks within budget", rows["Fun"])
         self.assertEqual("$0 of $100", rows["Food"])                       # the budget of the month itself stays a bar
         pick(self.card, "Total against the budget")
         self.assertEqual(Count.TOTAL, self.card._count)

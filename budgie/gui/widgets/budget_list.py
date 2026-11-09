@@ -2,8 +2,8 @@
 budgie/gui/widgets/budget_list.py
 
 The rows of the "Budget" card: for each budget its name, a bar that fills as the allowance is used up with a marker where
-an even pace would stand (or, for a budget counted by periods, a tick for each period), what is left, and under them the
-figures. A budget that holds others has a chevron that opens them under it; a click anywhere else on a row shows the
+an even pace would stand (or, for a budget counted by periods, a tick for each period that grows under the pointer and
+says its period and where the goal stands), what is left, and under them the figures. A budget that holds others has a chevron that opens them under it; a click anywhere else on a row shows the
 transactions of its category.
 """
 from __future__ import annotations
@@ -11,8 +11,8 @@ from __future__ import annotations
 from functools import partial
 from typing import Optional
 
-from PyQt5.QtCore import QEvent, QRectF, QSize, Qt, pyqtSignal
-from PyQt5.QtGui import QColor, QFont, QFontMetrics, QHelpEvent, QPainter, QPaintEvent
+from PyQt5.QtCore import QEvent, QRect, QRectF, QSize, Qt, pyqtSignal
+from PyQt5.QtGui import QColor, QFont, QFontMetrics, QHelpEvent, QMouseEvent, QPainter, QPaintEvent
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QToolTip, QVBoxLayout, QWidget
 
 from budgie.gui.app import BudgieApp
@@ -92,14 +92,17 @@ class BudgetBar(QWidget):
 class TickStrip(QWidget):
     """A tick for each period of a budget counted by periods: green where it was kept, coral where it was not.
 
-    Pointing at a tick says its period and its figures. With no ticks (too many periods to draw) only the track shows.
+    The tick under the pointer grows (a little wider, and as tall as the strip), and pointing at it for a moment says its
+    period, its figures and where the goal stands. With no ticks (too many periods to draw) only the track shows.
     """
 
     def __init__(self, ticks: tuple[Tick, ...], parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._ticks = ticks
+        self._hover: Optional[int] = None
         self.setFixedHeight(_BAR + 2 * _MARKER_OVERHANG)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setMouseTracking(True)                         # a move with no button down, to grow the tick under it
 
     @property
     def ticks(self) -> tuple[Tick, ...]:
@@ -110,20 +113,48 @@ class TickStrip(QWidget):
         """The width of the room of one tick."""
         return self.width() / len(self._ticks) if self._ticks else 0.0
 
-    def tick_at(self, x: float) -> Optional[Tick]:
-        """The tick whose room holds the horizontal position ``x``; ``None`` outside the ticks."""
+    def _index_at(self, x: float) -> Optional[int]:
+        """The position in ``ticks`` of the tick whose room holds the horizontal position ``x``; ``None`` outside them."""
         slot = self._slot()
         index = int(x // slot) if slot else -1
-        return self._ticks[index] if 0 <= index < len(self._ticks) else None
+        return index if 0 <= index < len(self._ticks) else None
+
+    def tick_at(self, x: float) -> Optional[Tick]:
+        """The tick whose room holds the horizontal position ``x``; ``None`` outside the ticks."""
+        index = self._index_at(x)
+        return None if index is None else self._ticks[index]
+
+    @property
+    def hovered(self) -> Optional[int]:
+        """The position of the tick that the pointer is on, grown; ``None`` when it is on none."""
+        return self._hover
+
+    def _hover_to(self, index: Optional[int]) -> None:
+        """Grow the tick at ``index`` (``None`` for none) and redraw when that is another one."""
+        if index != self._hover:
+            self._hover = index
+            self.update()
+
+    def mouseMoveEvent(self, event: Optional[QMouseEvent]) -> None:
+        if event is not None:
+            self._hover_to(self._index_at(event.pos().x()))
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event: Optional[QEvent]) -> None:
+        self._hover_to(None)
+        super().leaveEvent(event)
 
     def event(self, event: Optional[QEvent]) -> bool:
         if isinstance(event, QHelpEvent):                   # a tip that follows the tick under the pointer
-            tick = self.tick_at(event.pos().x())
-            if tick is None:
+            index = self._index_at(event.pos().x())
+            if index is None:
                 QToolTip.hideText()
                 event.ignore()
             else:
-                QToolTip.showText(event.globalPos(), tick.tip, self)
+                slot = self._slot()
+                # the rectangle makes the tip give way to the next tick's as the pointer crosses into it
+                room = QRect(int(index * slot), 0, max(1, int(slot)), self.height())
+                QToolTip.showText(event.globalPos(), self._ticks[index].tip, self, room)
             return True
         return super().event(event)
 
@@ -139,7 +170,10 @@ class TickStrip(QWidget):
         gap = 1.0 if slot > 4 else 0.0
         for index, tick in enumerate(self._ticks):
             painter.setBrush(QColor(tone_color(Tone.GOOD if tick.met else Tone.BAD)))
-            painter.drawRoundedRect(QRectF(index * slot, top, max(1.0, slot - gap), _BAR), 1.5, 1.5)
+            rect = QRectF(index * slot, top, max(1.0, slot - gap), _BAR)
+            if index == self._hover:                        # grown: the whole height of the strip, and wider by a pixel
+                rect = QRectF(rect.left() - 1, 0, rect.width() + 2, self.height())
+            painter.drawRoundedRect(rect, 1.5, 1.5)
         painter.end()
 
 
@@ -254,30 +288,36 @@ class BudgetList(QWidget):
         left = QLabel(row.left)
         left.setObjectName("left")
         left.setFixedWidth(84)
+        if row.ticks is not None:
+            left.setToolTip(row.detail)                     # "9 of 10 months within budget"
         left.setAlignment(Qt.Alignment(Qt.AlignmentFlag.AlignRight) | Qt.AlignmentFlag.AlignVCenter)
         left.setStyleSheet(f"color: {color}; font-size: {t.size_body}pt; font-weight: {t.weight_semibold};"
                            " border: none;")
         line.addWidget(left)
         column.addLayout(line)
 
-        figures = QHBoxLayout()
-        figures.setContentsMargins(depth * _INDENT + _CHEVRON + _GAP, 0, 0, 0)       # under the name
-        figures.setSpacing(_GAP)
-        muted = f"color: {p.text_muted}; font-size: {t.size_sm}pt; border: none;"
-        detail = QLabel(row.detail)
-        detail.setObjectName("detail")
-        detail.setStyleSheet(muted)
-        figures.addWidget(detail)
-        if row.note and not is_open:                        # inside a budget that is open the rows say it themselves
-            dot = QLabel("·")
-            dot.setStyleSheet(muted)
-            figures.addWidget(dot)
-            note = QLabel(row.note)
-            note.setObjectName("note")
-            note.setStyleSheet(f"color: {tone_color(row.note_tone)}; font-size: {t.size_sm}pt; border: none;")
-            figures.addWidget(note)
-        figures.addStretch()
-        column.addLayout(figures)
+        says_note = bool(row.note) and not is_open          # inside a budget that is open the rows say it themselves
+        if row.ticks is None or says_note:                  # a row of ticks has no figures: the ticks say them
+            figures = QHBoxLayout()
+            figures.setContentsMargins(depth * _INDENT + _CHEVRON + _GAP, 0, 0, 0)       # under the name
+            figures.setSpacing(_GAP)
+            muted = f"color: {p.text_muted}; font-size: {t.size_sm}pt; border: none;"
+            if row.ticks is None:
+                detail = QLabel(row.detail)
+                detail.setObjectName("detail")
+                detail.setStyleSheet(muted)
+                figures.addWidget(detail)
+            if says_note:
+                if row.ticks is None:
+                    dot = QLabel("·")
+                    dot.setStyleSheet(muted)
+                    figures.addWidget(dot)
+                note = QLabel(row.note)
+                note.setObjectName("note")
+                note.setStyleSheet(f"color: {tone_color(row.note_tone)}; font-size: {t.size_sm}pt; border: none;")
+                figures.addWidget(note)
+            figures.addStretch()
+            column.addLayout(figures)
         self._layout.addWidget(box)
 
         if is_open:

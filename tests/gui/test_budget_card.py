@@ -6,9 +6,10 @@ from uuid import uuid4
 
 from budgie.analysis.aggregate import Period
 from budgie.analysis.entries import build_entries
+from budgie.analysis.goal_progress import GoalKind, PeriodResult
 from budgie.analysis.span import Span
 from budgie.gui.logic.budget_card import (
-    MAX_TICKS, ORDERS, Count, Order, Tick, budget_rows, empty_message, unfollowed_note,
+    MAX_TICKS, ORDERS, Count, Order, Tick, _tip, budget_rows, empty_message, unfollowed_note,
 )
 from budgie.gui.logic.stat_changes import Tone
 from budgie.ledger.records.account import AccountRecord, AccountType
@@ -457,9 +458,10 @@ class TestCountedByPeriods(BudgetCase):
     def test_a_free_range_counts_the_months_that_were_kept(self):
         row = self.row(span=FREE, as_of=AFTER)
         self.assertEqual("Food", row.name)
-        self.assertEqual("1 of 2 months within budget \u00b7 missed: Feb 2026 (+$50)", row.detail)
+        self.assertEqual("1 of 2 months within budget", row.detail)
         self.assertEqual(("1 missed", Tone.NEUTRAL, 1), (row.left, row.tone, row.misses))
-        self.assertEqual((Tick(True, "January 2026: $60 of $100"), Tick(False, "February 2026: $150 of $100")), row.ticks)
+        self.assertEqual((Tick(True, "January 2026\n$60 of $100\nKept: $40 left"),
+                          Tick(False, "February 2026\n$150 of $100\nMissed: $50 over")), row.ticks)
 
     def test_a_bar_row_has_no_ticks_and_a_count_row_no_bar_figures(self):
         self.assertIsNone(self.row().ticks)
@@ -476,22 +478,31 @@ class TestCountedByPeriods(BudgetCase):
         row = self.row(span=Span(date(2026, 1, 1), date(2026, 2, 10)), as_of=AFTER)
         self.assertEqual("1 of 1 month within budget", row.detail)
 
-    def test_the_figures_name_three_misses_and_count_the_rest(self):
+    def test_the_count_does_not_list_the_periods_that_were_missed(self):
         self.state = self.state.without_goals(list(self.state.goals))
         for month in (3, 4, 5, 6):
             self.spend(50, self.food, month=month)
         self.goal(self.food, 10)
         row = self.row(span=Span(date(2026, 1, 1), date(2026, 6, 30)), as_of=date(2026, 8, 1))
-        self.assertEqual("0 of 6 months within budget \u00b7 missed: Jan 2026 (+$50), Feb 2026 (+$140), Mar 2026 (+$40), +3 more",
-                         row.detail)
+        self.assertEqual("0 of 6 months within budget", row.detail)         # the ticks say which, one by one
+        self.assertEqual(6, len(row.ticks))
 
-    def test_three_misses_are_all_named_and_none_is_left_over(self):
+    def test_a_tick_says_where_the_budget_stood_in_its_period(self):
         self.state = self.state.without_goals(list(self.state.goals))
-        self.spend(50, self.food, month=3)
-        self.goal(self.food, 10)
-        row = self.row(span=Span(date(2026, 1, 1), date(2026, 4, 15)), as_of=date(2026, 6, 1))
-        self.assertEqual("0 of 3 months within budget \u00b7 missed: Jan 2026 (+$50), Feb 2026 (+$140), Mar 2026 (+$40)",
-                         row.detail)
+        self.goal(self.food, 150)                                   # January 60, February exactly 150
+        row = self.row(span=Span(date(2026, 1, 1), date(2026, 2, 28)), as_of=AFTER)
+        self.assertEqual(["January 2026\n$60 of $150\nKept: $90 left", "February 2026\n$150 of $150\nKept: $0 left"],
+                         [tick.tip for tick in row.ticks])                 # spending exactly the cap keeps it
+
+    def test_a_week_across_new_year_names_the_year_it_ends_in(self):
+        week = PeriodResult(Span.of(Period.WEEK, date(2025, 12, 31)), Decimal(70), Decimal(20), True)
+        self.assertEqual("Dec 29 \u2013 Jan 4, 2026", _tip(week, GoalKind.CAP).splitlines()[0])
+
+    def test_a_tick_of_a_target_says_reached_or_how_short_it_fell(self):
+        met = PeriodResult(Span.of(Period.MONTH, date(2026, 1, 1)), Decimal(2000), Decimal(2000), True)
+        short = PeriodResult(Span.of(Period.MONTH, date(2026, 2, 1)), Decimal(2000), Decimal(1910), False)
+        self.assertEqual("January 2026\n$2,000 of $2,000\nReached", _tip(met, GoalKind.TARGET))
+        self.assertEqual("February 2026\n$1,910 of $2,000\nMissed: $90 short", _tip(short, GoalKind.TARGET))
 
     def test_a_row_with_too_many_periods_has_the_figures_and_no_ticks(self):
         many = Span(date(2021, 1, 1), date(2026, 2, 28))                      # 62 months
@@ -507,7 +518,7 @@ class TestCountedByPeriods(BudgetCase):
 
     def test_the_days_of_the_data_decide_which_periods_count(self):
         row = self.row(span=FREE, as_of=AFTER, data_span=(date(2026, 1, 20), date(2026, 12, 31)))
-        self.assertEqual("0 of 1 month within budget \u00b7 missed: Feb 2026 (+$50)", row.detail)
+        self.assertEqual("0 of 1 month within budget", row.detail)
         self.assertEqual([], self.rows(span=FREE, as_of=AFTER, data_span=None))
 
     def test_a_week_is_named_by_its_first_day(self):
@@ -515,8 +526,9 @@ class TestCountedByPeriods(BudgetCase):
         self.spend(80, self.fun, day=3)
         self.goal(self.fun, 50, per=GoalUnit.WEEK)
         row = self.row(span=Span(date(2026, 3, 1), date(2026, 3, 20)), as_of=AFTER)
-        self.assertEqual("1 of 2 weeks within budget \u00b7 missed: week of Mar 2 (+$30)", row.detail)
-        self.assertEqual("week of Mar 2: $80 of $50", row.ticks[0].tip)
+        self.assertEqual("1 of 2 weeks within budget", row.detail)
+        self.assertEqual("Mar 2 \u2013 Mar 8, 2026\n$80 of $50\nMissed: $30 over", row.ticks[0].tip)   # a week by its two days
+        self.assertEqual("Mar 9 \u2013 Mar 15, 2026", row.ticks[1].tip.splitlines()[0])
 
     def test_what_is_missed_inside_a_closed_budget_is_said_in_a_note(self):
         self.state = self.state.without_goals(list(self.state.goals))
@@ -583,7 +595,7 @@ class TestWhenTheBudgetIsShorterThanThePeriod(BudgetCase):
 
     def test_asked_to_count_by_periods_a_weekly_budget_counts_the_weeks_that_are_over(self):
         rows = self.by_name(count=Count.PERIODS)
-        self.assertEqual("1 of 2 weeks within budget \u00b7 missed: week of Mar 2 (+$30)", rows["Fun"].detail)
+        self.assertEqual("1 of 2 weeks within budget", rows["Fun"].detail)
 
     def test_a_budget_of_the_range_itself_stays_a_bar(self):
         food = self.by_name(count=Count.PERIODS)["Food"]

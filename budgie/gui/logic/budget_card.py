@@ -16,7 +16,9 @@ from typing import Optional
 
 from budgie.analysis.aggregate import Period
 from budgie.analysis.entries import CategoryView, Entry
-from budgie.analysis.goal_progress import BudgetNode, GoalPeriods, GoalProgress, Standing, budget_tree, unfollowed
+from budgie.analysis.goal_progress import (
+    BudgetNode, GoalKind, GoalPeriods, GoalProgress, PeriodResult, Standing, budget_tree, unfollowed,
+)
 from budgie.analysis.span import Span
 from budgie.gui.logic.money import fmt_money
 from budgie.gui.logic.stat_changes import Tone
@@ -63,7 +65,8 @@ class Tick:
     met : bool
         The budget was kept in it.
     tip : str
-        What the tick says when pointed at (``"March 2026: $612 of $400"``).
+        What the tick says when pointed at: the period (a week by its first and last day), the figures and where the goal
+        stands, on three lines (``"March 2026"``, ``"$612 of $400"``, ``"Missed: $212 over"``).
     """
 
     met: bool
@@ -89,7 +92,9 @@ class BudgetRow:
     left : str
         What is left of the allowance (``"$88 left"``), or by how much it is passed (``"$20 over"``).
     detail : str
-        The spending against the allowance (``"$212 of $300"``), then, where it applies, the period it counts when that is
+        For a budget counted by periods only the count (``"9 of 10 months within budget"``), which the row keeps for its
+        tooltip: the periods are in the ticks. Else the spending against the allowance (``"$212 of $300"``), then, where
+        it applies, the period it counts when that is
         not the range looked at (``"2026 so far"``, ``"2026 to Feb 28"``), the pace that would pass the cap
         (``"on pace for $410"``), the budget above when it holds this one lower (``"held by Food"``) and the
         household's figure when the filters show less (``"household $380"``).
@@ -134,8 +139,8 @@ class BudgetRow:
     misses: int = 0
 
 
-def _period_name(span: Span, short: bool = False) -> str:
-    """A calendar period in words: ``"2026"``, ``"Q1 2026"``, ``"March 2026"`` (``"Mar 2026"`` when short), ``"week of Mar 2"``."""
+def _period_name(span: Span) -> str:
+    """A calendar period in words: ``"2026"``, ``"Q1 2026"``, ``"March 2026"``, ``"week of Mar 2"``."""
     first = span.first
     if span.unit is Period.YEAR:
         return str(first.year)
@@ -143,7 +148,37 @@ def _period_name(span: Span, short: bool = False) -> str:
         return f"Q{(first.month - 1) // 3 + 1} {first.year}"
     if span.unit is Period.WEEK:
         return f"week of {first.strftime('%b')} {first.day}"
-    return first.strftime("%b %Y" if short else "%B %Y")
+    return first.strftime("%B %Y")
+
+
+def _tip(result: PeriodResult, kind: GoalKind) -> str:
+    """What a tick says when pointed at.
+
+    Parameters
+    ----------
+    result : PeriodResult
+        The period, with what was counted and the allowance.
+    kind : GoalKind
+        Whether the goal is a cap (spend no more) or a target (reach at least).
+
+    Returns
+    -------
+    str
+        Three lines: the period (``"March 2026"``, ``"Mar 2 \u2013 Mar 8, 2026"`` for a week), the figures
+        (``"$612 of $400"``) and where the goal stands (``"Kept: $88 left"``, ``"Missed: $212 over"``; for a target
+        ``"Reached"``, ``"Missed: $90 short"``).
+    """
+    span = result.span
+    if span.unit is Period.WEEK:
+        name = f"{span.first.strftime('%b')} {span.first.day} \u2013 {span.last.strftime('%b')} {span.last.day}, {span.last.year}"
+    else:
+        name = _period_name(span)
+    gap = result.counted - result.allowance
+    if kind is GoalKind.CAP:
+        status = f"Kept: {fmt_money(-gap)} left" if result.met else f"Missed: {fmt_money(gap)} over"
+    else:
+        status = "Reached" if result.met else f"Missed: {fmt_money(-gap)} short"
+    return f"{name}\n{fmt_money(result.counted)} of {fmt_money(result.allowance)}\n{status}"
 
 
 def _name(view: CategoryView, category_id: CategoryId, above: int = 1) -> str:
@@ -254,18 +289,12 @@ def _note(children: tuple[BudgetRow, ...]) -> tuple[str, Tone]:
 
 def _count_row(state: LedgerState, view: CategoryView, counted: GoalPeriods, above: int, category_id: CategoryId,
                children: tuple[BudgetRow, ...], note: str, note_tone: Tone) -> BudgetRow:
-    """The row of a budget counted by periods: how many were kept, which were not, and a tick for each period."""
+    """The row of a budget counted by periods: how many were kept, and a tick for each period that says its own figures."""
     assert counted.goal.per is not None                             # only a goal with a unit has periods
     periods, missed = counted.periods, [result for result in counted.periods if not result.met]
     noun = _NOUNS[Period(counted.goal.per.value)] + ("" if len(periods) == 1 else "s")
     detail = f"{counted.met} of {len(periods)} {noun} within budget"
-    if missed:
-        shown = [f"{_period_name(result.span, True)} (+{fmt_money(result.counted - result.allowance)})"
-                 for result in missed[:3]]
-        more = f", +{len(missed) - 3} more" if len(missed) > 3 else ""
-        detail += f" · missed: {', '.join(shown)}{more}"
-    ticks = tuple(Tick(result.met, f"{_period_name(result.span)}: {fmt_money(result.counted)} of {fmt_money(result.allowance)}")
-                  for result in periods) if len(periods) <= MAX_TICKS else ()
+    ticks = tuple(Tick(result.met, _tip(result, counted.kind)) for result in periods) if len(periods) <= MAX_TICKS else ()
     return BudgetRow(_name(view, category_id, above), 0.0, 0.0, None, f"{len(missed)} missed" if missed else "All met",
                      detail, _keys(state, category_id), Tone.NEUTRAL if missed else Tone.GOOD, category_id, children, note,
                      note_tone, ticks=ticks, misses=len(missed))
