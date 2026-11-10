@@ -517,9 +517,14 @@ class TestCountedByPeriods(BudgetCase):
         self.assertEqual(MAX_TICKS, len(row.ticks))
 
     def test_the_days_of_the_data_decide_which_periods_count(self):
-        row = self.row(span=FREE, as_of=AFTER, data_span=(date(2026, 1, 20), date(2026, 12, 31)))
+        row = self.row(span=FREE, as_of=AFTER, data_span=(date(2026, 2, 5), date(2026, 12, 31)))
         self.assertEqual("0 of 1 month within budget", row.detail)
         self.assertEqual([], self.rows(span=FREE, as_of=AFTER, data_span=None))
+
+    def test_a_month_the_data_begins_in_is_counted_when_the_range_is_the_data(self):
+        data = (date(2026, 1, 2), date(2026, 2, 28))                  # the first line is dated the second
+        row = self.row(span=Span(*data), as_of=AFTER, data_span=data)
+        self.assertEqual(["January 2026", "February 2026"], [tick.tip.splitlines()[0] for tick in row.ticks])
 
     def test_a_week_is_named_by_its_first_day(self):
         self.state = self.state.without_goals(list(self.state.goals))

@@ -180,16 +180,22 @@ class Span:
             return before
         return Span(before.first, before.first + timedelta(days=elapsed - 1))
 
-    def whole(self, unit: Period) -> list[Span]:
+    def whole(self, unit: Period, open_first: bool = False, open_last: bool = False) -> list[Span]:
         """The whole units of ``unit`` that lie inside the span, in order.
 
         A unit that starts before the first day or ends after the last is not whole: a range from 15 December to 25
-        January holds no whole month. A span that is one unit holds that unit.
+        January holds no whole month. A span that is one unit holds that unit. An end that is *open* does not cut: the
+        range stops there only because there is nothing beyond (the data's first or last day), so the unit that
+        holds that end counts although it sticks out.
 
         Parameters
         ----------
         unit : Period
             The unit to cut the span into.
+        open_first : bool
+            The first day is the start of the data, not a choice: the unit that holds it counts.
+        open_last : bool
+            The same for the last day.
 
         Returns
         -------
@@ -198,11 +204,11 @@ class Span:
         """
         found: list[Span] = []
         start = unit.start(self.first)
-        if start < self.first:
-            start = unit.following(start)
-        while unit.following(start) - _ONE_DAY <= self.last:
-            found.append(Span.of(unit, start))
-            start = unit.following(start)
+        while start <= self.last:
+            following = unit.following(start)
+            if (start >= self.first or open_first) and (following - _ONE_DAY <= self.last or open_last):
+                found.append(Span.of(unit, start))
+            start = following
         return found
 
     def units(self, unit: Period) -> Decimal:

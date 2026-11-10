@@ -655,11 +655,56 @@ class TestCountingPeriods(World):
         found = self.count(span=Span(date(2026, 1, 1), date(2026, 2, 28)), as_of=date(2026, 2, 28))
         self.assertEqual([date(2026, 1, 1)], [r.span.first for r in found.periods])
 
-    def test_a_period_that_the_data_does_not_cover_is_not_counted(self):
-        found = self.count(data=(date(2026, 1, 20), date(2026, 3, 31)))        # the data begins in the middle of January
+    def test_a_period_that_the_data_does_not_touch_is_not_counted(self):
+        found = self.count(data=(date(2026, 2, 5), date(2026, 3, 31)))         # the data begins after January
         self.assertEqual([date(2026, 2, 1)], [r.span.first for r in found.periods])
-        found = self.count(data=(date(2026, 1, 1), date(2026, 2, 27)))         # and stops before the end of February
+        found = self.count(data=(date(2026, 1, 1), date(2026, 1, 20)))         # and, here, stops before February
         self.assertEqual([date(2026, 1, 1)], [r.span.first for r in found.periods])
+
+    def test_a_period_that_the_data_covers_in_part_is_counted(self):
+        found = self.count(data=(date(2026, 1, 20), date(2026, 3, 31)))        # the data begins in the middle of January
+        self.assertEqual([date(2026, 1, 1), date(2026, 2, 1)], [r.span.first for r in found.periods])
+        found = self.count(data=(date(2026, 1, 1), date(2026, 2, 27)))         # and stops before the end of February
+        self.assertEqual([date(2026, 1, 1), date(2026, 2, 1)], [r.span.first for r in found.periods])
+
+    def test_one_day_of_data_in_a_period_is_enough(self):
+        found = self.count(data=(date(2026, 1, 31), date(2026, 3, 31)))        # the last day of January
+        self.assertEqual([date(2026, 1, 1), date(2026, 2, 1)], [r.span.first for r in found.periods])
+        found = self.count(data=(date(2026, 1, 1), date(2026, 2, 1)))          # the first day of February
+        self.assertEqual([date(2026, 1, 1), date(2026, 2, 1)], [r.span.first for r in found.periods])
+
+    def test_a_range_that_stops_where_the_data_does_counts_the_period_it_cuts(self):
+        everything = Span(date(2026, 1, 20), date(2026, 3, 31))                # the data, as the All chip has it
+        found = self.count(span=everything, as_of=date(2026, 5, 1), data=(date(2026, 1, 20), date(2026, 3, 31)))
+        self.assertEqual([(date(2026, 1, 1), True), (date(2026, 2, 1), False), (date(2026, 3, 1), True)],
+                         [(r.span.first, r.met) for r in found.periods])
+        ending = Span(date(2026, 1, 1), date(2026, 2, 20))
+        found = self.count(span=ending, as_of=date(2026, 5, 1), data=(date(2026, 1, 1), date(2026, 2, 20)))
+        self.assertEqual([date(2026, 1, 1), date(2026, 2, 1)], [r.span.first for r in found.periods])
+
+    def test_a_range_the_person_chose_is_not_stretched(self):
+        chosen = Span(date(2026, 1, 20), date(2026, 3, 31))
+        found = self.count(span=chosen, as_of=date(2026, 5, 1), data=(date(2026, 1, 1), date(2026, 12, 31)))
+        self.assertEqual([date(2026, 2, 1), date(2026, 3, 1)], [r.span.first for r in found.periods])
+        found = self.count(span=Span(date(2026, 1, 1), date(2026, 3, 20)), as_of=date(2026, 5, 1),
+                           data=(date(2026, 1, 1), date(2026, 3, 20)))         # a last day that is the data's
+        self.assertEqual([date(2026, 1, 1), date(2026, 2, 1), date(2026, 3, 1)], [r.span.first for r in found.periods])
+        found = self.count(span=Span(date(2026, 1, 1), date(2026, 3, 20)), as_of=date(2026, 5, 1),
+                           data=(date(2026, 1, 1), date(2026, 12, 31)))        # but a last day that is not
+        self.assertEqual([date(2026, 1, 1), date(2026, 2, 1)], [r.span.first for r in found.periods])
+
+    def test_a_range_that_begins_before_the_data_cuts_by_choice(self):
+        found = self.count(span=Span(date(2026, 1, 5), date(2026, 3, 31)), as_of=date(2026, 5, 1),
+                           data=(date(2026, 1, 20), date(2026, 3, 31)))
+        self.assertEqual([date(2026, 2, 1), date(2026, 3, 1)], [r.span.first for r in found.periods])
+        found = self.count(span=Span(date(2026, 1, 1), date(2026, 3, 20)), as_of=date(2026, 5, 1),
+                           data=(date(2026, 1, 1), date(2026, 3, 10)))         # and a range that ends after it
+        self.assertEqual([date(2026, 1, 1), date(2026, 2, 1)], [r.span.first for r in found.periods])
+
+    def test_only_the_end_that_is_the_datas_is_open(self):
+        found = self.count(span=Span(date(2026, 1, 20), date(2026, 3, 20)), as_of=date(2026, 5, 1),
+                           data=(date(2026, 1, 20), date(2026, 12, 31)))
+        self.assertEqual([date(2026, 1, 1), date(2026, 2, 1)], [r.span.first for r in found.periods])   # March is cut by choice
 
     def test_with_no_data_there_is_no_period(self):
         self.assertEqual((), self.count(data=None).periods)
@@ -687,7 +732,8 @@ class TestCountingPeriods(World):
         weekly = self.goal(self.fun, "10", per=W)
         self.add(-30, 1, 14, self.fun)                          # in the week of 12 January
         found = self.count(weekly, span=Span(date(2026, 1, 1), date(2026, 1, 31)))
-        self.assertEqual([(date(2026, 1, 5), True), (date(2026, 1, 12), False), (date(2026, 1, 19), True)],
+        self.assertEqual([(date(2025, 12, 29), True), (date(2026, 1, 5), True), (date(2026, 1, 12), False),
+                          (date(2026, 1, 19), True)],                   # the data begins on 1 January, in the week of 29 December
                          [(r.span.first, r.met) for r in found.periods])
 
     def test_a_target_is_kept_when_it_is_reached(self):

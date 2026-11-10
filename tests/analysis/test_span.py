@@ -241,6 +241,22 @@ class TestWholeUnitsInside(TestCase):
         found = Span(d(1, 15), d(3, 30)).whole(Period.MONTH)
         self.assertEqual([d(2, 1)], [s.first for s in found])
 
+    def test_an_open_end_keeps_the_unit_it_cuts(self):
+        span = Span(d(1, 15), d(3, 20))
+        self.assertEqual([d(2, 1)], [s.first for s in span.whole(Period.MONTH)])
+        self.assertEqual([d(1, 1), d(2, 1)], [s.first for s in span.whole(Period.MONTH, open_first=True)])
+        self.assertEqual([d(2, 1), d(3, 1)], [s.first for s in span.whole(Period.MONTH, open_last=True)])
+        self.assertEqual([d(1, 1), d(2, 1), d(3, 1)], [s.first for s in span.whole(Period.MONTH, True, True)])
+
+    def test_an_open_end_keeps_a_unit_of_which_the_span_holds_one_day(self):
+        self.assertEqual([d(1, 1), d(2, 1), d(3, 1)], [s.first for s in Span(d(1, 1), d(3, 1)).whole(Period.MONTH, open_last=True)])
+        self.assertEqual([d(1, 1), d(2, 1)], [s.first for s in Span(d(1, 31), d(2, 28)).whole(Period.MONTH, open_first=True)])
+
+    def test_an_open_end_adds_the_unit_that_holds_the_whole_span(self):
+        inside = Span(d(3, 3), d(3, 20))
+        self.assertEqual([], inside.whole(Period.MONTH, open_first=True))               # one end is cut still
+        self.assertEqual([d(3, 1)], [s.first for s in inside.whole(Period.MONTH, True, True)])
+
     def test_the_end_of_the_year_and_the_start_of_the_next_hold_no_month(self):
         self.assertEqual([], Span(d(12, 15), d(1, 25, 2027)).whole(Period.MONTH))
         self.assertEqual([d(12, 1)], [s.first for s in Span(d(12, 1), d(1, 25, 2027)).whole(Period.MONTH)])

@@ -20,8 +20,9 @@ A goal (``budgie.ledger.records.goals.GoalRecord``) is an amount. This module wo
   far, carried over the whole span, would pass it. A target is at risk when it would fall short. A yearly goal is never
   at risk: one payment (the insurance) would "project" four times the cap.
 * **The periods.** Over a free range (and, when asked, over a calendar period that is longer than the goal's unit) a goal is
-  not scaled: ``goal_periods`` counts the whole periods of its own unit that lie in the range, are over and have data,
-  and says for each whether the goal was kept, so "9 of 10 months within budget". Nothing is judged on a part of a unit.
+  not scaled: ``goal_periods`` counts the whole periods of its own unit that lie in the range, are over and hold a day of
+  the data, and says for each whether the goal was kept, so "9 of 10 months within budget". A range is never cut into a
+  part of a unit, except where the data itself begins or ends (a first month that starts on its second day counts).
 * **The window.** A goal is followed over a calendar period, never a free range. Looking at a whole week, month, quarter or
   year, a goal of a shorter or equal unit is scaled to what is looked at, and a goal of a longer unit is followed over
   its own period (``goal_window``): in March a yearly goal reads "so far in 2026", counted to the end of March, or to
@@ -431,7 +432,7 @@ class GoalPeriods:
     kind : GoalKind
         Whether it is a cap or a target.
     periods : tuple[PeriodResult, ...]
-        The periods that count, oldest first: whole, over, and inside the days that the data covers.
+        The periods that count, oldest first: whole, over, and holding a day of the data.
     """
 
     goal: GoalRecord
@@ -445,20 +446,25 @@ class GoalPeriods:
 
 
 def _periods_of(goal: GoalRecord, span: Span, as_of: date, data_span: Optional[tuple[date, date]]) -> list[Span]:
-    """The periods of the goal's unit that count in ``span``: whole, over by ``as_of`` and inside the data's days."""
+    """The periods of the goal's unit that count in ``span``: whole, over by ``as_of`` and holding a day of the data.
+
+    A range that stops where the data does (the "All" chip) does not cut a period at that end: the first month of the
+    data counts although the data starts on its second day. A range the person chose is never stretched.
+    """
     if goal.per is None or data_span is None:
         return []
     first, last = data_span
-    return [period for period in span.whole(Period(goal.per.value))
-            if period.last < as_of and first <= period.first and period.last <= last]
+    return [period for period in span.whole(Period(goal.per.value), span.first == first, span.last == last)
+            if period.last < as_of and period.first <= last and first <= period.last]
 
 
 def goal_periods(state: LedgerState, goal: GoalRecord, viewed: Iterable[Entry], span: Span, as_of: date,
                  data_span: Optional[tuple[date, date]], view: Optional[CategoryView] = None) -> Optional[GoalPeriods]:
     """Count the whole periods in which a goal was kept.
 
-    A period counts only when it lies inside ``span``, is over (its last day is before ``as_of``) and lies inside the
-    days that the data covers, so a month before the first import or after the last transaction is never "kept".
+    A period counts only when it lies inside ``span``, is over (its last day is before ``as_of``) and holds a day of the
+    data, so a month before the first import or after the last transaction is never "kept". A period that the data only
+    begins or ends in counts: the figures are of what the data holds.
 
     Parameters
     ----------
