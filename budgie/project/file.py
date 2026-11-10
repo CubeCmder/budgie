@@ -116,6 +116,11 @@ def _connect(path: Path) -> Iterator[sqlite3.Connection]:
         yield connection
 
 
+#: What the name of an interface setting starts with in the ``meta`` table, so one can never be taken for a value of
+#: the file itself (the revision, the dates).
+_VIEW_PREFIX = "view."
+
+
 def _meta(connection: sqlite3.Connection, key: str) -> Optional[str]:
     """One value of the ``meta`` table, or ``None``."""
     row = connection.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
@@ -449,6 +454,8 @@ class ProjectFile:
         last = self.last_filter()
         if last is not None:
             other.set_last_filter(last)
+        for name, body in self.view_settings().items():
+            other.set_view_setting(name, body)
         return other
 
     # --- views of the ledger (not part of it: no undo, no revision) ---
@@ -507,6 +514,54 @@ class ProjectFile:
                 connection.execute("DELETE FROM meta WHERE key = 'last_filter'")
             else:
                 _set_meta(connection, "last_filter", body)
+
+    def view_settings(self) -> dict[str, str]:
+        """Everything the interface keeps in this project (see ``view_setting``).
+
+        Returns
+        -------
+        dict[str, str]
+            Name to text, for every setting that is kept.
+        """
+        with self._views() as connection:
+            rows = connection.execute("SELECT key, value FROM meta WHERE substr(key, 1, ?) = ?",
+                                      (len(_VIEW_PREFIX), _VIEW_PREFIX))
+            return {str(key)[len(_VIEW_PREFIX):]: str(value) for key, value in rows}
+
+    def view_setting(self, name: str) -> Optional[str]:
+        """A text that the interface keeps with the project, such as how a page is arranged.
+
+        The file stores it and does not read it: what a name means and what its text holds is the interface's
+        business. A setting is no part of the ledger (no undo step, no revision) and no export copies it.
+
+        Parameters
+        ----------
+        name : str
+            The name the interface gave the setting.
+
+        Returns
+        -------
+        Optional[str]
+            The text kept under that name, or ``None``.
+        """
+        with self._views() as connection:
+            return _meta(connection, _VIEW_PREFIX + name)
+
+    def set_view_setting(self, name: str, body: Optional[str]) -> None:
+        """Keep a text of the interface under a name, or forget it.
+
+        Parameters
+        ----------
+        name : str
+            The name of the setting.
+        body : Optional[str]
+            The text to keep; ``None`` removes the setting from the file.
+        """
+        with self._views() as connection:
+            if body is None:
+                connection.execute("DELETE FROM meta WHERE key = ?", (_VIEW_PREFIX + name,))
+            else:
+                _set_meta(connection, _VIEW_PREFIX + name, body)
 
     def backup(self, destination: Path | str) -> Path:
         """Copy the project file as it is on disk (not including unsaved changes).

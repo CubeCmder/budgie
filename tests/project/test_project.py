@@ -796,6 +796,64 @@ class TestSavedFilters(ProjectCase):
         self.assertEqual(({"A": "x"}, "y"), (copy.saved_filters(), copy.last_filter()))
 
 
+class TestViewSettings(ProjectCase):
+    """Texts that the interface keeps with a project. The file stores them and does not read them."""
+
+    def setUp(self):
+        super().setUp()
+        self.project = ProjectFile.create(self.path)
+
+    def test_a_setting_survives_a_reopen(self):
+        self.assertIsNone(self.project.view_setting("dashboard_layout"))
+        self.project.set_view_setting("dashboard_layout", '{"any": "text"}')
+        self.assertEqual('{"any": "text"}', ProjectFile.open(self.path)[0].view_setting("dashboard_layout"))
+
+    def test_a_setting_is_replaced_and_forgotten(self):
+        self.project.set_view_setting("a", "one")
+        self.project.set_view_setting("a", "two")
+        self.assertEqual("two", self.project.view_setting("a"))
+        self.project.set_view_setting("a", None)
+        self.project.set_view_setting("never set", None)        # no error
+        self.assertIsNone(self.project.view_setting("a"))
+        self.assertEqual({}, self.project.view_settings())
+
+    def test_settings_are_kept_apart_by_name(self):
+        self.project.set_view_setting("a", "one")
+        self.project.set_view_setting("b", "two")
+        self.project.set_view_setting("a", None)
+        self.assertEqual({"b": "two"}, self.project.view_settings())
+
+    def test_a_setting_cannot_touch_a_value_of_the_file(self):
+        before = ProjectFile.info(self.path)
+        for name in ("revision", "saved_at", "created_at", "last_filter"):
+            self.project.set_view_setting(name, "999")
+        self.project.set_last_filter("the filter")
+        after = ProjectFile.info(self.path)
+        self.assertEqual((before.revision, before.created_at, before.saved_at),
+                         (after.revision, after.created_at, after.saved_at))
+        self.assertEqual("the filter", self.project.last_filter())
+        self.assertEqual("999", self.project.view_setting("last_filter"))
+        for name in ("revision", "saved_at", "created_at"):
+            self.project.set_view_setting(name, None)
+        self.assertEqual(before.revision, ProjectFile.info(self.path).revision)
+        self.project.save(LedgerState())                         # the ledger still saves
+
+    def test_the_values_of_the_file_are_no_settings(self):
+        self.project.set_last_filter("the filter")
+        self.assertEqual({}, self.project.view_settings())
+
+    def test_keeping_a_setting_is_no_change_of_the_ledger(self):
+        before = ProjectFile.info(self.path).revision
+        self.project.set_view_setting("a", "one")
+        self.assertEqual(before, ProjectFile.info(self.path).revision)
+
+    def test_save_as_takes_the_settings_along(self):
+        self.project.set_view_setting("a", "one")
+        self.project.set_view_setting("b", "two")
+        copy = self.project.save_as(self.path.with_name("copy.budgie"), LedgerState())
+        self.assertEqual({"a": "one", "b": "two"}, copy.view_settings())
+
+
 class TestLimitsInTheFile(ProjectCase):
     def test_a_rule_with_limits_survives_a_reopen_exactly(self):
         state = rich_state()

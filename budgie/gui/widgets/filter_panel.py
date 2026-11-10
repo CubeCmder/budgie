@@ -1,7 +1,7 @@
 """
 budgie/gui/widgets/filter_panel.py
 
-The filter panel shared by the Overview and the Transactions tab: search, accounts, groups, status, amount, dates and categories, saved filters, and the slide that shows and hides it.
+The filter panel shared by the Overview and the Transactions tab: search, accounts, groups, status, amount, dates and categories, and saved filters. The slide that shows and hides it is ``SlidingPanel``'s.
 """
 from __future__ import annotations
 
@@ -26,12 +26,8 @@ from PyQt5.QtWidgets import (
     QSizePolicy,
     QMessageBox,
     QInputDialog,
-    QGraphicsOpacityEffect,
 )
-from PyQt5.QtCore import (
-    Qt, QSize, QDate, QPropertyAnimation, QEasingCurve, QParallelAnimationGroup,
-    QVariantAnimation, QAbstractAnimation, pyqtSignal, pyqtSlot,
-)
+from PyQt5.QtCore import Qt, QSize, QDate, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QPainter, QColor
 
 from budgie.gui.app import BudgieApp
@@ -52,6 +48,7 @@ from budgie.gui.logic.group_filter import build_group_lines
 from budgie.gui.widgets.group_filter import GroupFilter
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.period_bar import PeriodBar
+from budgie.gui.widgets.sliding_panel import SlidingPanel
 
 
 class _CheckList(QWidget):
@@ -251,10 +248,10 @@ class _RangeSlider(QWidget):
         self._drag = None
 
 
-class FilterPanel(QFrame):
+class FilterPanel(SlidingPanel):
     """
     280px filter panel: search, date range, accounts (grouped by person), status,
-    amount range, categories, and a reset link.
+    amount range, categories, and a reset link. It slides in and out (``SlidingPanel``).
 
     Emits ``changed`` whenever any control moves; the page re-filters.
     """
@@ -276,11 +273,6 @@ class FilterPanel(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setProperty("role", "filter-panel")
-        self.setFixedWidth(self.WIDTH)
-        self._fx = QGraphicsOpacityEffect(self)          # the fade of the slide
-        self._fx.setOpacity(1.0)
-        self.setGraphicsEffect(self._fx)
-        self._slide: Optional[QAbstractAnimation] = None
 
         app = BudgieApp.instance()
         p = app.palette
@@ -606,42 +598,6 @@ class FilterPanel(QFrame):
         button.setToolTip("Toggle filter panel")
         button.toggled.connect(self.slide_to)
         return button
-
-    def slide_to(self, visible: bool) -> None:
-        """Slide and fade the panel in or out.
-
-        Parameters
-        ----------
-        visible : bool
-            ``True`` to show the panel at its full width, ``False`` to fold it away.
-        """
-        if self._slide is not None:
-            self._slide.stop()
-        self.setMinimumWidth(0)
-
-        slide = QPropertyAnimation(self, b"maximumWidth")
-        slide.setDuration(200)
-        slide.setEasingCurve(QEasingCurve.InOutCubic)
-        slide.setStartValue(self.maximumWidth())
-        slide.setEndValue(self.WIDTH if visible else 0)
-
-        fade = QVariantAnimation()
-        fade.setDuration(180)
-        fade.setStartValue(float(self._fx.opacity()))
-        fade.setEndValue(1.0 if visible else 0.0)
-        fade.valueChanged.connect(lambda v: self._fx.setOpacity(float(v)))
-
-        group = QParallelAnimationGroup(self)
-        group.addAnimation(slide)
-        group.addAnimation(fade)
-
-        def _done() -> None:
-            self._slide = None
-            if visible:
-                self.setFixedWidth(self.WIDTH)
-        group.finished.connect(_done)
-        self._slide = group
-        group.start(QAbstractAnimation.DeleteWhenStopped)
 
     def universe(self) -> saved_filter.Universe:
         """What this panel can pick from, as the ledger is now (see ``saved_filter``)."""

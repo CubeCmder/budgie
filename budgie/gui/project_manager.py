@@ -363,6 +363,33 @@ class ProjectManager(QObject):
         """Keep the filter in use for the next time the project opens (``None`` forgets it)."""
         return self._keep_in_file(lambda project: project.set_last_filter(body), announce=False)
 
+    def view_setting(self, name: str) -> Optional[str]:
+        """A text that the interface keeps with the open project (``ProjectFile.view_setting``), or ``None``."""
+        if self._project is None:
+            return None
+        try:
+            return self._project.view_setting(name)
+        except ProjectError as error:
+            self.saveFailed.emit(str(error))
+            return None
+
+    def set_view_setting(self, name: str, body: Optional[str]) -> bool:
+        """Keep a text of the interface with the open project (``None`` forgets it).
+
+        Parameters
+        ----------
+        name : str
+            The name of the setting.
+        body : Optional[str]
+            The text to keep.
+
+        Returns
+        -------
+        bool
+            ``False`` when no project is open or the file could not be written (``saveFailed`` says why).
+        """
+        return self._keep_in_file(lambda project: project.set_view_setting(name, body), announce=False)
+
     def _keep_in_file(self, write: Callable[[ProjectFile], None], announce: bool = True) -> bool:
         """Run a write on the project file; report a failure through ``saveFailed``."""
         if self._project is None:

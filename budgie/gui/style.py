@@ -354,7 +354,8 @@ def painted_icon(kind: str, color, px: int = 16) -> "QIcon":
     kind : str
         One of ``"folder"``, ``"plus"``, ``"close"``, ``"check"``,
         ``"chevrons_left"``, ``"chevrons_right"``, ``"funnel"``, ``"sort"``,
-        ``"rows"``, ``"pencil"``, ``"arrow_right"``.
+        ``"rows"``, ``"pencil"``, ``"arrow_right"``, ``"grid"`` (four tiles), ``"grip"`` (six dots: a handle
+        to drag by).
     color : str or QColor
         Stroke color.
     px : int
@@ -434,6 +435,14 @@ def painted_icon(kind: str, color, px: int = 16) -> "QIcon":
     elif kind == "arrow_right":
         path.moveTo(3, 8);    path.lineTo(13, 8)
         path.moveTo(9.5, 4.5); path.lineTo(13, 8); path.lineTo(9.5, 11.5)
+    elif kind == "grid":
+        for left, top in ((2.5, 2.5), (9, 2.5), (2.5, 9), (9, 9)):
+            path.addRoundedRect(left, top, 4.5, 4.5, 1, 1)
+    elif kind == "grip":
+        # A line of no length is a dot under a round pen
+        for left in (6, 10):
+            for top in (4, 8, 12):
+                path.moveTo(left, top);  path.lineTo(left + 0.01, top)
     painter.drawPath(path)
     painter.end()
     return QIcon(pixmap)
@@ -457,6 +466,9 @@ def build_stylesheet(p: ColorPalette, t: Typography, s: Sizing) -> str:
         role="section"          all-caps section label in the sidebar
         role="card"             solid white surface card
         role="card-placeholder" dashed outline placeholder card
+        role="card-tile"        a folded card that can be dragged (customize mode of the Overview)
+        role="card-slot"        dashed outline where a dragged card would land
+        role="card-store"       the panel of the cards that can be added
         role="page-title"       large page heading
         role="view-tab"         a page heading that switches the view (QToolButton); the checked one is dark
         role="page-subtitle"    muted subtitle below page heading
@@ -816,6 +828,28 @@ QFrame[role="filter-panel"] {{
     background: {p.surface};
     border: none;
     border-right: 1px solid {p.border};
+}}
+/* ── Card store: the panel at the right of the Overview while its cards are arranged ── */
+QFrame[role="card-store"] {{
+    background: {p.surface};
+    border: none;
+    border-left: 1px solid {p.border};
+}}
+QFrame[role="card-store"][dropTarget="true"] {{
+    background: rgba(55, 138, 221, 0.07);
+    border-left: 1px solid {p.accent};
+}}
+/* A folded card of the board, and a card that the store offers */
+QFrame[role="card-tile"] {{
+    background: {p.surface};
+    border: 1px solid {p.border};
+    border-radius: {s.radius_md}px;
+}}
+QFrame[role="card-tile"]:hover {{ border-color: {p.text_hint}; }}
+QFrame[role="card-slot"] {{
+    background: rgba(55, 138, 221, 0.07);
+    border: 1.5px dashed {p.accent};
+    border-radius: {s.radius_md}px;
 }}
 QLabel[role="filter-section"] {{
     color: {p.text_hint};
