@@ -404,19 +404,19 @@ class DashboardPage(ReloadingPage):
     def _update_stats(self, context: CardContext) -> None:
         """Write the figures of the stat cards, and how each moved against the span before when the range allows it."""
         totals = measures.flow_totals(self._visible)
-        sums, counts = totals.sums, totals.counts
+        counts = totals.counts
         accounts = {r.account.id for r in self._visible}
 
         self._stat_income.set_value(
-            fmt_money(sums[CategoryType.Income]),
+            fmt_money(totals.counted(CategoryType.Income)),
             f"{counts[CategoryType.Income]} transactions",
         )
         self._stat_expenses.set_value(
-            fmt_money(sums[CategoryType.Expense]),
+            fmt_money(totals.counted(CategoryType.Expense)),
             f"{counts[CategoryType.Expense]} transactions",
         )
         self._stat_savings.set_value(
-            fmt_money(sums[CategoryType.Savings]),
+            fmt_money(totals.counted(CategoryType.Savings)),
             f"{counts[CategoryType.Savings]} transactions",
         )
         plural = "account" if len(accounts) == 1 else "accounts"

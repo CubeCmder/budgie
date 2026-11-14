@@ -16,6 +16,7 @@ from budgie.analysis.entries import CategoryView, Entry
 from budgie.analysis.measures import SliceKind, drill_key
 from budgie.analysis.streams import category_streams
 from budgie.gui.logic.dashboard_data import MAX_PERIODS, line_name, period_end
+from budgie.gui.logic.stream_geometry import smooth_series
 from budgie.ledger.records.categories import CategoryType
 from budgie.ledger.ids import CategoryId
 
@@ -38,6 +39,11 @@ PERIODS: tuple[tuple[Optional[Period], str], ...] = (
 #: The most streams drawn; the smallest ones beyond that fold into one called "Other".
 MAX_STREAMS = 8
 
+#: How much a figure is smoothed before it is drawn, as the width of the Gaussian window in periods (see
+#: ``stream_geometry.smooth_series``). A day is too noisy to draw as it is: most days have no spending in most
+#: categories, so the bands would be spikes. Weeks and months are drawn as they are.
+SMOOTHING: dict[Period, float] = {Period.DAY: 2.5}
+
 #: A stream needs at least this many periods to have a shape.
 MIN_PERIODS = 2
 
@@ -56,7 +62,9 @@ class Band:
     label : str
         The name of the category.
     amounts : tuple[float, ...]
-        What it counted for in each period, as magnitudes to paint.
+        What it counted for in each period, as magnitudes: the figures of the tooltip and the legend.
+    shape : tuple[float, ...]
+        What the chart draws: ``amounts`` smoothed (see ``SMOOTHING``); empty when the band is drawn as it is.
     size : float
         The sum of ``amounts``.
     count : int
@@ -76,9 +84,15 @@ class Band:
     size: float
     count: int
     filter_keys: frozenset[object]
+    shape: tuple[float, ...] = ()
     drillable: bool = False
     tone_index: int = 0
     tone_count: int = 1
+
+    @property
+    def drawn(self) -> tuple[float, ...]:
+        """What the chart draws for the band: its ``shape`` when it is smoothed, else its ``amounts``."""
+        return self.shape or self.amounts
 
 
 @dataclass(frozen=True)
@@ -106,6 +120,11 @@ class Figure:
     def drawable(self) -> bool:
         """Whether there are enough periods and at least one stream for a shape."""
         return len(self.starts) >= MIN_PERIODS and bool(self.bands)
+
+    @property
+    def smoothed(self) -> bool:
+        """Whether the bands are drawn smoothed, and so differ from the figures of the tooltip."""
+        return SMOOTHING.get(self.period, 0.0) > 0
 
 
 def choose_period(first: date, last: date) -> Period:
@@ -290,6 +309,7 @@ def build_figure(entries: list[Entry], flow: CategoryType, choice: Optional[Peri
     if drilled is not None:
         group = next(group for group in view.groups() if group.id == drilled)
         siblings = {sub_id: (i, len(group.subs)) for i, (sub_id, _) in enumerate(group.subs)}
+    sigma = SMOOTHING.get(period, 0.0)
     bands: list[Band] = []
     for s in streams.streams:
         key = s.key
@@ -301,8 +321,10 @@ def build_figure(entries: list[Entry], flow: CategoryType, choice: Optional[Peri
             index, count = siblings.get(key[1], (0, 1))
         elif isinstance(key, tuple) and key[0] == "direct":
             keys = frozenset({("direct", drilled)})
-        bands.append(Band(key, stream_name(key, view), tuple(float(a) for a in s.amounts[keep]),
+        amounts = tuple(float(a) for a in s.amounts[keep])
+        bands.append(Band(key, stream_name(key, view), amounts,
                           float(sum(s.amounts[keep], start=0)), s.total.count, keys,
+                          shape=tuple(smooth_series(amounts, sigma)) if sigma > 0 else (),
                           drillable=drilled is None and isinstance(key, tuple) and key[0] == "cat" and key[1] in openable,
                           tone_index=index, tone_count=count))
     if len(bands) > MAX_STREAMS:
@@ -311,9 +333,10 @@ def build_figure(entries: list[Entry], flow: CategoryType, choice: Optional[Peri
             "other", f"Other ({len(rest)})",
             tuple(sum(column) for column in zip(*(band.amounts for band in rest))),
             sum(band.size for band in rest), sum(band.count for band in rest),
-            frozenset().union(*(band.filter_keys for band in rest)))]
+            frozenset().union(*(band.filter_keys for band in rest)),
+            shape=tuple(sum(column) for column in zip(*(band.drawn for band in rest))) if sigma > 0 else ())]
     return Figure(flow, period, starts, tuple(bands))
 
 
-__all__ = ["Band", "FLOWS", "Figure", "MAX_STREAMS", "MIN_PERIODS", "PERIODS", "axis_labels", "build_figure",
+__all__ = ["Band", "FLOWS", "Figure", "MAX_STREAMS", "MIN_PERIODS", "PERIODS", "SMOOTHING", "axis_labels", "build_figure",
            "choose_period", "empty_message", "period_text", "stream_name", "title"]

@@ -215,3 +215,71 @@ class TestHealth(TestCase):
         rows, _ = rows_of((txn("-1"), GROCERIES), (txn("-1"), None), (txn("-1"), None), (txn("-1"), GROCERIES))
         self.assertEqual((4, 50.0), categorized_share(rows))
         self.assertEqual((0, 0.0), categorized_share([]))
+
+
+class TestWhatABucketCountsFor(TestCase):
+    """One rule for the stat cards, the set line and the bars of the cash flow chart: ``flow_amount``."""
+
+    def setUp(self):
+        # Spending of 100 with a refund of 30, savings out 200 and back in 200 (a transfer pair), a salary of 1000
+        self.rows, _ = rows_of((txn("-100", 3, 1), GROCERIES), (txn("30", 9, 1), GROCERIES),
+                               (txn("-200", 4, 1), TFSA), (txn("200", 5, 1), TFSA), (txn("1000", 1, 1), SALARY_CAT))
+
+    def test_an_expense_is_the_money_out_net_of_refunds(self):
+        self.assertEqual(Decimal(70), flow_totals(self.rows).counted(CategoryType.Expense))
+
+    def test_savings_are_the_money_that_moved_either_way(self):
+        totals = flow_totals(self.rows)
+        self.assertEqual(Decimal(0), totals.sums[CategoryType.Savings])               # the signed sum cancels out
+        self.assertEqual(Decimal(400), totals.counted(CategoryType.Savings))
+
+    def test_income_and_net_follow(self):
+        totals = flow_totals(self.rows)
+        self.assertEqual(Decimal(1000), totals.counted(CategoryType.Income))
+        self.assertEqual(Decimal(930), totals.net)
+
+    def test_a_bucket_that_nothing_is_filed_in_counts_for_nothing(self):
+        self.assertEqual(Decimal(0), flow_totals([]).counted(CategoryType.Expense))
+        self.assertEqual(Decimal(0), flow_totals([]).net)
+
+    def test_the_bars_of_the_chart_add_up_to_the_figures_of_the_cards(self):
+        totals = flow_totals(self.rows)
+        bars = period_totals(self.rows, Period.MONTH)
+        self.assertEqual(totals.counted(CategoryType.Expense), sum(p.expenses for p in bars))
+        self.assertEqual(totals.counted(CategoryType.Savings), sum(p.savings for p in bars))
+        self.assertEqual(totals.counted(CategoryType.Income), sum(p.income for p in bars))
+
+    def test_they_add_up_over_several_periods_too(self):
+        rows, _ = rows_of(*[(txn("-100", 3, m), GROCERIES) for m in (1, 2, 3)], (txn("40", 5, 2), GROCERIES),
+                          (txn("-50", 6, 3), TFSA), (txn("50", 7, 3), TFSA))
+        totals = flow_totals(rows)
+        bars = period_totals(rows, Period.MONTH)
+        self.assertEqual(totals.counted(CategoryType.Expense), sum(p.expenses for p in bars))
+        self.assertEqual(totals.counted(CategoryType.Savings), sum(p.savings for p in bars))
+        # Savings count whatever the sign, so they add up at any length of period
+        for period in (Period.DAY, Period.WEEK):
+            self.assertEqual(totals.counted(CategoryType.Savings), sum(p.savings for p in period_totals(rows, period)), period)
+
+    def test_a_refund_on_a_day_of_its_own_is_the_one_thing_the_bars_cannot_show(self):
+        # A bar cannot be negative: the refund of 40 lands on a day with no spending, so that day's bar is zero and the
+        # bars of days add up to the 40 more that the card, which nets across the whole range, leaves out
+        rows, _ = rows_of(*[(txn("-100", 3, m), GROCERIES) for m in (1, 2, 3)], (txn("40", 5, 2), GROCERIES))
+        counted = flow_totals(rows).counted(CategoryType.Expense)
+        self.assertEqual(Decimal(260), counted)
+        self.assertEqual(Decimal(300), sum(p.expenses for p in period_totals(rows, Period.DAY)))
+        self.assertEqual(Decimal(260), sum(p.expenses for p in period_totals(rows, Period.MONTH)))     # same month: nets
+
+    def test_a_period_whose_refunds_exceed_its_spending_counts_for_zero_not_less(self):
+        # The one place the bars and the card can differ, and the card is the one that nets across periods
+        rows, _ = rows_of((txn("-100", 3, 1), GROCERIES), (txn("150", 3, 2), GROCERIES))
+        bars = period_totals(rows, Period.MONTH)
+        self.assertEqual([Decimal(100), Decimal(0)], [p.expenses for p in bars])
+        self.assertEqual(Decimal(0), flow_totals(rows).counted(CategoryType.Expense))
+
+    def test_net_is_the_income_less_the_expenses_that_are_counted(self):
+        # Refunds of 150 against spending of 100: the expenses count for 0 (never less), so the net is the income,
+        # not the income plus the 50 that the signed sum would add
+        rows, _ = rows_of((txn("-100", 3, 1), GROCERIES), (txn("150", 4, 1), GROCERIES), (txn("1000", 1, 1), SALARY_CAT))
+        totals = flow_totals(rows)
+        self.assertEqual(Decimal(0), totals.counted(CategoryType.Expense))
+        self.assertEqual(Decimal(1000), totals.net)

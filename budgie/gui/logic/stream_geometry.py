@@ -11,6 +11,7 @@ baseline moves the stack from one period to the next so that the slopes of the l
 """
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -119,6 +120,41 @@ def stack_streams(series: Sequence[Sequence[float]]) -> Layers:
     return Layers(tuple(tuple(row) for row in lower), tuple(tuple(row) for row in upper), tuple(order), low, high)
 
 
+def smooth_series(values: Sequence[float], sigma: float) -> list[float]:
+    """Smooth a series with a Gaussian window, for the periods that are too noisy to draw as they are (days).
+
+    Parameters
+    ----------
+    values : Sequence[float]
+        The amount at each period, zero or more.
+    sigma : float
+        The width of the window in periods: each value becomes the average of the values around it, the nearer ones
+        counting more (the weight at ``d`` periods away is ``exp(-d^2 / (2 sigma^2))``, out to three sigma). Zero or less
+        leaves the series as it is.
+
+    Returns
+    -------
+    list[float]
+        As many values as ``values``, none below zero and none above the largest. The series is mirrored at its ends, as if
+        the day before the first were the first and the day after the last were the last, so a constant series stays
+        constant, the ends are not pulled to zero, and the total is kept to the last digit: what is moved out of a peak goes
+        to the days beside it, even at the edge of the figure.
+    """
+    n = len(values)
+    if sigma <= 0 or n < 2:
+        return [float(v) for v in values]
+    reach = max(1, math.ceil(3 * sigma))
+    weights = [math.exp(-(d * d) / (2 * sigma * sigma)) for d in range(reach + 1)]
+    total = weights[0] + 2 * sum(weights[1:])
+    period = 2 * n                                     # the series, then its mirror image, again and again
+
+    def mirrored(j: int) -> float:
+        m = j % period
+        return float(values[m if m < n else period - 1 - m])
+
+    return [sum(weights[abs(d)] * mirrored(i + d) for d in range(-reach, reach + 1)) / total for i in range(n)]
+
+
 def monotone_slopes(xs: Sequence[float], ys: Sequence[float]) -> list[float]:
     """The slope of a smooth curve at each point, chosen so that the curve never overshoots its points.
 
@@ -212,4 +248,5 @@ def curve_value(xs: Sequence[float], ys: Sequence[float], x: float) -> float:
     return h00 * ys[i] + h10 * width * slopes[i] + h01 * ys[i + 1] + h11 * width * slopes[i + 1]
 
 
-__all__ = ["Layers", "Point", "curve_value", "inside_out_order", "monotone_slopes", "smooth_segments", "stack_streams"]
+__all__ = ["Layers", "Point", "curve_value", "inside_out_order", "monotone_slopes", "smooth_segments", "smooth_series",
+           "stack_streams"]

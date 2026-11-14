@@ -369,3 +369,47 @@ class TestOpeningACategoryOnTheCard(CardCase):
         self.pick("Daily")
         self.assertEqual(Period.DAY, self.card._chart._figure.period)
         self.assertEqual(["Daily", "Expenses"], self.checked())
+
+
+class TestTheDaysAreDrawnSmoothed(ChartCase):
+    def setUp(self):
+        super().setUp()
+        self.daily = stream_card.build_figure(self.context.entries, E, Period.DAY, self.context.view)
+        self.chart.set_figure(self.daily, ["#cc3333", "#33cc33", "#3333cc", "#cccc33"], "nothing here")
+
+    def test_the_bands_are_as_thick_as_the_shape_and_not_as_the_raw_days(self):
+        layers = self.chart._layers
+        for index, band in enumerate(self.daily.bands):
+            for period, drawn in enumerate(band.drawn):
+                self.assertAlmostEqual(drawn, layers.upper[index][period] - layers.lower[index][period])
+        self.assertNotEqual(self.daily.bands[0].amounts, self.daily.bands[0].drawn)
+
+    def test_the_tooltip_gives_the_amount_of_the_day_and_says_the_stream_is_smoothed(self):
+        text = self.chart.tip(0, 3)
+        amount = self.daily.bands[0].amounts[3]
+        self.assertIn(fmt_money(amount), text)
+        self.assertIn("drawn smoothed", text)
+
+    def test_a_figure_that_is_not_smoothed_says_nothing_of_it(self):
+        monthly = stream_card.build_figure(self.context.entries, E, Period.MONTH, self.context.view)
+        self.chart.set_figure(monthly, ["#cc3333", "#33cc33", "#3333cc", "#cccc33"], "nothing here")
+        self.assertNotIn("smoothed", self.chart.tip(0, 1))
+
+    def test_the_hit_test_still_agrees_with_the_painted_outline(self):
+        self.assertGreater(self.agree(self.daily, 6), 300)
+
+    def agree(self, figure, step):
+        from budgie.gui.logic.stream_geometry import curve_value
+        xs, tops, bottoms = self.chart._curves()
+        paths = [self.chart._band_path(xs, tops[b], bottoms[b]) for b in range(len(figure.bands))]
+        checked = 0
+        for x in range(int(xs[0]) + 3, int(xs[-1]) - 2, 13):
+            edges = [curve_value(xs, row, x) for row in tops + bottoms]
+            for y in range(10, self.chart.height() - 20, step):
+                if any(abs(y - edge) < 1.5 for edge in edges):
+                    continue
+                found = self.chart.band_at(QPoint(x, y))
+                painted = [b for b, path in enumerate(paths) if path.contains(QPointF(x, y))]
+                self.assertEqual(painted, [] if found is None else [found[0]], (x, y))
+                checked += 1
+        return checked

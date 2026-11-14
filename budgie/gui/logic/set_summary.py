@@ -25,9 +25,9 @@ class SetSummary:
     total : int
         Transactions of the ledger.
     income, expenses, savings : Decimal
-        Signed sums by cash-flow bucket (an expense is negative).
+        What each cash-flow bucket counts for (``FlowTotals.counted``), as magnitudes: the figures of the stat cards.
     net : Decimal
-        Income and expenses together; savings and transfers are left out, as on the Dashboard.
+        Income less expenses; savings and transfers are left out, as on the Dashboard.
     """
 
     shown: int
@@ -59,8 +59,8 @@ def summarize_set(shown: list[Entry], total: int) -> SetSummary:
         The count and the sums of the set.
     """
     totals = measures.flow_totals(shown)
-    return SetSummary(len(shown), total, totals.sums[CategoryType.Income], totals.sums[CategoryType.Expense],
-                      totals.sums[CategoryType.Savings], totals.net)
+    return SetSummary(len(shown), total, totals.counted(CategoryType.Income), totals.counted(CategoryType.Expense),
+                      totals.counted(CategoryType.Savings), totals.net)
 
 
 def money(value: Decimal, signed: bool = False) -> str:

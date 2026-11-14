@@ -53,6 +53,25 @@ def flush() -> None:
     QApplication.processEvents()
 
 
+def require_isolated_settings() -> None:
+    """Refuse to go on when the settings are the real ones of the person who runs this.
+
+    ``GuiCase`` clears the app's settings (the recent projects, the startup option, the import layouts). ``conftest.py``
+    points them at a temporary file for a run of pytest; a script that imports ``GuiCase`` (a screenshot, a probe) has no
+    conftest, and clearing then wipes the settings of the user. Such a script sets ``BUDGIE_SETTINGS_FILE`` first.
+
+    Raises
+    ------
+    RuntimeError
+        When ``BUDGIE_SETTINGS_FILE`` is not set.
+    """
+    from budgie.gui.settings import OVERRIDE_VARIABLE
+    if not os.environ.get(OVERRIDE_VARIABLE):
+        raise RuntimeError(
+            f"GuiCase clears the app settings and {OVERRIDE_VARIABLE} is not set, so these would be the real ones. "
+            "Run under pytest, or set the variable to a temporary file before importing anything of budgie.")
+
+
 @unittest.skipUnless(HAVE_QT, "PyQt5 is not installed")
 class GuiCase(unittest.TestCase):
     app = None
@@ -60,12 +79,14 @@ class GuiCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from budgie.gui.app import BudgieApp
+        require_isolated_settings()
         app_settings().clear()
         cls.app = BudgieApp.instance() or BudgieApp([])
 
     def setUp(self):
         from budgie.gui.app import MainWindow
         from budgie.gui.widgets.lazy import ReloadingPage
+        require_isolated_settings()
         app_settings().clear()
         # These tests read pages they never show: every page redraws at once here (test_lazy_pages covers the rest).
         ReloadingPage.lazy = False

@@ -64,7 +64,7 @@ class StreamChart(QWidget):
         """
         self._figure = figure
         self._colors = list(colors)
-        self._layers = stack_streams([band.amounts for band in figure.bands]) if figure.drawable else None
+        self._layers = stack_streams([band.drawn for band in figure.bands]) if figure.drawable else None
         self._empty_text = empty_text
         self._hover = None
         self.update()
@@ -240,7 +240,9 @@ class StreamChart(QWidget):
         amount = bands[band].amounts[period]
         total = sum(other.amounts[period] for other in bands)
         share = f" · {100 * amount / total:.0f}% of the period" if total > 0 else ""
-        return f"{bands[band].label} — {period_text(self._figure.starts[period], self._figure.period)}\n{fmt_money(amount)}{share}"
+        text = f"{bands[band].label} — {period_text(self._figure.starts[period], self._figure.period)}\n{fmt_money(amount)}{share}"
+        # The shape is smoothed and the figures are not: say so, or the width of a band would look like the amount
+        return text + "\nThe stream is drawn smoothed; this is the amount of the day." if self._figure.smoothed else text
 
     def leaveEvent(self, event: Optional[QEvent]) -> None:
         self._hover = None

@@ -24,15 +24,26 @@ from budgie.ledger.records.categories import CategoryLevel, CategoryType
 
 @dataclass
 class FlowTotals:
-    """Signed sums and counts of entries for each cash-flow bucket (``Entry.flow``)."""
+    """Sums and counts of entries for each cash-flow bucket (``Entry.flow``).
+
+    ``sums`` are signed and ``sizes`` add the absolute amounts; what a bucket *counts for* on the dashboard (the figure of
+    a stat card, of a bar of the cash flow chart, of a slice of the pie) is ``counted``, which follows ``flow_amount``.
+    """
 
     sums: dict[CategoryType, Decimal] = field(default_factory=lambda: {t: Decimal(0) for t in CategoryType})
+    sizes: dict[CategoryType, Decimal] = field(default_factory=lambda: {t: Decimal(0) for t in CategoryType})
     counts: dict[CategoryType, int] = field(default_factory=lambda: {t: 0 for t in CategoryType})
+
+    def counted(self, flow: CategoryType) -> Decimal:
+        """What a bucket counts for, as a magnitude (``flow_amount``): an expense is the money out net of refunds, income
+        the money in net of reversals, savings the money that moved either way. Zero or more."""
+        return flow_amount(flow, Total(self.sums[flow], self.sizes[flow], self.counts[flow]))
 
     @property
     def net(self) -> Decimal:
-        """Cash flow net of income and expenses (savings and transfers excluded)."""
-        return self.sums[CategoryType.Income] + self.sums[CategoryType.Expense]
+        """Cash flow net of income and expenses as they count (savings and transfers excluded): ``counted`` income less
+        ``counted`` expenses, so it is always what the two figures beside it say."""
+        return self.counted(CategoryType.Income) - self.counted(CategoryType.Expense)
 
 
 def flow_totals(entries: list[Entry]) -> FlowTotals:
@@ -46,11 +57,12 @@ def flow_totals(entries: list[Entry]) -> FlowTotals:
     Returns
     -------
     FlowTotals
-        A signed sum and a count for every bucket, zero for the buckets no entry falls in.
+        A signed sum, a size and a count for every bucket, zero for the buckets no entry falls in.
     """
     totals = FlowTotals()
     for flow, total in group_by(entries, lambda entry: entry.flow).items():
         totals.sums[flow] = total.amount
+        totals.sizes[flow] = total.size
         totals.counts[flow] = total.count
     return totals
 
@@ -64,7 +76,11 @@ class PeriodTotals:
     start : date
         The first day of the period.
     income, expenses, savings : Decimal
-        The sum of the absolute amounts of the entries in each bucket. Transfers are not counted.
+        What each bucket counts for in the period (``flow_amount``): the same figure as the stat cards, so the bars of a
+        range add up to them. A bar cannot be negative, so a period whose refunds exceed its spending counts as zero, not
+        as less: with days or weeks, a refund that lands on a day with no spending makes the bars add up to that much more
+        than the card, which nets across the whole range.
+        Transfers are not counted.
     """
 
     start: date
@@ -74,7 +90,7 @@ class PeriodTotals:
 
 
 def period_totals(entries: list[Entry], period: Period) -> list[PeriodTotals]:
-    """Income, expenses and savings for every period from the first entry to the last.
+    """What income, expenses and savings counted for in every period from the first entry to the last (``flow_amount``).
 
     Parameters
     ----------
@@ -100,9 +116,9 @@ def period_totals(entries: list[Entry], period: Period) -> list[PeriodTotals]:
     while start <= last:
         result.append(PeriodTotals(
             start,
-            sizes.get((start, CategoryType.Income), zero).size,
-            sizes.get((start, CategoryType.Expense), zero).size,
-            sizes.get((start, CategoryType.Savings), zero).size))
+            flow_amount(CategoryType.Income, sizes.get((start, CategoryType.Income), zero)),
+            flow_amount(CategoryType.Expense, sizes.get((start, CategoryType.Expense), zero)),
+            flow_amount(CategoryType.Savings, sizes.get((start, CategoryType.Savings), zero))))
         start = period.following(start)
     return result
 

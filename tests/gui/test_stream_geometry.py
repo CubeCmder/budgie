@@ -3,7 +3,7 @@ import random
 from unittest import TestCase
 
 from budgie.gui.logic.stream_geometry import (
-    curve_value, inside_out_order, monotone_slopes, smooth_segments, stack_streams,
+    curve_value, inside_out_order, monotone_slopes, smooth_segments, smooth_series, stack_streams,
 )
 
 
@@ -132,3 +132,60 @@ class TestTheCurve(TestCase):
         self.assertEqual([], smooth_segments([], []))
         self.assertEqual(0.0, curve_value([], [], 3.0))
         self.assertEqual(5.0, curve_value([1.0], [5.0], 9.0))
+
+
+class TestSmoothing(TestCase):
+    def test_no_smoothing_leaves_the_series_alone(self):
+        self.assertEqual([1.0, 5.0, 0.0, 2.0], smooth_series([1, 5, 0, 2], 0))
+        self.assertEqual([4.0], smooth_series([4], 3))
+        self.assertEqual([], smooth_series([], 3))
+
+    def test_a_constant_series_stays_constant_even_at_the_ends(self):
+        for value in smooth_series([3.0] * 12, 2.5):
+            self.assertAlmostEqual(3.0, value)
+
+    def test_a_spike_is_spread_to_the_days_beside_it(self):
+        spike = [0.0] * 41
+        spike[20] = 100.0
+        smoothed = smooth_series(spike, 2.5)
+        self.assertLess(smoothed[20], 100.0)
+        self.assertGreater(smoothed[19], 0.0)
+        self.assertGreater(smoothed[22], 0.0)
+        self.assertAlmostEqual(smoothed[18], smoothed[22])                      # symmetric
+        self.assertAlmostEqual(100.0, sum(smoothed))                            # nothing is lost far from an end
+        self.assertEqual(max(smoothed), smoothed[20])
+
+    def test_nothing_goes_below_zero_or_above_the_largest_value(self):
+        rng = random.Random(9)
+        values = [rng.random() * 50 if rng.random() < 0.3 else 0.0 for _ in range(60)]
+        smoothed = smooth_series(values, 2.5)
+        self.assertEqual(60, len(smoothed))
+        self.assertGreaterEqual(min(smoothed), 0.0)
+        self.assertLessEqual(max(smoothed), max(values) + 1e-9)
+
+    def test_a_wider_window_is_calmer(self):
+        rng = random.Random(4)
+        values = [rng.random() * 50 if rng.random() < 0.3 else 0.0 for _ in range(60)]
+
+        def roughness(series):
+            return sum(abs(b - a) for a, b in zip(series, series[1:]))
+        self.assertLess(roughness(smooth_series(values, 1.0)), roughness(values))
+        self.assertLess(roughness(smooth_series(values, 3.0)), roughness(smooth_series(values, 1.0)))
+
+    def test_the_ends_are_mirrored_so_no_money_is_lost_there(self):
+        # A spike at the very first or last day: with the window cut short at the edge, a fifth of it used to go missing
+        for index in (0, 1, 29):
+            spike = [0.0] * 30
+            spike[index] = 100.0
+            self.assertAlmostEqual(100.0, sum(smooth_series(spike, 2.5)), msg=index)
+
+    def test_the_total_is_kept_for_any_series(self):
+        rng = random.Random(21)
+        for sigma in (0.7, 2.5, 6.0):
+            for length in (2, 3, 7, 40):
+                values = [rng.random() * 50 if rng.random() < 0.4 else 0.0 for _ in range(length)]
+                self.assertAlmostEqual(sum(values), sum(smooth_series(values, sigma)), msg=(sigma, length))
+
+    def test_the_first_value_is_not_pulled_towards_zero(self):
+        smoothed = smooth_series([10.0, 10.0, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0], 1.0)
+        self.assertGreater(smoothed[0], 9.0)

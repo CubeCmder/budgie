@@ -229,3 +229,47 @@ class TestOpeningACategory(TestCase):
         self.assertEqual(date(2026, 3, 7), figure.starts[-1])
         self.assertEqual(date(2026, 1, 7), figure.starts[0])
         self.assertEqual(Period.DAY, build_figure(self.rows, E, Period.DAY, self.view, FOOD.id).period)
+
+
+class TestSmoothingTheDays(TestCase):
+    def setUp(self):
+        self.rows, self.view = rows_of(
+            *[(txn("-10", day, 1), GROCERIES) for day in (2, 9, 16, 23)],
+            *[(txn("-4", day, 1), HOME) for day in (5, 12)], (txn("-30", 28, 1), COFFEE))
+
+    def test_days_are_drawn_smoothed_and_weeks_and_months_as_they_are(self):
+        from budgie.gui.logic.stream_card import SMOOTHING
+        self.assertEqual({Period.DAY}, set(SMOOTHING))
+        daily = build_figure(self.rows, E, Period.DAY, self.view)
+        self.assertTrue(daily.smoothed)
+        for band in daily.bands:
+            self.assertEqual(len(band.amounts), len(band.shape))
+            self.assertNotEqual(band.amounts, band.shape)
+        for period in (Period.WEEK, Period.MONTH):
+            figure = build_figure(self.rows, E, period, self.view)
+            self.assertFalse(figure.smoothed)
+            self.assertTrue(all(band.shape == () and band.drawn == band.amounts for band in figure.bands))
+
+    def test_the_figures_stay_the_real_ones_and_only_the_shape_is_smoothed(self):
+        daily = build_figure(self.rows, E, Period.DAY, self.view)
+        food = next(band for band in daily.bands if band.label == "Food")
+        self.assertEqual(70.0, food.size)                                       # 4 x 10 for groceries and 30 for coffee
+        self.assertEqual({0.0, 10.0, 30.0}, set(food.amounts))                  # the days that had spending, and the rest
+        self.assertGreater(min(food.shape), 0.0)                                # the shape has no empty day between
+        self.assertAlmostEqual(70.0, sum(food.shape))                           # and it holds the same money
+        self.assertLess(max(food.shape), 30.0)
+
+    def test_the_folded_band_is_smoothed_from_the_streams_it_holds(self):
+        import budgie.gui.logic.stream_card as module
+        figure = build_figure(self.rows, E, Period.DAY, self.view)
+        original = module.MAX_STREAMS
+        module.MAX_STREAMS = 1                                                  # everything folds into "Other"
+        try:
+            folded = build_figure(self.rows, E, Period.DAY, self.view)
+        finally:
+            module.MAX_STREAMS = original
+        [other] = folded.bands
+        self.assertEqual("other", other.key)
+        for got, want in zip(other.shape, [sum(column) for column in zip(*(b.drawn for b in figure.bands))]):
+            self.assertAlmostEqual(want, got)
+        self.assertAlmostEqual(sum(b.size for b in figure.bands), other.size)
