@@ -16,7 +16,7 @@ from uuid import UUID
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
 from budgie.project import specs
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
-from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, Necessity
 from budgie.ledger.records.goals import GoalRecord, GoalUnit
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord, MembershipSource, membership_id
 from budgie.ledger.records.person import PersonRecord
@@ -107,11 +107,13 @@ def _account_back(r: Row) -> tuple[Any, Any]:
 
 
 def _category(key: Any, c: CategoryRecord) -> Row:
-    return (str(c.id), c.name, int(c.level), _optional(c.parent_id), c.description)
+    return (str(c.id), c.name, int(c.level), _optional(c.parent_id), c.description,
+            None if c.necessity is None else c.necessity.value)
 
 
 def _category_back(r: Row) -> tuple[Any, Any]:
-    record = CategoryRecord(UUID(r[0]), r[1], CategoryLevel(r[2]), _uuid(r[3]), r[4])
+    record = CategoryRecord(UUID(r[0]), r[1], CategoryLevel(r[2]), _uuid(r[3]), r[4],
+                            None if r[5] is None else Necessity(r[5]))
     return record.id, record
 
 
@@ -189,9 +191,9 @@ TABLES: tuple[Table, ...] = (
           "account_number_last4 TEXT NOT NULL, description TEXT NOT NULL, is_active INTEGER NOT NULL, owner_id TEXT, "
           "sign_convention INTEGER)",
           _account, _account_back),
-    Table("categories", "categories", ("id", "name", "level", "parent_id", "description"),
+    Table("categories", "categories", ("id", "name", "level", "parent_id", "description", "necessity"),
           "CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, level INTEGER NOT NULL, parent_id TEXT, "
-          "description TEXT NOT NULL)",
+          "description TEXT NOT NULL, necessity TEXT)",
           _category, _category_back),
     Table("rules", "rules", ("id", "category_id", "spec", "confidence", "priority", "enabled", "constraints"),
           "CREATE TABLE rules (id TEXT PRIMARY KEY, category_id TEXT NOT NULL, spec TEXT NOT NULL, confidence REAL NOT NULL, "

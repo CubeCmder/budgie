@@ -95,7 +95,7 @@ Each feature and each issue is an entry. An entry has these fields:
 ## 3. Horizon
 
 ### Now
-- F-040.
+- F-040, F-095, F-096.
 
 ### Next
 - F-059, F-058, F-020, F-033, F-046, F-055.
@@ -106,7 +106,7 @@ Each feature and each issue is an entry. An entry has these fields:
 - F-061, F-062, F-063, F-064, F-067, F-068.
 - F-072, F-073, F-074.
 - F-087, F-088, F-089, F-090, F-091.
-- F-092, F-093.
+- F-092, F-093, F-097, F-098.
 
 ---
 
@@ -175,6 +175,11 @@ The result is one change with a preview and one undo. The import dialog of the C
 The first level of the tree must be Income, Savings, Expense, or Transfer.
 Nothing checks this now. A wrong name makes a new root.
 The import will report a wrong name as a problem.
+
+**F-094 A label on a category** — Done — 2026-11-14
+A category can carry the label essential or discretionary. `set_necessity` in `budgie/ledger/necessity.py` sets or removes it.
+A category without a label follows the nearest label above it. A tree without a label is discretionary.
+The project file keeps the label in schema version 8.
 
 ### 4.3 Rules and categorization
 
@@ -495,6 +500,23 @@ A card with nothing to show, such as a goal card in a project without goals, wil
 The Overview shows the same cards in the same order to every person.
 A customize mode will show or hide a card, move it, and add one from a gallery that describes each card.
 The project file will keep the layout as one value of its `meta` table, outside the ledger, so the layout has no undo step. Drag and drop and card sizes will follow.
+
+**F-095 A budget model** — Active — 2026-11-14
+`budgie/analysis/budget.py` will answer what a person can spend in a span, for one kind of money.
+Expenses will split into essential and discretionary, then into categories and subcategories. A level without a limit takes the sum of the limits below it.
+A limit on a level can be lower than that sum. The model reads the goals of every kind of money, so income goals fit later.
+
+**F-096 The Budget page** — Active — 2026-11-14
+A new page shows the budget model for the range of the period bar. It has a summary table, a chart by period, and a section for each label.
+A switch changes each row between the total and one tick for each period. The goal editor moves from the Categories page to this page.
+
+**F-097 Split an allowance across shorter periods** — Future — 2026-11-14
+A goal of a longer unit shows only in a span that holds its period. An option will split such a goal across smaller periods.
+The option will be off by default.
+
+**F-098 The Budget card follows the budget model** — Future — 2026-11-14
+The Budget card on the Overview will summarize the Budget page and use the same model. A goal of a longer unit will not show in a shorter span.
+The card will drop the text `2026 so far`. It will offer the same chart by period and in total.
 
 ### 4.6 Groups
 
