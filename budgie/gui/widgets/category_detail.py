@@ -45,6 +45,7 @@ from budgie.ledger.state import LedgerState
 from budgie.gui.widgets.edits import apply_or_warn
 from budgie.gui.widgets.goal_editor import GoalEditor
 from budgie.gui.widgets.icon_button import icon_button
+from budgie.gui.widgets.layouts import keep_scroll
 from budgie.gui.widgets.section_head import section_head
 
 
@@ -76,6 +77,7 @@ class CategoryDetail(QScrollArea):
         self._view: Optional[CategoryView] = None
         self._rows: list[Entry] = []
         self._selection: Optional[tuple[str, Optional[CategoryId]]] = None
+        self._drawn: Optional[tuple[str, Optional[CategoryId]]] = None      # the node the view shows now
         # None, or the preselected kind for the inline add editor
         self._adding_pattern: Optional[str] = None
         self._adding_sub = False
@@ -110,7 +112,17 @@ class CategoryDetail(QScrollArea):
         self._renaming = False
 
     def rebuild(self) -> None:
-        """Draw the selected node again from the state, the rows and the selection the page last gave."""
+        """Draw the selected node again from the state, the rows and the selection the page last gave.
+
+        The view stays where it was when this is the node that was drawn last (an edit, a rename), and starts at the
+        top for another node.
+        """
+        same_node = self._selection == self._drawn
+        self._drawn = self._selection
+        with keep_scroll(self, keep=same_node):
+            self._draw()
+
+    def _draw(self) -> None:
         app = BudgieApp.instance()
         panel = QWidget()
         layout = QVBoxLayout(panel)

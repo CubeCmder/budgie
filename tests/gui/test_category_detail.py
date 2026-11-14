@@ -1,12 +1,15 @@
 """The editor on the right of the Categories page (``widgets/category_detail.py``) and how it tells the page what to show."""
+from decimal import Decimal
 from unittest import mock
+from uuid import uuid4
 
 import pytest
-from PyQt5.QtWidgets import QLineEdit, QMessageBox, QPushButton, QToolButton
-
 from PyQt5.QtCore import Qt
 from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QLineEdit, QMessageBox, QPushButton, QToolButton
 
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.goals import GoalRecord, GoalUnit
 from tests.gui.test_gui_smoke import GuiCase, flush
 
 pytestmark = pytest.mark.integration
@@ -104,3 +107,73 @@ class TestCategoryDetail(GuiCase):
         self.type_a_name_and_click_out("Food")
         self.assertEqual("Food", self.projects.state.categories[self.food.id].name)
         self.assertFalse(self.detail._renaming)
+
+
+class TestTheViewStaysPut(GuiCase):
+    """A redraw of the Categories page (a click in the tree, an edit) leaves both scroll bars where they were."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        # Long enough that both the tree and the editor scroll
+        self.many = [CategoryRecord(uuid4(), f"Cat {i:02d}", CategoryLevel.Two, self.expense.id) for i in range(40)]
+        self.subs = [CategoryRecord(uuid4(), f"Sub {i:02d}", CategoryLevel.Three, parent.id)
+                     for parent in (self.food, self.many[3]) for i in range(40)]
+        self.projects.apply(lambda s: s.with_categories(self.many + self.subs), "More categories")
+        self.page_ = self.page("Categories")
+        self.detail = self.page_._detail
+        self.window.resize(1300, 700)
+        self.window.show()
+        self.window._switch_page(self.window._page_index["Categories"])
+        flush()
+        QTest.qWait(50)
+        self.tree = self.page_._tree_scroll
+
+    def scroll(self, area, value):
+        area.verticalScrollBar().setValue(value)
+        flush()
+        self.assertEqual(value, area.verticalScrollBar().value())     # there was room to go that far
+
+    def settle(self):
+        QTest.qWait(50)
+        flush()
+
+    def test_a_click_on_a_row_of_the_tree_leaves_the_tree_where_it_was(self):
+        from budgie.gui.widgets.category_rows import TreeRow
+        self.scroll(self.tree, 600)
+        view = self.tree.viewport()
+        row = next(r for r in self.tree.widget().findChildren(TreeRow)
+                   if r.isVisible() and view.rect().contains(r.mapTo(view, r.rect().center())))
+        QTest.mouseClick(row, Qt.LeftButton, pos=row.rect().center())
+        self.settle()
+        self.assertEqual(600, self.tree.verticalScrollBar().value())
+
+    def test_an_edit_leaves_the_tree_where_it_was(self):
+        self.scroll(self.tree, 500)
+        self.projects.apply(lambda s: s.with_categories([CategoryRecord(uuid4(), "Late", CategoryLevel.Two,
+                                                                         self.expense.id)]), "Add a category")
+        self.settle()
+        self.assertEqual(500, self.tree.verticalScrollBar().value())
+
+    def test_an_edit_leaves_the_editor_where_it_was(self):
+        self.page_._select(("cat", self.food.id))
+        self.settle()
+        self.scroll(self.detail, 400)
+        self.detail.show_node(self.projects.state, self.page_._view, self.page_._rows, ("cat", self.food.id))
+        self.settle()
+        self.assertEqual(400, self.detail.verticalScrollBar().value())
+        goal = GoalRecord(uuid4(), Decimal("100"), category_id=self.food.id, per=GoalUnit.MONTH)
+        self.projects.apply(lambda s: s.with_goals([goal]), "Give a goal")      # a change of the ledger
+        self.settle()
+        self.assertEqual(400, self.detail.verticalScrollBar().value())
+
+    def test_another_node_starts_at_the_top(self):
+        self.page_._select(("cat", self.food.id))
+        self.settle()
+        self.scroll(self.detail, 400)
+        self.page_._select(("cat", self.many[3].id))
+        self.settle()
+        self.assertEqual(0, self.detail.verticalScrollBar().value())
+        self.page_._select(("cat", self.food.id))
+        self.settle()
+        self.assertEqual(0, self.detail.verticalScrollBar().value())

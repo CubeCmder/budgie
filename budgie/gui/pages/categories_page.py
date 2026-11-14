@@ -43,7 +43,7 @@ from budgie.ledger.ids import CategoryId
 from budgie.ledger.records.categories import CategoryLevel, CategoryType
 from budgie.ledger.state import LedgerState
 from budgie.gui.widgets.lazy import ReloadingPage
-from budgie.gui.widgets.layouts import clear_layout
+from budgie.gui.widgets.layouts import clear_layout, keep_scroll
 from budgie.gui.widgets.dots import dot_icon, dot_pixmap
 from budgie.gui.widgets.edits import apply_or_warn
 from budgie.gui.widgets.master_detail import page_header
@@ -206,7 +206,7 @@ class CategoriesPage(ReloadingPage):
         layout.addWidget(divider)
 
         # Scrollable tree body
-        scroll = QScrollArea()
+        scroll = self._tree_scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -297,7 +297,14 @@ class CategoriesPage(ReloadingPage):
         return self._expanded.get(category_id, self._default_expanded)
 
     def _rebuild_tree(self) -> None:
-        """Draw the tree again: a header and the categories of each type that is on, then the uncategorized bucket."""
+        """Draw the tree again: a header and the categories of each type that is on, then the uncategorized bucket.
+
+        The view stays where it was: a click on a row or an edit draws the same tree again.
+        """
+        with keep_scroll(self._tree_scroll):
+            self._draw_tree()
+
+    def _draw_tree(self) -> None:
         clear_layout(self._tree_layout)
 
         if self._state is None:

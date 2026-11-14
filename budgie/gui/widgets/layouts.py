@@ -7,7 +7,11 @@ still a child of its parent and still visible until the event loop deletes it, s
 """
 from __future__ import annotations
 
-from PyQt5.QtWidgets import QHBoxLayout, QLayout, QVBoxLayout, QWidget
+from contextlib import contextmanager
+from typing import Iterator
+
+from PyQt5.QtCore import QTimer
+from PyQt5.QtWidgets import QHBoxLayout, QLayout, QScrollArea, QVBoxLayout, QWidget
 
 
 def clear_layout(layout: QLayout) -> None:
@@ -58,4 +62,41 @@ def side_panel_layout(page: QWidget, panel: QWidget) -> QVBoxLayout:
     return column
 
 
-__all__ = ["clear_layout", "side_panel_layout"]
+@contextmanager
+def keep_scroll(scroll: QScrollArea, keep: bool = True) -> Iterator[None]:
+    """Draw the content of a scroll area again and leave the view where it was.
+
+    Emptying a layout shrinks the content to nothing, so the scroll bar loses its range and its value (a new content
+    widget starts at the top, and a refilled list can end at the bottom). The value is saved before the block and put
+    back after it, once the new content has a size, and again after the event loop has laid it out.
+
+    Parameters
+    ----------
+    scroll : QScrollArea
+        The area whose content the block draws again.
+    keep : bool
+        ``False`` to start from the top instead (another item is shown, not the same one drawn again).
+
+    Yields
+    ------
+    None
+        Nothing; the block does the drawing.
+    """
+    bar = scroll.verticalScrollBar()
+    value = bar.value() if keep else 0
+    yield
+    content = scroll.widget()
+    layout = content.layout() if content is not None else None
+    if layout is not None:
+        layout.activate()                          # the height of the new content, so the bar has its range now
+    bar.setValue(value)
+    # A layout that is not final yet (a label that wraps) moves the range once more: a timer of the area itself,
+    # so it never fires after the area is deleted
+    timer = QTimer(scroll)
+    timer.setSingleShot(True)
+    timer.timeout.connect(lambda: bar.setValue(value))
+    timer.timeout.connect(timer.deleteLater)
+    timer.start(0)
+
+
+__all__ = ["clear_layout", "keep_scroll", "side_panel_layout"]
