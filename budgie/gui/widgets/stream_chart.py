@@ -11,8 +11,8 @@ from collections.abc import Sequence
 from typing import Optional
 
 from PyQt5.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, pyqtSignal
-from PyQt5.QtGui import QColor, QFont, QMouseEvent, QPainter, QPainterPath, QPaintEvent, QPen
-from PyQt5.QtWidgets import QSizePolicy, QToolTip, QWidget
+from PyQt5.QtGui import QColor, QFont, QFontMetricsF, QMouseEvent, QPainter, QPainterPath, QPaintEvent, QPen
+from PyQt5.QtWidgets import QSizePolicy, QWidget
 
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic.money import fmt_money
@@ -24,8 +24,11 @@ class StreamChart(QWidget):
     """A streamgraph of the bands of a ``Figure``.
 
     The band under the pointer stays in full colour while the others fade, a thin line marks the period it is over, and a
-    tooltip says the category, the period, the amount and its share of the period. A click on a band emits
+    box beside the pointer says the category, the period, the amount and its share of the period. A click on a band emits
     ``bandClicked`` with its index in ``Figure.bands``.
+
+    The box is drawn by the chart and not by ``QToolTip``: a tooltip is rebuilt by the style sheet of the app at every call
+    (about 190 ms), and the box changes whenever the pointer crosses into another period, which made the app stall.
 
     Signals
     -------
@@ -38,6 +41,7 @@ class StreamChart(QWidget):
     _MARGIN_LEFT, _MARGIN_TOP, _MARGIN_RIGHT, _MARGIN_BOTTOM = 6, 8, 6, 24    # the room around the figure, in pixels
     _LABEL_WIDTH = 78                                                        # the room one axis label needs
     _FADE = 0.38                                                             # opacity of the bands the pointer is not over
+    _TIP_PAD, _TIP_GAP = 8, 14                                               # inside the box, and from the pointer to it
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -49,6 +53,7 @@ class StreamChart(QWidget):
         self._layers: Optional[Layers] = None
         self._empty_text = ""
         self._hover: Optional[tuple[int, int]] = None      # (band, period) under the pointer
+        self._pointer = QPoint()                           # where the pointer is, for the box beside it
 
     def set_figure(self, figure: Figure, colors: Sequence[str], empty_text: str) -> None:
         """Show another figure.
@@ -202,6 +207,7 @@ class StreamChart(QWidget):
                 box.moveRight(self.width())
                 align = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             painter.drawText(box, align, text)
+        self._draw_tip(painter)
         painter.end()
 
     # ── Interaction ──────────────────────────────────────────────────────────
@@ -209,16 +215,62 @@ class StreamChart(QWidget):
     def mouseMoveEvent(self, event: Optional[QMouseEvent]) -> None:
         if event is None:
             return
-        found = self.band_at(event.pos())
+        self._pointer = event.pos()
+        found = self.band_at(self._pointer)
         self.setCursor(Qt.CursorShape.PointingHandCursor if found is not None else Qt.CursorShape.ArrowCursor)
-        if found != self._hover:
-            self._hover = found
+        moved = found is not None or self._hover is not None          # the box follows the pointer while it is over a band
+        self._hover = found
+        if moved:
             self.update()
-            if found is None:
-                QToolTip.hideText()
-            else:
-                QToolTip.showText(event.globalPos(), self.tip(*found), self)
         super().mouseMoveEvent(event)
+
+    def _tip_font(self, bold: bool = False) -> QFont:
+        """The font of the box beside the pointer."""
+        app = BudgieApp.instance()
+        font = QFont(app.typo.family, app.typo.size_sm)
+        font.setBold(bold)
+        return font
+
+    def tip_box(self) -> Optional[QRectF]:
+        """Where the box beside the pointer is.
+
+        Returns
+        -------
+        Optional[QRectF]
+            The rectangle, in the coordinates of the widget: to the right of the pointer, or to its left when that would
+            run out of the widget, and kept inside it from top to bottom. ``None`` when the pointer is over no band.
+        """
+        if self._hover is None:
+            return None
+        lines = self.tip(*self._hover).split("\n")
+        heading, body = QFontMetricsF(self._tip_font(True)), QFontMetricsF(self._tip_font())
+        width = max([heading.horizontalAdvance(lines[0])] + [body.horizontalAdvance(line) for line in lines[1:]])
+        width += 2 * self._TIP_PAD
+        height = heading.height() + body.height() * (len(lines) - 1) + 2 * self._TIP_PAD
+        x = float(self._pointer.x() + self._TIP_GAP)
+        if x + width > self.width():
+            x = self._pointer.x() - self._TIP_GAP - width
+        y = self._pointer.y() - height / 2
+        return QRectF(max(0.0, x), min(max(0.0, y), max(0.0, self.height() - height)), width, height)
+
+    def _draw_tip(self, painter: QPainter) -> None:
+        """Draw the box beside the pointer: the heading, then the amount, then (when smoothed) the note in muted ink."""
+        box = self.tip_box()
+        if box is None or self._hover is None:
+            return
+        app = BudgieApp.instance()
+        p = app.palette
+        painter.setPen(QPen(QColor(p.border), 1))
+        painter.setBrush(QColor(p.surface))
+        painter.drawRoundedRect(box, app.sizing.radius_sm, app.sizing.radius_sm)
+        y = box.top() + self._TIP_PAD
+        for index, line in enumerate(self.tip(*self._hover).split("\n")):
+            font = self._tip_font(index == 0)
+            metrics = QFontMetricsF(font)
+            painter.setFont(font)
+            painter.setPen(QColor(p.text_muted if index >= 2 else p.text_primary))
+            painter.drawText(QPointF(box.left() + self._TIP_PAD, y + metrics.ascent()), line)
+            y += metrics.height()
 
     def tip(self, band: int, period: int) -> str:
         """What the tooltip says for a band at a period.
@@ -233,7 +285,8 @@ class StreamChart(QWidget):
         Returns
         -------
         str
-            The category and the period on the first line, then the amount and its share of the period.
+            The category and the period on the first line, then the amount and its share of the period, then (for days,
+            which are drawn smoothed) a note that says so; the lines are separated by a newline.
         """
         assert self._figure is not None
         bands = self._figure.bands
@@ -242,12 +295,11 @@ class StreamChart(QWidget):
         share = f" · {100 * amount / total:.0f}% of the period" if total > 0 else ""
         text = f"{bands[band].label} — {period_text(self._figure.starts[period], self._figure.period)}\n{fmt_money(amount)}{share}"
         # The shape is smoothed and the figures are not: say so, or the width of a band would look like the amount
-        return text + "\nThe stream is drawn smoothed; this is the amount of the day." if self._figure.smoothed else text
+        return text + "\nStream drawn smoothed; the amount is the day's." if self._figure.smoothed else text
 
     def leaveEvent(self, event: Optional[QEvent]) -> None:
         self._hover = None
         self.update()
-        QToolTip.hideText()
         super().leaveEvent(event)
 
     def mousePressEvent(self, event: Optional[QMouseEvent]) -> None:

@@ -110,6 +110,8 @@ class BudgieApp(QApplication):
 
         self.setFont(QFont(self.typo.family, self.typo.size_body))
 
+        self._quiet_tooltips()
+
         # Tooltip colors are also set on the palette: Windows paints the
         # tooltip panel through the palette, and the QSS QToolTip rule alone
         # leaves it dark there. (QApplication.palette() is the static
@@ -120,6 +122,15 @@ class BudgieApp(QApplication):
         self.setPalette(qpal)
 
         self.setStyleSheet(build_stylesheet(self.palette, self.typo, self.sizing))
+
+    @staticmethod
+    def _quiet_tooltips() -> None:
+        """Turn the tooltip animation off, for the whole process.
+
+        Windows animates a tooltip as it shows (a roll-out) and Qt waits for it: about 200 ms a call, so a chart that shows
+        a tip as the pointer crosses its parts stalled the whole window. Without the animation a call is about 17 ms.
+        """
+        QApplication.setEffectEnabled(Qt.UIEffect.UI_AnimateTooltip, False)
 
     @classmethod
     def instance(cls) -> "BudgieApp":

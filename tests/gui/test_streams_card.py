@@ -19,10 +19,11 @@ pytestmark = pytest.mark.integration
 
 if HAVE_QT:
     from PyQt5.QtCore import QEvent, QPoint, QPointF, Qt
-    from PyQt5.QtGui import QMouseEvent
+    from PyQt5.QtGui import QColor, QMouseEvent
     from PyQt5.QtTest import QTest
     from PyQt5.QtWidgets import QAction, QApplication, QPushButton
 
+    from budgie.gui.app import BudgieApp
     from budgie.gui.logic import stream_card
     from budgie.gui.logic.money import fmt_money
     from budgie.gui.widgets.overview_card import CardContext
@@ -413,3 +414,96 @@ class TestTheDaysAreDrawnSmoothed(ChartCase):
                 self.assertEqual(painted, [] if found is None else [found[0]], (x, y))
                 checked += 1
         return checked
+
+
+class TestTheBoxBesideThePointer(ChartCase):
+    """The chart draws its own box: ``QToolTip.showText`` took about 190 ms a call and stalled the app while hovering."""
+
+    def over(self, x, y=150):
+        move(self.chart, QPoint(x, y))
+
+    def test_hovering_never_asks_for_a_tooltip(self):
+        from unittest import mock
+        with mock.patch("PyQt5.QtWidgets.QToolTip.showText") as show, mock.patch("PyQt5.QtWidgets.QToolTip.hideText"):
+            for x in range(40, 600, 9):
+                self.over(x)
+            QApplication.sendEvent(self.chart, QEvent(QEvent.Leave))
+            show.assert_not_called()
+
+    def test_there_is_no_box_where_there_is_no_band(self):
+        self.assertIsNone(self.chart.tip_box())
+        self.over(300, 2)
+        self.assertIsNone(self.chart.tip_box())
+
+    def test_the_box_is_beside_the_pointer_and_follows_it(self):
+        self.over(200)
+        first = self.chart.tip_box()
+        self.assertGreater(first.left(), 200)                                  # to the right of the pointer
+        self.assertAlmostEqual(first.center().y(), 150, delta=1)
+        self.over(230)
+        second = self.chart.tip_box()
+        self.assertEqual(30, round(second.left() - first.left()))              # moved with it, in the same band or not
+
+    def test_a_move_inside_the_same_band_repaints_so_the_box_follows(self):
+        from unittest import mock
+        self.over(300)
+        with mock.patch.object(self.chart, "update") as update:
+            self.over(301)
+            update.assert_called()
+
+    def test_the_box_flips_to_the_left_at_the_right_edge_and_stays_inside(self):
+        self.over(self.chart.width() - 20)
+        box = self.chart.tip_box()
+        self.assertLess(box.right(), self.chart.width() - 20)                  # to the left of the pointer
+        for x in range(30, self.chart.width() - 10, 25):
+            for y in (20, 150, self.chart.height() - 30):
+                self.over(x, y)
+                box = self.chart.tip_box()
+                if box is not None:
+                    self.assertGreaterEqual(box.left(), 0)
+                    self.assertLessEqual(box.right(), self.chart.width() + 0.5)
+                    self.assertGreaterEqual(box.top(), 0)
+                    self.assertLessEqual(box.bottom(), self.chart.height() + 0.5)
+
+    def test_the_box_is_as_wide_as_its_longest_line(self):
+        from PyQt5.QtGui import QFontMetricsF
+        self.over(200)
+        box = self.chart.tip_box()
+        lines = self.chart.tip(*self.chart._hover).split("\n")
+        widest = max(QFontMetricsF(self.chart._tip_font(i == 0)).horizontalAdvance(line) for i, line in enumerate(lines))
+        self.assertAlmostEqual(widest + 2 * self.chart._TIP_PAD, box.width())
+
+    def test_the_box_is_painted_when_hovering_and_gone_when_the_pointer_leaves(self):
+        palette = BudgieApp.instance().palette
+        self.chart.show()
+        self.over(200)
+        box = self.chart.tip_box()
+        at = (int(box.left()) + 3, int(box.bottom()) - 3)                      # inside the box, clear of the text
+        painted = self.chart.grab().toImage().pixelColor(*at).name()
+        self.assertEqual(QColor(palette.surface).name(), painted)
+        QApplication.sendEvent(self.chart, QEvent(QEvent.Leave))
+        self.assertIsNone(self.chart.tip_box())
+        self.assertNotEqual(QColor(palette.surface).name(), self.chart.grab().toImage().pixelColor(*at).name())
+
+    def test_the_box_stays_inside_the_widget_when_the_pointer_is_at_the_top_or_the_bottom(self):
+        self.chart._hover = (0, 1)
+        for y in (0, 2, self.chart.height() - 2, self.chart.height()):
+            self.chart._pointer = QPoint(200, y)
+            box = self.chart.tip_box()
+            self.assertGreaterEqual(box.top(), 0, y)
+            self.assertLessEqual(box.bottom(), self.chart.height(), y)
+
+
+class TestTooltipsDoNotStallTheApp(GuiCase):
+    def test_the_app_turns_the_tooltip_animation_off(self):
+        # Windows rolls a tooltip out as it shows and Qt waits for it, about 200 ms a call: the charts that show a tip as
+        # the pointer crosses their parts stalled the whole window. (The offscreen platform of the tests has no such
+        # effect, so the call is what is checked.)
+        from unittest import mock
+        with mock.patch("PyQt5.QtWidgets.QApplication.setEffectEnabled") as set_effect:
+            BudgieApp._quiet_tooltips()
+        set_effect.assert_called_once_with(Qt.UI_AnimateTooltip, False)
+
+    def test_it_is_done_when_the_app_starts(self):
+        import inspect
+        self.assertIn("self._quiet_tooltips()", inspect.getsource(BudgieApp.__init__))
