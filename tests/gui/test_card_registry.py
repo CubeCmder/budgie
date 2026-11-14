@@ -8,7 +8,7 @@ from budgie.gui.logic.card_registry import CARDS, DEFAULT_ORDER, CardGroup, card
 #: its id joins this set (the test below fails until it does, so adding a card is a choice and renaming one is a catch).
 RELEASED = {
     "cash_flow", "category_breakdown", "biggest_movers", "budget", "top_expenses", "recent_transactions",
-    "categorization_health",
+    "categorization_health", "category_streams",
 }
 
 

@@ -176,8 +176,8 @@ class TestTheCardsFollowTheLayout(CustomizeCase):
         self.assertEqual(-1, self.overview._grid.indexOf(self.overview._built["recent_transactions"]))
         cells = self.cells()
         # The half card that is left alone takes the whole row
-        self.assertEqual((4, 0, 1, 2), cells["top_expenses"])
-        self.assertEqual((5, 0, 1, 2), cells["categorization_health"])
+        self.assertEqual((5, 0, 1, 2), cells["top_expenses"])
+        self.assertEqual((6, 0, 1, 2), cells["categorization_health"])
         self.assertEqual(["recent_transactions"], self.store.entries())
 
     def test_the_grid_is_the_one_that_place_gives_for_the_order(self):
@@ -207,9 +207,9 @@ class TestTheCardsFollowTheLayout(CustomizeCase):
         self.assertFalse(card.isHidden())
         self.assertEqual(show(hide(default_layout(), "top_expenses"), "top_expenses"), self.overview.card_layout())
         # After the others, which is beside the other half card: the whole card after them waits for the row to fill
-        self.assertEqual((4, 0, 1, 1), self.cells()["recent_transactions"])
-        self.assertEqual((4, 1, 1, 1), self.cells()["top_expenses"])
-        self.assertEqual((5, 0, 1, 2), self.cells()["categorization_health"])
+        self.assertEqual((5, 0, 1, 1), self.cells()["recent_transactions"])
+        self.assertEqual((5, 1, 1, 1), self.cells()["top_expenses"])
+        self.assertEqual((6, 0, 1, 2), self.cells()["categorization_health"])
 
     def test_a_card_that_came_back_asks_for_transactions_once(self):
         asked = []

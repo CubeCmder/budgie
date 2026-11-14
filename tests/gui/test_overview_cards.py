@@ -26,7 +26,7 @@ if HAVE_QT:
     from budgie.gui.widgets.dashboard_charts import ClickableRow
     from budgie.gui.widgets.overview_card import CardContext, OverviewCard
     from budgie.gui.widgets.overview_cards import (
-        CARD_TYPES, BudgetCard, CashFlowCard, HealthCard, MoversCard, RecentCard, TopExpensesCard, build_cards)
+        CARD_TYPES, BudgetCard, CashFlowCard, HealthCard, MoversCard, RecentCard, StreamsCard, TopExpensesCard, build_cards)
 
 NAMES = ["Rent", "Food", "Fuel", "Fun", "Gym", "Gifts", "Pets"]
 
@@ -80,7 +80,7 @@ class TestTheInterface(GuiCase):
             card = CARD_TYPES[info.id]()
             self.addCleanup(card.deleteLater)
             self.assertEqual(info.columns, card.columns, info.id)
-            if info.id != "category_breakdown":         # the only card whose heading follows what it shows
+            if info.id not in ("category_breakdown", "category_streams"):    # the cards whose heading follows what they show
                 self.assertEqual(info.title, card._title_lbl.text(), info.id)
 
     def test_a_card_can_start_with_a_heading_of_its_own(self):
@@ -106,17 +106,17 @@ class TestTheInterface(GuiCase):
     def test_the_overview_shows_these_cards_in_this_order(self):
         self.seed()
         shown = self.window._pages["Dashboard"]._cards
-        self.assertEqual([CashFlowCard, CategoryPieCard, MoversCard, BudgetCard, TopExpensesCard, RecentCard, HealthCard],
-                         [type(c) for c in shown])
+        self.assertEqual([CashFlowCard, CategoryPieCard, StreamsCard, MoversCard, BudgetCard, TopExpensesCard, RecentCard,
+                          HealthCard], [type(c) for c in shown])
 
     def test_the_cards_sit_in_the_grid_where_they_always_did(self):
         self.seed()
         page = self.window._pages["Dashboard"]
         got = [page._grid.getItemPosition(page._grid.indexOf(card)) for card in page._cards]
-        # row, column, row span, column span: the chart, the pie, the movers and the budget take the width, the ranking
-        # and the recent list share a row
-        self.assertEqual([(0, 0, 1, 2), (1, 0, 1, 2), (2, 0, 1, 2), (3, 0, 1, 2), (4, 0, 1, 1), (4, 1, 1, 1),
-                          (5, 0, 1, 2)], got)
+        # row, column, row span, column span: the chart, the pie, the streams, the movers and the budget take the width,
+        # the ranking and the recent list share a row
+        self.assertEqual([(0, 0, 1, 2), (1, 0, 1, 2), (2, 0, 1, 2), (3, 0, 1, 2), (4, 0, 1, 2), (5, 0, 1, 1),
+                          (5, 1, 1, 1), (6, 0, 1, 2)], got)
 
     def test_an_options_menu_checks_the_current_choice_and_one_choice_at_a_time(self):
         card = CashFlowCard()

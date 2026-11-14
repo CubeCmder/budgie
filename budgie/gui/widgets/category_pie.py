@@ -9,61 +9,39 @@ import math
 from dataclasses import dataclass
 from typing import Optional
 
+from PyQt5.QtCore import (
+    QRectF,
+    QSize,
+    Qt,
+    pyqtSignal,
+)
+from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
-    QWidget,
-    QVBoxLayout,
+    QActionGroup,
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QToolButton,
     QSizePolicy,
-    QActionGroup,
+    QToolButton,
     QToolTip,
+    QVBoxLayout,
+    QWidget,
 )
-from PyQt5.QtCore import (
-    Qt, QSize, QRectF, pyqtSignal,
-)
-from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 
+from budgie.analysis.entries import CategoryView, Entry
+from budgie.gui.app import BudgieApp
 from budgie.gui.logic import dashboard_data as data
 from budgie.gui.logic.card_registry import card_info
-from budgie.gui.app import BudgieApp
-from budgie.gui.widgets.overview_card import CardContext, OverviewCard
-from budgie.gui.widgets.menus import ShadowLessQMenu
-from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.logic.money import fmt_money
-from budgie.analysis.entries import CategoryView, Entry
 from budgie.gui.style import painted_icon
-from budgie.gui.widgets.transparent import make_transparent
+from budgie.gui.widgets.category_colors import category_color
+from budgie.gui.widgets.layouts import clear_layout
+from budgie.gui.widgets.menus import ShadowLessQMenu
+from budgie.gui.widgets.overview_card import CardContext, OverviewCard
 from budgie.gui.widgets.transaction_card import ElideLabel
+from budgie.gui.widgets.transparent import make_transparent
 from budgie.ledger.ids import CategoryId
 from budgie.ledger.records.categories import CategoryType
-
-
-def _category_color(cat_id: CategoryId) -> str:
-    """
-    Deterministic base color for a category.
-
-    Hue advances by the golden angle on the category id so colors stay
-    stable across sessions and well-spread across the wheel; lightness
-    steps through three levels so adjacent hues also differ in tone
-    (secondary separation for color-vision deficiencies — the legend's
-    text labels carry identity regardless).
-
-    Parameters
-    ----------
-    cat_id : CategoryId
-        The category's id (a UUID, so the hue is stable across sessions).
-
-    Returns
-    -------
-    str
-        Hex color string.
-    """
-    n = cat_id.int % 1_000_003
-    hue = (n * 137.508) % 360 / 360
-    lightness = (0.42, 0.54, 0.62)[n % 3]
-    return QColor.fromHslF(hue, 0.52, lightness).name()
 
 
 def _subcategory_tone(base: str, index: int, count: int) -> str:
@@ -113,7 +91,7 @@ class PieSlice:
 def _colored(slices: list, drilled: Optional[CategoryId]) -> list[PieSlice]:
     """Give each wedge its colour: a hue per category, tones of it for the subcategories."""
     p = BudgieApp.instance().palette
-    base = _category_color(drilled) if drilled is not None else p.text_hint
+    base = category_color(drilled) if drilled is not None else p.text_hint
     result = []
     for s in slices:
         kind = s.key if isinstance(s.key, str) else s.key[0]
@@ -124,7 +102,7 @@ def _colored(slices: list, drilled: Optional[CategoryId]) -> list[PieSlice]:
         elif kind == "type":
             color = p.text_muted
         elif kind == "cat":
-            color = _category_color(s.key[1])
+            color = category_color(s.key[1])
         elif kind == "sub":
             color = _subcategory_tone(base, s.tone_index, s.tone_count)
         else:   # "direct"
@@ -194,7 +172,7 @@ class PieChart(QWidget):
 
     # ── Painting ─────────────────────────────────────────────────────────────
 
-    def paintEvent(self, event) -> None:
+    def paintEvent(self, a0) -> None:
         app = BudgieApp.instance()
         p, t = app.palette, app.typo
         painter = QPainter(self)
@@ -243,7 +221,7 @@ class PieChart(QWidget):
                 ink = p.on_accent if color.lightnessF() < 0.62 else p.text_primary
                 painter.setPen(QColor(ink))
                 painter.drawText(
-                    QRectF(lx - 24, ly - 8, 48, 16), Qt.AlignCenter,
+                    QRectF(lx - 24, ly - 8, 48, 16), Qt.Alignment.AlignCenter,
                     f"{100 * s.value / total:.0f}%",
                 )
             a0 -= span
@@ -255,7 +233,7 @@ class PieChart(QWidget):
         painter.setFont(total_font)
         painter.setPen(QColor(p.text_primary))
         painter.drawText(
-            QRectF(cx - r_in, cy - 18, 2 * r_in, 20), Qt.AlignCenter,
+            QRectF(cx - r_in, cy - 18, 2 * r_in, 20), Qt.Alignment.AlignCenter,
             fmt_money(total),
         )
         painter.setFont(QFont(t.family, t.size_sm))
@@ -301,7 +279,7 @@ class PieChart(QWidget):
         super().mousePressEvent(event)
 
 
-class _LegendRow(QWidget):
+class LegendRow(QWidget):
     """Clickable legend row: color dot, label, amount, muted percentage."""
 
     clicked = pyqtSignal()
@@ -463,7 +441,7 @@ class CategoryPieCard(OverviewCard):
         clear_layout(self._legend)
         total = sum(s.value for s in slices)
         for i, s in enumerate(slices):
-            row = _LegendRow(s, total)
+            row = LegendRow(s, total)
             row.clicked.connect(lambda i=i: self._on_slice(i))
             self._legend.addWidget(row)
 

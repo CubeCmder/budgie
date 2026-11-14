@@ -1,0 +1,262 @@
+"""
+budgie/gui/logic/stream_card.py
+
+What the streams card of the Overview shows, without any Qt: the choices of its options button (each one a filter on the
+entries it is given), the length of a period when the person leaves it to the card, the words for a stream and a
+period, and the figure itself, with the smallest streams folded into one.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import Optional
+
+from budgie.analysis.aggregate import Period
+from budgie.analysis.entries import CategoryKey, CategoryView, Entry
+from budgie.analysis.measures import SliceKind
+from budgie.analysis.streams import category_streams
+from budgie.gui.logic.dashboard_data import MAX_PERIODS, line_name, period_end
+from budgie.ledger.records.categories import CategoryType
+from budgie.ledger.ids import CategoryId
+
+#: The kinds of money the card can follow: the first option is the one it starts with. Each one keeps only the entries
+#: of that type.
+FLOWS: tuple[tuple[CategoryType, str], ...] = (
+    (CategoryType.Expense, "Expenses"),
+    (CategoryType.Income, "Income"),
+    (CategoryType.Savings, "Savings"),
+)
+
+#: The length of a period: ``None`` leaves the choice to ``choose_period``.
+PERIODS: tuple[tuple[Optional[Period], str], ...] = (
+    (None, "Automatic periods"),
+    (Period.WEEK, "Weekly"),
+    (Period.MONTH, "Monthly"),
+)
+
+#: The most streams drawn; the smallest ones beyond that fold into one called "Other".
+MAX_STREAMS = 8
+
+#: A stream needs at least this many periods to have a shape.
+MIN_PERIODS = 2
+
+_AUTO_DAYS = 21          # up to this many days of data a period is a day
+_AUTO_WEEKS_DAYS = 150   # up to this many a week; after that a month
+
+
+@dataclass(frozen=True)
+class Band:
+    """One stream of the figure.
+
+    Attributes
+    ----------
+    key : object
+        The category bucket (``Entry.category_key``), or ``"other"`` for the folded streams.
+    label : str
+        The name of the category.
+    amounts : tuple[float, ...]
+        What it counted for in each period, as magnitudes to paint.
+    size : float
+        The sum of ``amounts``.
+    count : int
+        The transactions behind it.
+    filter_keys : frozenset[object]
+        The category filter keys a click sends to the Transactions tab.
+    """
+
+    key: object
+    label: str
+    amounts: tuple[float, ...]
+    size: float
+    count: int
+    filter_keys: frozenset[object]
+
+
+@dataclass(frozen=True)
+class Figure:
+    """Everything the chart draws.
+
+    Attributes
+    ----------
+    flow : CategoryType
+        The kind of money.
+    period : Period
+        The length of a period.
+    starts : tuple[date, ...]
+        The first day of each period, oldest first.
+    bands : tuple[Band, ...]
+        The streams, largest first (the folded one last). Empty when there is nothing to draw.
+    """
+
+    flow: CategoryType
+    period: Period
+    starts: tuple[date, ...]
+    bands: tuple[Band, ...]
+
+    @property
+    def drawable(self) -> bool:
+        """Whether there are enough periods and at least one stream for a shape."""
+        return len(self.starts) >= MIN_PERIODS and bool(self.bands)
+
+
+def choose_period(first: date, last: date) -> Period:
+    """The length of a period for data that runs over some days, so the figure has a shape to show.
+
+    Parameters
+    ----------
+    first, last : date
+        The first and the last day of the data (``first`` is not after ``last``).
+
+    Returns
+    -------
+    Period
+        A day for three weeks or less, a week up to about five months, a month for more.
+    """
+    days = (last - first).days + 1
+    if days <= _AUTO_DAYS:
+        return Period.DAY
+    return Period.WEEK if days <= _AUTO_WEEKS_DAYS else Period.MONTH
+
+
+def title(flow: CategoryType) -> str:
+    """The heading of the card for a kind of money (``"Expenses over time"``)."""
+    return f"{dict(FLOWS).get(flow, flow.value)} over time"
+
+
+def empty_message(figure: Figure) -> str:
+    """What the chart says when it has nothing to draw.
+
+    Parameters
+    ----------
+    figure : Figure
+        A figure that is not ``drawable``.
+
+    Returns
+    -------
+    str
+        That there is none of this kind of money in the filters, or that the data is too short for a stream (one period).
+    """
+    if not figure.bands:
+        return f"No {dict(FLOWS).get(figure.flow, figure.flow.value).lower()} in the current filters"
+    return "Too short to draw a stream. Widen the date range or choose a shorter period."
+
+
+def stream_name(key: CategoryKey, view: CategoryView) -> str:
+    """The name of a stream, as the breakdown names its slice.
+
+    Parameters
+    ----------
+    key : CategoryKey
+        ``"uncat"``, ``("cat", id)`` or ``("type", name)``.
+    view : CategoryView
+        Names the categories.
+
+    Returns
+    -------
+    str
+        The name of the category, ``"Uncategorized"``, or the type with ``"(type-level)"``.
+    """
+    if key == "uncat":
+        return line_name(SliceKind.UNCATEGORIZED, "")
+    assert isinstance(key, tuple)
+    if key[0] == "type":
+        return line_name(SliceKind.TYPE, str(key[1]))
+    category_id: CategoryId = key[1]      # type: ignore[assignment]
+    path = view.path(category_id)
+    return line_name(SliceKind.CATEGORY, path[-1] if path else "")
+
+
+def period_text(start: date, period: Period) -> str:
+    """A period in words, for a tooltip: a day, two days for a week, a month with its year.
+
+    Parameters
+    ----------
+    start : date
+        The first day of the period.
+    period : Period
+        Its length.
+
+    Returns
+    -------
+    str
+        ``"Mar 02, 2026"``, ``"Mar 02 – Mar 08, 2026"`` or ``"March 2026"``.
+    """
+    if period is Period.MONTH:
+        return start.strftime("%B %Y")
+    if period is Period.WEEK:
+        end = period_end(start, period.value)
+        first = start.strftime("%b %d")
+        return f"{first} – {end.strftime('%b %d, %Y')}"
+    return start.strftime("%b %d, %Y")
+
+
+def axis_labels(starts: tuple[date, ...], period: Period, room: int) -> list[tuple[int, str]]:
+    """The periods that get a label under the figure, evenly spaced so that no two labels touch.
+
+    Parameters
+    ----------
+    starts : tuple[date, ...]
+        The first day of each period.
+    period : Period
+        Its length.
+    room : int
+        The most labels that fit side by side, as wide as the figure is.
+
+    Returns
+    -------
+    list[tuple[int, str]]
+        ``(index of the period, text)`` for the first period and every ``n``-th one after it, where ``n`` is the smallest
+        step that gives no more than ``room`` labels. The last period has a label only when the step reaches it.
+    """
+    count = len(starts)
+    if count == 0 or room < 1:
+        return []
+    step = -(-count // room)                       # ceiling: the labels are at least ``count / room`` periods apart
+    fmt = "%b %Y" if period is Period.MONTH else "%b %d"
+    return [(i, starts[i].strftime(fmt)) for i in range(0, count, step)]
+
+
+def build_figure(entries: list[Entry], flow: CategoryType, choice: Optional[Period], view: CategoryView) -> Figure:
+    """The figure for the entries in scope.
+
+    Parameters
+    ----------
+    entries : list[Entry]
+        The entries that every filter lets through; only the ones of ``flow`` are used.
+    flow : CategoryType
+        The kind of money to follow (the card's option).
+    choice : Optional[Period]
+        The length of a period, or ``None`` to have ``choose_period`` take it from the days the entries cover.
+    view : CategoryView
+        Names the categories.
+
+    Returns
+    -------
+    Figure
+        The streams, largest first, at most ``MAX_STREAMS`` of them (the smallest folded into ``"Other (n)"``), over the
+        most recent ``MAX_PERIODS`` periods. A figure with nothing to draw has no bands.
+    """
+    chosen = [entry for entry in entries if entry.flow == flow]
+    if not chosen:
+        return Figure(flow, choice or Period.MONTH, (), ())
+    days = [entry.txn.date.date() for entry in chosen]
+    period = choice if choice is not None else choose_period(min(days), max(days))
+    streams = category_streams(chosen, flow, period)
+    keep = slice(-MAX_PERIODS, None)
+    starts = streams.starts[keep]
+
+    bands = [Band(s.key, stream_name(s.key, view), tuple(float(a) for a in s.amounts[keep]),
+                  float(sum(s.amounts[keep], start=0)), s.total.count, frozenset({s.key}))
+             for s in streams.streams]
+    if len(bands) > MAX_STREAMS:
+        rest = bands[MAX_STREAMS - 1:]
+        bands = bands[:MAX_STREAMS - 1] + [Band(
+            "other", f"Other ({len(rest)})",
+            tuple(sum(column) for column in zip(*(band.amounts for band in rest))),
+            sum(band.size for band in rest), sum(band.count for band in rest),
+            frozenset().union(*(band.filter_keys for band in rest)))]
+    return Figure(flow, period, starts, tuple(bands))
+
+
+__all__ = ["Band", "FLOWS", "Figure", "MAX_STREAMS", "MIN_PERIODS", "PERIODS", "axis_labels", "build_figure",
+           "choose_period", "empty_message", "period_text", "stream_name", "title"]

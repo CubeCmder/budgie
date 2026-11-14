@@ -13,21 +13,29 @@ from collections.abc import Iterable
 from datetime import date
 from heapq import nlargest
 
+from typing import Optional
+
 from PyQt5.QtCore import Qt, pyqtSlot
-from PyQt5.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PyQt5.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from budgie.analysis import measures
+from budgie.analysis.aggregate import Period
 from budgie.analysis.entries import Entry
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic import dashboard_data as data
 from budgie.gui.logic.budget_card import COUNT_CHOICES, ORDERS, Count, Order, budget_rows, empty_message, unfollowed_note
 from budgie.gui.logic.card_registry import DEFAULT_ORDER, card_info
+from budgie.gui.logic import stream_card
 from budgie.gui.logic.movers_card import COUNTS, FLOWS, mover_lists
 from budgie.gui.widgets.budget_list import BudgetList
-from budgie.gui.widgets.category_pie import CategoryPieCard
+from budgie.gui.widgets.category_colors import category_color
+from budgie.gui.widgets.category_pie import CategoryPieCard, LegendRow, PieSlice
 from budgie.gui.widgets.dashboard_charts import GroupedBarChart, HealthBars, RankedBarList, RecentList
+from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.mover_list import MoverList
 from budgie.gui.widgets.overview_card import CardContext, OverviewCard, choice_menu
+from budgie.gui.widgets.stream_chart import StreamChart
+from budgie.gui.widgets.transparent import make_transparent
 from budgie.ledger.records.categories import CategoryType
 
 
@@ -89,6 +97,93 @@ class CashFlowCard(OverviewCard):
         """A group of the chart was clicked: list the transactions of that period."""
         if 0 <= index < len(self._bounds):
             self.showPeriod.emit(*self._bounds[index])
+
+
+class StreamsCard(OverviewCard):
+    """The categories of one kind of money through the period, as a smooth streamgraph with a legend.
+
+    The options button picks the kind of money (each choice keeps only the entries of that type) and the length of a
+    period (left to the card by default: days for a few weeks of data, weeks, then months). A click on a stream, or on its
+    row of the legend, shows the transactions of its category.
+    """
+
+    info = card_info("category_streams")
+    _LEGEND_WIDTH = 230
+
+    def __init__(self) -> None:
+        flow = stream_card.FLOWS[0][0]
+        super().__init__(stream_card.title(flow))         # the title follows the kind of money from here on
+        app = BudgieApp.instance()
+        self._flow = flow
+        self._choice: Optional[Period] = None
+        self._context = CardContext([], None)
+        self._bands: list[stream_card.Band] = []
+
+        options = self.options_button()
+        options.setToolTip("What to follow, and the length of a period")
+        menu = choice_menu(options, list(stream_card.FLOWS), self._flow, self._set_flow)
+        choice_menu(options, list(stream_card.PERIODS), self._choice, self._set_choice, menu=menu)
+
+        row = QHBoxLayout()
+        row.setSpacing(app.sizing.spacing_md)
+        self._chart = StreamChart()
+        self._chart.bandClicked.connect(self._on_band)
+        row.addWidget(self._chart, stretch=1)
+        legend_host = QWidget()
+        legend_host.setFixedWidth(self._LEGEND_WIDTH)
+        make_transparent(legend_host)
+        self._legend = QVBoxLayout(legend_host)
+        self._legend.setContentsMargins(0, 0, 0, 0)
+        self._legend.setSpacing(2)
+        row.addWidget(legend_host, alignment=Qt.AlignmentFlag.AlignVCenter)
+        self.body.addLayout(row)
+
+    def refresh(self, context: CardContext) -> None:
+        """Follow the kind of money in the entries that the filters let through."""
+        self._context = context
+        self._draw()
+
+    def _draw(self) -> None:
+        """Build the figure for the current options and give it to the chart and the legend."""
+        view = self._context.view
+        figure = (stream_card.build_figure(self._context.entries, self._flow, self._choice, view)
+                  if view is not None else stream_card.Figure(self._flow, self._choice or Period.MONTH, (), ()))
+        self.set_title(stream_card.title(self._flow))
+        self._bands = list(figure.bands) if figure.drawable else []
+        colors = [self._color(band.key) for band in figure.bands]
+        self._chart.set_figure(figure if figure.drawable else stream_card.Figure(figure.flow, figure.period, (), ()),
+                               colors, stream_card.empty_message(figure))
+        clear_layout(self._legend)
+        total = sum(band.size for band in self._bands)
+        for index, band in enumerate(self._bands):
+            piece = PieSlice(band.key, band.label, band.size, band.count, colors[index], False, band.filter_keys)
+            legend_row = LegendRow(piece, total)
+            legend_row.clicked.connect(lambda i=index: self._on_band(i))
+            self._legend.addWidget(legend_row)
+
+    @staticmethod
+    def _color(key: object) -> str:
+        """The colour of a category's stream: its hue on the pie, amber for uncategorized, grey for the folded ones."""
+        palette = BudgieApp.instance().palette
+        if key == "uncat":
+            return palette.amber
+        if key == "other":
+            return palette.text_hint
+        assert isinstance(key, tuple)
+        return palette.text_muted if key[0] == "type" else category_color(key[1])
+
+    def _set_flow(self, flow: CategoryType) -> None:
+        self._flow = flow
+        self._draw()
+
+    def _set_choice(self, choice: Optional[Period]) -> None:
+        self._choice = choice
+        self._draw()
+
+    def _on_band(self, index: int) -> None:
+        """A stream or a row of the legend was clicked: list the transactions of its category."""
+        if 0 <= index < len(self._bands):
+            self.showCategories.emit(set(self._bands[index].filter_keys))
 
 
 class MoversCard(OverviewCard):
@@ -336,7 +431,8 @@ class HealthCard(OverviewCard):
 #: The class of every card, by id. A card is on the Overview only when it is here and in ``logic.card_registry``.
 CARD_TYPES: dict[str, type[OverviewCard]] = {
     cls.info.id: cls
-    for cls in (CashFlowCard, CategoryPieCard, MoversCard, BudgetCard, TopExpensesCard, RecentCard, HealthCard)}
+    for cls in (CashFlowCard, CategoryPieCard, StreamsCard, MoversCard, BudgetCard, TopExpensesCard, RecentCard,
+                HealthCard)}
 
 
 def build_cards(ids: Iterable[str] = DEFAULT_ORDER) -> list[OverviewCard]:
@@ -362,4 +458,5 @@ def build_cards(ids: Iterable[str] = DEFAULT_ORDER) -> list[OverviewCard]:
     return cards
 
 
-__all__ = ["BudgetCard", "CARD_TYPES", "CashFlowCard", "HealthCard", "MoversCard", "RecentCard", "TopExpensesCard", "build_cards"]
+__all__ = ["BudgetCard", "CARD_TYPES", "CashFlowCard", "HealthCard", "MoversCard", "RecentCard", "StreamsCard",
+           "TopExpensesCard", "build_cards"]

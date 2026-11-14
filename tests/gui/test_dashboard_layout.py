@@ -8,7 +8,8 @@ from budgie.gui.logic.dashboard_layout import (
 )
 
 # The cards of the registry by their width: these are whole, the two below are half.
-CHART, PIE, MOVERS, BUDGET, HEALTH = "cash_flow", "category_breakdown", "biggest_movers", "budget", "categorization_health"
+CHART, PIE, STREAMS, MOVERS, BUDGET, HEALTH = ("cash_flow", "category_breakdown", "category_streams", "biggest_movers", "budget",
+                                               "categorization_health")
 TOP, RECENT = "top_expenses", "recent_transactions"
 
 
@@ -51,14 +52,14 @@ class TestResolve(TestCase):
 
 class TestMoving(TestCase):
     def test_a_card_goes_to_a_place_among_the_others(self):
-        self.assertEqual((BUDGET, CHART, PIE, MOVERS), put(default_layout(), BUDGET, 0).shown[:4])
-        self.assertEqual((CHART, BUDGET, PIE, MOVERS), put(default_layout(), BUDGET, 1).shown[:4])
+        self.assertEqual((BUDGET, CHART, PIE, STREAMS), put(default_layout(), BUDGET, 0).shown[:4])
+        self.assertEqual((CHART, BUDGET, PIE, STREAMS), put(default_layout(), BUDGET, 1).shown[:4])
         self.assertEqual(BUDGET, put(default_layout(), BUDGET, len(DEFAULT_ORDER) - 1).shown[-1])
 
     def test_the_place_is_counted_without_the_card_itself(self):
         # "after the first two of the others" is the same place wherever the card was
         moved = put(default_layout(), CHART, 2)
-        self.assertEqual((PIE, MOVERS, CHART, BUDGET), moved.shown[:4])
+        self.assertEqual((PIE, STREAMS, CHART, MOVERS), moved.shown[:4])
         self.assertEqual(moved, put(moved, CHART, 2))
 
     def test_a_place_out_of_range_is_the_nearest_end(self):
