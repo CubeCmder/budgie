@@ -194,11 +194,14 @@ class StreamChart(QWidget):
         for index, text in axis_labels(figure.starts, figure.period, max(1, int(plot.width() // self._LABEL_WIDTH))):
             x = xs[index]
             box = QRectF(x - self._LABEL_WIDTH / 2, plot.bottom() + 4, self._LABEL_WIDTH, 16)
-            if box.left() < 0:                                   # the ends stay inside the widget
-                box.moveLeft(0)
-            if box.right() > self.width():
+            align = int(Qt.AlignmentFlag.AlignCenter)
+            if box.left() < 0:                                   # at an end the text starts or stops at the edge of the
+                box.moveLeft(0)                                  # widget, so it stays near its period instead of sliding
+                align = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            elif box.right() > self.width():
                 box.moveRight(self.width())
-            painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+                align = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            painter.drawText(box, align, text)
         painter.end()
 
     # ── Interaction ──────────────────────────────────────────────────────────

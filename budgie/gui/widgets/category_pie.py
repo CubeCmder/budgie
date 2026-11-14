@@ -34,7 +34,7 @@ from budgie.gui.logic import dashboard_data as data
 from budgie.gui.logic.card_registry import card_info
 from budgie.gui.logic.money import fmt_money
 from budgie.gui.style import painted_icon
-from budgie.gui.widgets.category_colors import category_color
+from budgie.gui.widgets.category_colors import category_color, direct_tone, subcategory_tone
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.gui.widgets.overview_card import CardContext, OverviewCard
@@ -42,38 +42,6 @@ from budgie.gui.widgets.transaction_card import ElideLabel
 from budgie.gui.widgets.transparent import make_transparent
 from budgie.ledger.ids import CategoryId
 from budgie.ledger.records.categories import CategoryType
-
-
-def _subcategory_tone(base: str, index: int, count: int) -> str:
-    """
-    Tone of the parent category's color for one subcategory.
-
-    Keeps the parent hue and saturation, spreading lightness across the
-    siblings so the family reads as shades of one color.
-
-    Parameters
-    ----------
-    base : str
-        The parent category's hex color.
-    index : int
-        The subcategory's stable position among its siblings.
-    count : int
-        Total sibling count.
-
-    Returns
-    -------
-    str
-        Hex color string.
-    """
-    h, s, _, _ = QColor(base).getHslF()
-    lightness = 0.5 if count <= 1 else 0.36 + 0.32 * index / (count - 1)
-    return QColor.fromHslF(max(0.0, h), s, lightness).name()
-
-
-def _direct_tone(base: str) -> str:
-    """Washed-out variant of ``base`` for a "directly assigned" slice."""
-    h, s, _, _ = QColor(base).getHslF()
-    return QColor.fromHslF(max(0.0, h), s * 0.3, 0.72).name()
 
 
 @dataclass
@@ -104,9 +72,9 @@ def _colored(slices: list, drilled: Optional[CategoryId]) -> list[PieSlice]:
         elif kind == "cat":
             color = category_color(s.key[1])
         elif kind == "sub":
-            color = _subcategory_tone(base, s.tone_index, s.tone_count)
+            color = subcategory_tone(base, s.tone_index, s.tone_count)
         else:   # "direct"
-            color = _direct_tone(base)
+            color = direct_tone(base)
         result.append(PieSlice(s.key, s.label, s.value, s.count, color, s.drillable, s.filter_keys))
     return result
 
@@ -172,7 +140,7 @@ class PieChart(QWidget):
 
     # ── Painting ─────────────────────────────────────────────────────────────
 
-    def paintEvent(self, a0) -> None:
+    def paintEvent(self, event) -> None:
         app = BudgieApp.instance()
         p, t = app.palette, app.typo
         painter = QPainter(self)
@@ -221,7 +189,7 @@ class PieChart(QWidget):
                 ink = p.on_accent if color.lightnessF() < 0.62 else p.text_primary
                 painter.setPen(QColor(ink))
                 painter.drawText(
-                    QRectF(lx - 24, ly - 8, 48, 16), Qt.Alignment.AlignCenter,
+                    QRectF(lx - 24, ly - 8, 48, 16), Qt.AlignCenter,
                     f"{100 * s.value / total:.0f}%",
                 )
             a0 -= span
@@ -233,7 +201,7 @@ class PieChart(QWidget):
         painter.setFont(total_font)
         painter.setPen(QColor(p.text_primary))
         painter.drawText(
-            QRectF(cx - r_in, cy - 18, 2 * r_in, 20), Qt.Alignment.AlignCenter,
+            QRectF(cx - r_in, cy - 18, 2 * r_in, 20), Qt.AlignCenter,
             fmt_money(total),
         )
         painter.setFont(QFont(t.family, t.size_sm))

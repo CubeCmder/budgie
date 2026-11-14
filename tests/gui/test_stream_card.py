@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from budgie.analysis.aggregate import Period
 from budgie.analysis.entries import CategoryView, build_entries
+from budgie.gui.logic.dashboard_data import MAX_PERIODS
 from budgie.gui.logic.stream_card import (
     FLOWS, MAX_STREAMS, MIN_PERIODS, PERIODS, axis_labels, build_figure, choose_period, empty_message, period_text,
     stream_name, title,
@@ -28,8 +29,9 @@ class TestTheOptions(TestCase):
         self.assertEqual("Income over time", title(I))
         self.assertEqual("Savings over time", title(S))
 
-    def test_the_period_options_are_automatic_weekly_and_monthly(self):
-        self.assertEqual([None, Period.WEEK, Period.MONTH], [value for value, _ in PERIODS])
+    def test_the_period_options_are_automatic_daily_weekly_and_monthly(self):
+        self.assertEqual([None, Period.DAY, Period.WEEK, Period.MONTH], [value for value, _ in PERIODS])
+        self.assertEqual(["Automatic periods", "Daily", "Weekly", "Monthly"], [label for _, label in PERIODS])
 
     def test_an_option_is_a_filter_on_the_entries_it_is_given(self):
         rows, view = rows_of((txn("-30", 1, 1), GROCERIES), (txn("1000", 1, 1), SALARY_CAT), (txn("-200", 1, 2), TFSA),
@@ -164,3 +166,66 @@ class TestTheEmptyMessage(TestCase):
         self.assertEqual("No income in the current filters", empty_message(build_figure([], I, None, view)))
         rows, view = rows_of((txn("-1", 1, 1), HOME))
         self.assertIn("Too short", empty_message(build_figure(rows, E, Period.MONTH, view)))
+
+
+class TestOpeningACategory(TestCase):
+    def setUp(self):
+        self.rows, self.view = rows_of(
+            (txn("-10", 3, 1), GROCERIES), (txn("-4", 9, 1), COFFEE), (txn("-6", 4, 2), COFFEE),
+            (txn("-3", 5, 2), FOOD), (txn("-50", 6, 2), HOME), (txn("-7", 7, 3), None))
+
+    def top(self):
+        return {band.label: band for band in build_figure(self.rows, E, Period.MONTH, self.view).bands}
+
+    def test_only_a_category_with_subcategories_can_be_opened_from_the_top(self):
+        bands = self.top()
+        self.assertTrue(bands["Food"].drillable)
+        self.assertFalse(bands["Home"].drillable)
+        self.assertFalse(bands["Uncategorized"].drillable)
+
+    def test_an_opened_category_has_a_band_for_each_subcategory_and_one_for_what_is_filed_at_it(self):
+        figure = build_figure(self.rows, E, Period.MONTH, self.view, FOOD.id)
+        bands = {band.label: band for band in figure.bands}
+        self.assertEqual({"Groceries", "Coffee", "Directly assigned"}, set(bands))
+        self.assertFalse(any(band.drillable for band in figure.bands))                    # one level deeper only
+        self.assertEqual(frozenset({("sub", COFFEE.id)}), bands["Coffee"].filter_keys)
+        self.assertEqual(frozenset({("direct", FOOD.id)}), bands["Directly assigned"].filter_keys)
+        self.assertEqual((10.0, 4.0), (bands["Groceries"].size, bands["Coffee"].size - 6.0))
+
+    def test_the_tone_of_a_subcategory_is_its_place_among_its_siblings(self):
+        bands = {band.label: band for band in build_figure(self.rows, E, Period.MONTH, self.view, FOOD.id).bands}
+        siblings = [(FOOD, GROCERIES), (FOOD, COFFEE)]
+        self.assertEqual({0, 1}, {bands["Groceries"].tone_index, bands["Coffee"].tone_index})
+        self.assertEqual({2}, {bands["Groceries"].tone_count, bands["Coffee"].tone_count})
+        self.assertEqual((0, 1), (bands["Directly assigned"].tone_index, bands["Directly assigned"].tone_count))
+        self.assertEqual(2, len(siblings))
+
+    def test_a_category_that_is_gone_or_has_nothing_of_this_kind_draws_nothing(self):
+        self.assertFalse(build_figure(self.rows, E, Period.MONTH, self.view, uuid4()).bands)
+        self.assertFalse(build_figure(self.rows, I, Period.MONTH, self.view, FOOD.id).bands)
+
+    def test_the_period_follows_the_days_of_the_opened_category(self):
+        # Food spans Jan 3 to Feb 5, 34 days: weeks. The whole ledger runs to March 7 (64 days): also weeks, so shorten it
+        rows, view = rows_of((txn("-1", 1, 1), COFFEE), (txn("-1", 3, 1), COFFEE), (txn("-1", 1, 12), HOME))
+        self.assertEqual(Period.MONTH, build_figure(rows, E, None, view).period)
+        self.assertEqual(Period.DAY, build_figure(rows, E, None, view, FOOD.id).period)
+
+    def test_names_inside_a_category(self):
+        self.assertEqual("Coffee", stream_name(("sub", COFFEE.id, "Coffee"), self.view))
+        self.assertEqual("Directly assigned", stream_name(("direct", FOOD.id), self.view))
+
+    def test_the_title_and_the_empty_message_name_the_open_category(self):
+        self.assertEqual("Expenses › Food over time", title(E, "Food"))
+        self.assertEqual("Expenses over time", title(E))
+        empty = build_figure(self.rows, I, Period.MONTH, self.view, FOOD.id)
+        self.assertEqual("No transactions for Food in the current filters", empty_message(empty, "Food"))
+        self.assertEqual("No income in the current filters", empty_message(empty))
+
+    def test_daily_is_an_option_and_gives_a_period_for_each_day(self):
+        figure = build_figure(self.rows, E, Period.DAY, self.view)
+        self.assertEqual(Period.DAY, figure.period)
+        # Jan 3 to Mar 7 is 64 days, and the figure keeps the most recent MAX_PERIODS of them
+        self.assertEqual(MAX_PERIODS, len(figure.starts))
+        self.assertEqual(date(2026, 3, 7), figure.starts[-1])
+        self.assertEqual(date(2026, 1, 7), figure.starts[0])
+        self.assertEqual(Period.DAY, build_figure(self.rows, E, Period.DAY, self.view, FOOD.id).period)

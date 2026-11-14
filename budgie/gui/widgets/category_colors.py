@@ -36,4 +36,36 @@ def category_color(cat_id: CategoryId) -> str:
     return QColor.fromHslF(hue, 0.52, lightness).name()
 
 
-__all__ = ["category_color"]
+def subcategory_tone(base: str, index: int, count: int) -> str:
+    """
+    Tone of the parent category's color for one subcategory.
+
+    Keeps the parent hue and saturation, spreading lightness across the
+    siblings so the family reads as shades of one color.
+
+    Parameters
+    ----------
+    base : str
+        The parent category's hex color.
+    index : int
+        The subcategory's stable position among its siblings.
+    count : int
+        Total sibling count.
+
+    Returns
+    -------
+    str
+        Hex color string.
+    """
+    color = QColor(base)
+    lightness = 0.5 if count <= 1 else 0.36 + 0.32 * index / (count - 1)
+    return QColor.fromHslF(max(0.0, color.hslHueF()), color.hslSaturationF(), lightness).name()
+
+
+def direct_tone(base: str) -> str:
+    """Washed-out variant of ``base`` for a "directly assigned" slice."""
+    color = QColor(base)
+    return QColor.fromHslF(max(0.0, color.hslHueF()), color.hslSaturationF() * 0.3, 0.72).name()
+
+
+__all__ = ["category_color", "direct_tone", "subcategory_tone"]

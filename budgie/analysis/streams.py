@@ -8,13 +8,16 @@ shows the answer.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import Optional
 
 from budgie.analysis.aggregate import Period, Total, by_category, by_period, group_by
-from budgie.analysis.entries import CategoryKey, Entry
-from budgie.analysis.measures import flow_amount
+from budgie.analysis.entries import Entry
+from budgie.analysis.measures import drill_key, flow_amount
+from budgie.ledger.ids import CategoryId
 from budgie.ledger.records.categories import CategoryType
 
 
@@ -24,9 +27,10 @@ class Stream:
 
     Attributes
     ----------
-    key : CategoryKey
-        The category bucket (``Entry.category_key``): ``"uncat"``, ``("cat", id)`` or ``("type", name)``. A
-        subcategory counts toward its category.
+    key : object
+        The category bucket (``Entry.category_key``): ``"uncat"``, ``("cat", id)`` or ``("type", name)``, a subcategory
+        counting toward its category; for the streams of one opened category (see ``category_streams``) it is
+        ``("sub", id, name)`` or ``("direct", category_id)``, as in ``measures.drill``.
     amounts : tuple[Decimal, ...]
         What the category counted for in each period of the ``Streams`` it belongs to, oldest first, as magnitudes
         (zero or more); a period with no entry of the category is zero.
@@ -34,7 +38,7 @@ class Stream:
         What every entry of the category adds up to over all periods.
     """
 
-    key: CategoryKey
+    key: object
     amounts: tuple[Decimal, ...]
     total: Total
 
@@ -67,7 +71,8 @@ class Streams:
     streams: tuple[Stream, ...]
 
 
-def category_streams(entries: list[Entry], flow: CategoryType, period: Period) -> Streams:
+def category_streams(entries: list[Entry], flow: CategoryType, period: Period,
+                     category_id: Optional[CategoryId] = None) -> Streams:
     """Break one cash-flow bucket down by category and by period.
 
     Parameters
@@ -78,6 +83,10 @@ def category_streams(entries: list[Entry], flow: CategoryType, period: Period) -
         The bucket to follow (an expense, income or savings).
     period : Period
         The length of a period.
+    category_id : Optional[CategoryId]
+        ``None`` for one stream for each category. A category to open it: one stream for each of its subcategories and
+        one for what is filed at the category itself (the slices of ``measures.drill``); entries of other categories are
+        left out.
 
     Returns
     -------
@@ -86,8 +95,9 @@ def category_streams(entries: list[Entry], flow: CategoryType, period: Period) -
         zeros. A category whose every period counts for nothing (an expense refunded in full) has no stream. With no
         entry in the bucket there are no periods and no streams.
     """
-    chosen = [entry for entry in entries if entry.flow == flow]
-    cells = group_by(chosen, lambda entry: (by_period(period)(entry), by_category(entry)))
+    key_of: Callable[[Entry], object] = by_category if category_id is None else drill_key(category_id)
+    chosen = [entry for entry in entries if entry.flow == flow and key_of(entry) is not None]
+    cells = group_by(chosen, lambda entry: (by_period(period)(entry), key_of(entry)))
     if not cells:
         return Streams(flow, period, (), ())
 
@@ -98,11 +108,11 @@ def category_streams(entries: list[Entry], flow: CategoryType, period: Period) -
         start = period.following(start)
     column = {day: i for i, day in enumerate(starts)}
 
-    amounts: dict[CategoryKey, list[Decimal]] = {}
+    amounts: dict[object, list[Decimal]] = {}
     for (day, key), total in cells.items():
         row = amounts.setdefault(key, [Decimal(0)] * len(starts))
         row[column[day]] = flow_amount(flow, total)
-    totals = group_by(chosen, by_category)
+    totals = group_by(chosen, key_of)
 
     streams = [Stream(key, tuple(row), totals[key]) for key, row in amounts.items() if any(row)]
     streams.sort(key=lambda stream: stream.size, reverse=True)       # a stable sort: ties keep their order

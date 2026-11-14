@@ -8,6 +8,7 @@ and the number of things worth drawing are the business of whoever shows the ans
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -176,6 +177,33 @@ def breakdown(entries: list[Entry], flow: CategoryType, view: CategoryView) -> l
     return slices
 
 
+def drill_key(category_id: CategoryId) -> Callable[[Entry], Optional[tuple[object, ...]]]:
+    """The key that sorts the entries of one category into its subcategories (the breakdown of ``drill``).
+
+    Parameters
+    ----------
+    category_id : CategoryId
+        The category that is opened.
+
+    Returns
+    -------
+    Callable[[Entry], Optional[tuple[object, ...]]]
+        Gives ``("sub", id, name)`` for an entry filed under a subcategory of the category, ``("direct", category_id)``
+        for one filed at the category itself, and ``None`` for every other entry.
+    """
+    def key_of(entry: Entry) -> Optional[tuple[object, ...]]:
+        target = entry.target
+        if target is None:
+            return None
+        if target.level == CategoryLevel.Three and target.parent_id == category_id:
+            return ("sub", target.id, target.name)
+        if target.level == CategoryLevel.Two and target.id == category_id:
+            return ("direct", category_id)
+        return None
+
+    return key_of
+
+
 def drill(entries: list[Entry], flow: CategoryType, category_id: CategoryId, view: CategoryView) -> list[Slice]:
     """Break one category of a cash-flow bucket down by subcategory.
 
@@ -198,17 +226,7 @@ def drill(entries: list[Entry], flow: CategoryType, category_id: CategoryId, vie
     """
     if not any(group.id == category_id for group in view.groups()):
         return []
-
-    def key_of(entry: Entry) -> Optional[tuple[object, ...]]:
-        target = entry.target
-        if target is None:
-            return None
-        if target.level == CategoryLevel.Three and target.parent_id == category_id:
-            return ("sub", target.id, target.name)
-        if target.level == CategoryLevel.Two and target.id == category_id:
-            return ("direct", category_id)
-        return None
-
+    key_of = drill_key(category_id)
     slices = []
     for key, total in group_by((e for e in entries if e.flow == flow and key_of(e) is not None), key_of).items():
         assert key is not None

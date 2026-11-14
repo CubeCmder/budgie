@@ -11,9 +11,9 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Optional
 
-from budgie.analysis.aggregate import Period
-from budgie.analysis.entries import CategoryKey, CategoryView, Entry
-from budgie.analysis.measures import SliceKind
+from budgie.analysis.aggregate import Period, by_category
+from budgie.analysis.entries import CategoryView, Entry
+from budgie.analysis.measures import SliceKind, drill_key
 from budgie.analysis.streams import category_streams
 from budgie.gui.logic.dashboard_data import MAX_PERIODS, line_name, period_end
 from budgie.ledger.records.categories import CategoryType
@@ -30,6 +30,7 @@ FLOWS: tuple[tuple[CategoryType, str], ...] = (
 #: The length of a period: ``None`` leaves the choice to ``choose_period``.
 PERIODS: tuple[tuple[Optional[Period], str], ...] = (
     (None, "Automatic periods"),
+    (Period.DAY, "Daily"),
     (Period.WEEK, "Weekly"),
     (Period.MONTH, "Monthly"),
 )
@@ -62,6 +63,11 @@ class Band:
         The transactions behind it.
     filter_keys : frozenset[object]
         The category filter keys a click sends to the Transactions tab.
+    drillable : bool
+        Whether a click opens the category's subcategories (a category that has some), as on the pie.
+    tone_index, tone_count : int
+        For a subcategory, its place among its siblings and their number: the card spreads the lightness of the
+        category's colour across them.
     """
 
     key: object
@@ -70,6 +76,9 @@ class Band:
     size: float
     count: int
     filter_keys: frozenset[object]
+    drillable: bool = False
+    tone_index: int = 0
+    tone_count: int = 1
 
 
 @dataclass(frozen=True)
@@ -118,50 +127,74 @@ def choose_period(first: date, last: date) -> Period:
     return Period.WEEK if days <= _AUTO_WEEKS_DAYS else Period.MONTH
 
 
-def title(flow: CategoryType) -> str:
-    """The heading of the card for a kind of money (``"Expenses over time"``)."""
-    return f"{dict(FLOWS).get(flow, flow.value)} over time"
+def title(flow: CategoryType, drilled: Optional[str] = None) -> str:
+    """The heading of the card.
+
+    Parameters
+    ----------
+    flow : CategoryType
+        The kind of money.
+    drilled : Optional[str]
+        The name of the category that is open, or ``None`` at the top level.
+
+    Returns
+    -------
+    str
+        ``"Expenses over time"``, or ``"Expenses › Food over time"`` inside a category.
+    """
+    name = dict(FLOWS).get(flow, flow.value)
+    return f"{name} over time" if drilled is None else f"{name} › {drilled} over time"
 
 
-def empty_message(figure: Figure) -> str:
+def empty_message(figure: Figure, drilled: Optional[str] = None) -> str:
     """What the chart says when it has nothing to draw.
 
     Parameters
     ----------
     figure : Figure
         A figure that is not ``drawable``.
+    drilled : Optional[str]
+        The name of the category that is open, or ``None``.
 
     Returns
     -------
     str
         That there is none of this kind of money in the filters, or that the data is too short for a stream (one period).
     """
+    if not figure.bands and drilled is not None:
+        return f"No transactions for {drilled} in the current filters"
     if not figure.bands:
         return f"No {dict(FLOWS).get(figure.flow, figure.flow.value).lower()} in the current filters"
     return "Too short to draw a stream. Widen the date range or choose a shorter period."
 
 
-def stream_name(key: CategoryKey, view: CategoryView) -> str:
+def stream_name(key: object, view: CategoryView) -> str:
     """The name of a stream, as the breakdown names its slice.
 
     Parameters
     ----------
-    key : CategoryKey
-        ``"uncat"``, ``("cat", id)`` or ``("type", name)``.
+    key : object
+        ``"uncat"``, ``("cat", id)`` or ``("type", name)``; inside a category ``("sub", id, name)`` or
+        ``("direct", category_id)``.
     view : CategoryView
         Names the categories.
 
     Returns
     -------
     str
-        The name of the category, ``"Uncategorized"``, or the type with ``"(type-level)"``.
+        The name of the category or subcategory, ``"Uncategorized"``, ``"Directly assigned"``, or the type with
+        ``"(type-level)"``.
     """
     if key == "uncat":
         return line_name(SliceKind.UNCATEGORIZED, "")
     assert isinstance(key, tuple)
     if key[0] == "type":
         return line_name(SliceKind.TYPE, str(key[1]))
-    category_id: CategoryId = key[1]      # type: ignore[assignment]
+    if key[0] == "sub":
+        return line_name(SliceKind.SUBCATEGORY, str(key[2]))
+    if key[0] == "direct":
+        return line_name(SliceKind.DIRECT, "")
+    category_id: CategoryId = key[1]
     path = view.path(category_id)
     return line_name(SliceKind.CATEGORY, path[-1] if path else "")
 
@@ -216,7 +249,8 @@ def axis_labels(starts: tuple[date, ...], period: Period, room: int) -> list[tup
     return [(i, starts[i].strftime(fmt)) for i in range(0, count, step)]
 
 
-def build_figure(entries: list[Entry], flow: CategoryType, choice: Optional[Period], view: CategoryView) -> Figure:
+def build_figure(entries: list[Entry], flow: CategoryType, choice: Optional[Period], view: CategoryView,
+                 drilled: Optional[CategoryId] = None) -> Figure:
     """The figure for the entries in scope.
 
     Parameters
@@ -229,6 +263,9 @@ def build_figure(entries: list[Entry], flow: CategoryType, choice: Optional[Peri
         The length of a period, or ``None`` to have ``choose_period`` take it from the days the entries cover.
     view : CategoryView
         Names the categories.
+    drilled : Optional[CategoryId]
+        A category that is open: its subcategories are the streams, and what is filed at the category itself is one
+        more (the slices of the donut when it is opened). ``None`` for one stream for each category.
 
     Returns
     -------
@@ -236,18 +273,38 @@ def build_figure(entries: list[Entry], flow: CategoryType, choice: Optional[Peri
         The streams, largest first, at most ``MAX_STREAMS`` of them (the smallest folded into ``"Other (n)"``), over the
         most recent ``MAX_PERIODS`` periods. A figure with nothing to draw has no bands.
     """
-    chosen = [entry for entry in entries if entry.flow == flow]
+    if drilled is not None and not any(group.id == drilled for group in view.groups()):
+        return Figure(flow, choice or Period.MONTH, (), ())               # the category is gone
+    key_of = by_category if drilled is None else drill_key(drilled)
+    chosen = [entry for entry in entries if entry.flow == flow and key_of(entry) is not None]
     if not chosen:
         return Figure(flow, choice or Period.MONTH, (), ())
     days = [entry.txn.date.date() for entry in chosen]
     period = choice if choice is not None else choose_period(min(days), max(days))
-    streams = category_streams(chosen, flow, period)
+    streams = category_streams(chosen, flow, period, drilled)
     keep = slice(-MAX_PERIODS, None)
     starts = streams.starts[keep]
 
-    bands = [Band(s.key, stream_name(s.key, view), tuple(float(a) for a in s.amounts[keep]),
-                  float(sum(s.amounts[keep], start=0)), s.total.count, frozenset({s.key}))
-             for s in streams.streams]
+    openable = {group.id for group in view.groups() if group.subs}
+    siblings = {}
+    if drilled is not None:
+        group = next(group for group in view.groups() if group.id == drilled)
+        siblings = {sub_id: (i, len(group.subs)) for i, (sub_id, _) in enumerate(group.subs)}
+    bands: list[Band] = []
+    for s in streams.streams:
+        key = s.key
+        assert isinstance(key, (str, tuple))
+        keys: frozenset[object] = frozenset({key})
+        index, count = 0, 1
+        if isinstance(key, tuple) and key[0] == "sub":
+            keys = frozenset({("sub", key[1])})
+            index, count = siblings.get(key[1], (0, 1))
+        elif isinstance(key, tuple) and key[0] == "direct":
+            keys = frozenset({("direct", drilled)})
+        bands.append(Band(key, stream_name(key, view), tuple(float(a) for a in s.amounts[keep]),
+                          float(sum(s.amounts[keep], start=0)), s.total.count, keys,
+                          drillable=drilled is None and isinstance(key, tuple) and key[0] == "cat" and key[1] in openable,
+                          tone_index=index, tone_count=count))
     if len(bands) > MAX_STREAMS:
         rest = bands[MAX_STREAMS - 1:]
         bands = bands[:MAX_STREAMS - 1] + [Band(

@@ -87,3 +87,35 @@ class TestTheOrder(TestCase):
         rows, _ = rows_of((txn("-1", 1, 1), HOME), (txn("-1", 1, 5), GROCERIES))
         result = category_streams(rows, CategoryType.Expense, Period.MONTH)
         self.assertEqual({len(result.starts)}, {len(s.amounts) for s in result.streams})
+
+
+class TestOpeningACategory(TestCase):
+    def setUp(self):
+        self.rows, self.view = rows_of(
+            (txn("-10", 3, 1), GROCERIES), (txn("-4", 9, 1), COFFEE), (txn("-6", 4, 2), COFFEE),
+            (txn("-3", 5, 2), FOOD), (txn("-50", 6, 2), HOME), (txn("-7", 7, 3), None))
+
+    def test_the_streams_are_the_subcategories_and_what_is_filed_at_the_category(self):
+        result = category_streams(self.rows, CategoryType.Expense, Period.MONTH, FOOD.id)
+        self.assertEqual({("sub", GROCERIES.id, "Groceries"), ("sub", COFFEE.id, "Coffee"), ("direct", FOOD.id)},
+                         {s.key for s in result.streams})
+        self.assertEqual((Decimal(10), Decimal(0)), amounts_of(result, ("sub", GROCERIES.id, "Groceries"))[:2])
+        self.assertEqual((Decimal(4), Decimal(6)), amounts_of(result, ("sub", COFFEE.id, "Coffee"))[:2])
+        self.assertEqual((Decimal(0), Decimal(3)), amounts_of(result, ("direct", FOOD.id))[:2])
+
+    def test_the_periods_are_those_of_the_category_alone(self):
+        result = category_streams(self.rows, CategoryType.Expense, Period.MONTH, FOOD.id)
+        self.assertEqual((date(2026, 1, 1), date(2026, 2, 1)), result.starts)          # not March: that is Home and none
+
+    def test_every_stream_adds_up_to_its_slice_of_the_drill(self):
+        from budgie.analysis.measures import drill
+        result = category_streams(self.rows, CategoryType.Expense, Period.MONTH, FOOD.id)
+        for piece in drill(self.rows, CategoryType.Expense, FOOD.id, self.view):
+            mine = next(s for s in result.streams if s.key == piece.key)
+            self.assertEqual(piece.total, mine.total)
+
+    def test_a_category_with_nothing_in_it_has_no_stream(self):
+        result = category_streams(self.rows, CategoryType.Expense, Period.MONTH, HOME.id)
+        self.assertEqual(("direct", HOME.id), result.streams[0].key)               # filed at the category itself
+        result = category_streams(self.rows, CategoryType.Income, Period.MONTH, FOOD.id)
+        self.assertEqual(((), ()), (result.starts, result.streams))

@@ -21,7 +21,7 @@ if HAVE_QT:
     from PyQt5.QtCore import QEvent, QPoint, QPointF, Qt
     from PyQt5.QtGui import QMouseEvent
     from PyQt5.QtTest import QTest
-    from PyQt5.QtWidgets import QApplication, QAction
+    from PyQt5.QtWidgets import QAction, QApplication, QPushButton
 
     from budgie.gui.logic import stream_card
     from budgie.gui.logic.money import fmt_money
@@ -262,3 +262,110 @@ class TestTheCard(CardCase):
     def test_it_draws_when_it_is_grabbed(self):
         self.card.resize(900, 360)
         self.card.grab()
+
+
+def deep_world():
+    """Expense > Food > (Groceries, Coffee) with some money filed at Food itself, Rent without subcategories."""
+    expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
+    food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, expense.id)
+    rent = CategoryRecord(uuid4(), "Rent", CategoryLevel.Two, expense.id)
+    groceries = CategoryRecord(uuid4(), "Groceries", CategoryLevel.Three, food.id)
+    coffee = CategoryRecord(uuid4(), "Coffee", CategoryLevel.Three, food.id)
+    account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
+    lines = []
+    for month in range(1, 5):
+        lines += [(groceries, -80 - month), (coffee, -20 - 2 * month), (food, -15), (rent, -500)]
+    txns = [TransactionRecord(uuid4(), account.id, as_utc(datetime(2026, month, 2 + i)), Decimal(amount), "X")
+            for i, ((_, amount), month) in enumerate(zip(lines, [m for m in range(1, 5) for _ in range(4)]))]
+    state = LedgerState().with_categories([expense, food, rent, groceries, coffee]).with_accounts([account])
+    state = state.with_transactions(txns).with_categorizations(
+        {t.id: Categorization(cat.id, CategorizationSource.MANUAL) for t, (cat, _) in zip(txns, lines)})
+    return CardContext(build_entries(state), CategoryView(state)), food, rent, groceries, coffee
+
+
+class TestOpeningACategoryOnTheCard(CardCase):
+    def setUp(self):
+        super().setUp()
+        self.context, self.food, self.rent, self.groceries, self.coffee = deep_world()
+        self.card.refresh(self.context)
+        self.asked = []
+        self.card.showCategories.connect(self.asked.append)
+
+    def index(self, label):
+        return next(i for i, band in enumerate(self.card._bands) if band.label == label)
+
+    def test_a_click_on_a_category_with_subcategories_opens_it(self):
+        self.assertEqual(["Rent", "Food"], self.labels())
+        self.card._chart.bandClicked.emit(self.index("Food"))
+        self.assertEqual("Expenses › Food over time", self.card._title_lbl.text())
+        self.assertEqual({"Groceries", "Coffee", "Directly assigned"}, set(self.labels()))
+        self.assertFalse(self.card._back_btn.isHidden())
+        self.assertEqual([], self.asked)
+
+    def test_the_legend_row_opens_it_too_and_says_so(self):
+        row = self.card.findChildren(LegendRow)[self.index("Food")]
+        self.assertEqual("Open breakdown", row.toolTip())
+        self.assertEqual("View transactions", self.card.findChildren(LegendRow)[self.index("Rent")].toolTip())
+        row.clicked.emit()
+        self.assertEqual("Expenses › Food over time", self.card._title_lbl.text())
+
+    def test_a_click_on_a_category_that_cannot_open_shows_its_transactions(self):
+        self.card._chart.bandClicked.emit(self.index("Rent"))
+        self.assertEqual([{("cat", self.rent.id)}], self.asked)
+        self.assertEqual("Expenses over time", self.card._title_lbl.text())
+
+    def test_a_click_on_a_subcategory_shows_its_transactions_and_one_level_is_all_there_is(self):
+        self.card._chart.bandClicked.emit(self.index("Food"))
+        self.card._chart.bandClicked.emit(self.index("Coffee"))
+        self.assertEqual([{("sub", self.coffee.id)}], self.asked)
+        self.card._chart.bandClicked.emit(self.index("Directly assigned"))
+        self.assertEqual({("direct", self.food.id)}, self.asked[-1])
+        self.assertEqual("Expenses › Food over time", self.card._title_lbl.text())
+
+    def test_the_way_back(self):
+        self.assertTrue(self.card._back_btn.isHidden())
+        self.card._chart.bandClicked.emit(self.index("Food"))
+        self.card._back_btn.click()
+        self.assertEqual("Expenses over time", self.card._title_lbl.text())
+        self.assertTrue(self.card._back_btn.isHidden())
+        self.assertEqual(["Rent", "Food"], self.labels())
+
+    def test_the_view_transactions_button_shows_what_is_on_screen_and_the_whole_category_when_open(self):
+        button = next(b for b in self.card.findChildren(QPushButton) if b.text() == "View transactions →")
+        button.click()
+        self.assertEqual([{("cat", self.rent.id), ("cat", self.food.id)}], self.asked)
+        self.card._chart.bandClicked.emit(self.index("Food"))
+        button.click()
+        self.assertEqual({("cat", self.food.id)}, self.asked[-1])
+
+    def test_another_kind_of_money_closes_the_category(self):
+        self.card._chart.bandClicked.emit(self.index("Food"))
+        self.pick("Income")
+        self.assertEqual("Income over time", self.card._title_lbl.text())
+        self.assertTrue(self.card._back_btn.isHidden())
+        self.pick("Expenses")
+        self.assertEqual(["Rent", "Food"], self.labels())
+
+    def test_an_open_category_that_has_nothing_left_says_so(self):
+        self.card._chart.bandClicked.emit(self.index("Food"))
+        self.card.refresh(CardContext([e for e in self.context.entries if e.target.id == self.rent.id], self.context.view))
+        self.assertEqual(0, self.card._chart.bands_drawn())
+        self.assertEqual("No transactions for Food in the current filters", self.card._chart._empty_text)
+        self.assertFalse(self.card._back_btn.isHidden())                   # the way back is still there
+
+    def test_subcategories_are_tones_of_the_colour_of_their_category(self):
+        from budgie.gui.widgets.category_colors import category_color, direct_tone, subcategory_tone
+        self.card._chart.bandClicked.emit(self.index("Food"))
+        base = category_color(self.food.id)
+        colors = dict(zip(self.labels(), self.card._chart._colors))
+        bands = {band.label: band for band in self.card._bands}
+        self.assertEqual(subcategory_tone(base, bands["Coffee"].tone_index, 2), colors["Coffee"])
+        self.assertEqual(subcategory_tone(base, bands["Groceries"].tone_index, 2), colors["Groceries"])
+        self.assertEqual(direct_tone(base), colors["Directly assigned"])
+        self.assertNotEqual(colors["Coffee"], colors["Groceries"])
+
+    def test_daily_is_in_the_menu_and_a_period_for_each_day(self):
+        self.assertIn("Daily", [a.text() for a in self.card.findChildren(QAction)])
+        self.pick("Daily")
+        self.assertEqual(Period.DAY, self.card._chart._figure.period)
+        self.assertEqual(["Daily", "Expenses"], self.checked())
