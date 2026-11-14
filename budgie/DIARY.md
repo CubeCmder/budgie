@@ -494,7 +494,7 @@ A card with nothing to show, such as a goal card in a project without goals, wil
 **F-093 A dashboard that the person arranges** — Future — 2026-11-06
 The Overview shows the same cards in the same order to every person.
 A customize mode will show or hide a card, move it, and add one from a gallery that describes each card.
-The project file will keep the layout in its own table, outside the ledger, so the layout has no undo step. Drag and drop and card sizes will follow.
+The project file will keep the layout as one value of its `meta` table, outside the ledger, so the layout has no undo step. Drag and drop and card sizes will follow.
 
 ### 4.6 Groups
 
