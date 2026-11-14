@@ -8,11 +8,13 @@ import pytest
 from budgie.ledger.goals import goals_on_category
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.goals import GoalRecord, GoalUnit
-from tests.gui.test_gui_smoke import HAVE_QT, GuiCase
+from tests.gui.test_gui_smoke import HAVE_QT, GuiCase, flush
 
 pytestmark = pytest.mark.integration
 
 if HAVE_QT:
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtTest import QTest
     from PyQt5.QtWidgets import QComboBox, QLabel, QLineEdit, QToolButton
 
     from budgie.gui.widgets.goal_editor import GoalEditor
@@ -177,6 +179,7 @@ class TestEditingAGoal(GoalEditorCase):
         box = self.amount_box()
         box.setText("450")
         box.editingFinished.emit()
+        flush()                                                    # the change waits for the event loop
         [goal] = self.goals(self.food)
         self.assertEqual((self.goal.id, dec("450")), (goal.id, goal.amount))
         self.assertEqual("Change the limit of Food to $450 a month", self.last_label())
@@ -215,7 +218,9 @@ class TestEditingAGoal(GoalEditorCase):
             box = self.amount_box()
             box.setText("450")
             box.editingFinished.emit()
+            flush()
             self.pick_unit("a week")
+            flush()
             self.assertEqual(1, apply.call_count)
 
     def test_a_unit_that_was_picked_can_be_undone(self):
@@ -244,6 +249,7 @@ class TestEditingAGoal(GoalEditorCase):
             box.setText("999")
             box.editingFinished.emit()
             box.editingFinished.emit()                             # the box loses focus after the Enter
+            flush()
             self.assertEqual(1, apply.call_count)
 
     def test_an_edit_that_the_ledger_refused_can_be_sent_again(self):
@@ -251,5 +257,40 @@ class TestEditingAGoal(GoalEditorCase):
             box = self.amount_box()
             box.setText("999")
             box.editingFinished.emit()
+            flush()                                                # refused: the editor is live again
             box.editingFinished.emit()
+            flush()
             self.assertEqual(2, apply.call_count)
+
+    def click_out_of_the_box(self, apply=None):
+        """Type 450 in the box of the goal and leave it with Tab (a click elsewhere takes the same road)."""
+        self.window.resize(1300, 900)
+        self.window.show()
+        self.window._switch_page(self.window._page_index["Categories"])
+        flush()
+        self.show("cat", self.food)
+        flush()
+        box = self.amount_box()
+        box.setFocus()
+        QTest.qWait(50)
+        self.assertTrue(box.hasFocus())
+        box.selectAll()
+        QTest.keyClicks(box, "450")
+        QTest.keyClick(box, Qt.Key_Tab)
+        if apply is not None:
+            # The offscreen platform survives a redraw under the box, so look at when the change runs: not yet, the
+            # box is still inside its focus-out event (on Windows the redraw there ends the process)
+            self.assertEqual(0, apply.call_count)
+        QTest.qWait(50)
+        flush()
+
+    def test_a_click_out_of_the_box_changes_the_amount_after_its_focus_out_event(self):
+        with mock.patch("budgie.gui.widgets.goal_editor.apply_or_warn", return_value=True) as apply:
+            self.click_out_of_the_box(apply)
+            self.assertEqual(1, apply.call_count)
+
+    def test_a_click_out_of_the_box_changes_the_amount(self):
+        self.click_out_of_the_box()
+        [goal] = self.goals(self.food)
+        self.assertEqual((self.goal.id, dec("450")), (goal.id, goal.amount))
+        self.assertEqual("Change the limit of Food to $450 a month", self.last_label())

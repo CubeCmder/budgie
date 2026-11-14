@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Callable, Optional
 from uuid import uuid4
 
-from PyQt5.QtCore import QSize, Qt, pyqtSignal
+from PyQt5.QtCore import QSize, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QComboBox,
@@ -190,10 +190,18 @@ class CategoryDetail(QScrollArea):
                     return
                 self._renaming = False
                 new_name = edit.text().strip()
-                if new_name and new_name != name:
-                    on_rename(new_name)
-                else:
-                    self.rebuild()
+
+                def _finish() -> None:
+                    if new_name and new_name != name:
+                        on_rename(new_name)
+                    else:
+                        self.rebuild()
+                # Not here: a click out of the box sends this from inside its focus-out event, and the redraw that
+                # ends a rename deletes the box under it (an access violation). The timer goes with the editor.
+                timer = QTimer(self)
+                timer.setSingleShot(True)
+                timer.timeout.connect(_finish)
+                timer.start(0)
             edit.editingFinished.connect(_commit)
             row.addWidget(edit)
             edit.setFocus()

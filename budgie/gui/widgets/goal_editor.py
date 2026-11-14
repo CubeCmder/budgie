@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from PyQt5.QtCore import QTimer
 from PyQt5.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 
 from budgie.analysis.entries import CategoryView
@@ -153,7 +154,11 @@ class GoalEditor(QFrame):
         self._error.show()
 
     def _change(self, line: GoalLine, box: QLineEdit) -> None:
-        """The box of a goal lost focus or got Enter: change the amount when it is a new, valid one."""
+        """The box of a goal lost focus or got Enter: change the amount when it is a new, valid one.
+
+        The change itself waits for the event loop: a click out of the box sends this from inside the box's own
+        focus-out event, and the redraw that follows the change deletes the editor, the box included, under it.
+        """
         if self._settled:
             return
         amount = parse_amount(box.text())
@@ -165,8 +170,14 @@ class GoalEditor(QFrame):
         assert per is not None                     # a goal on a category always has a unit
         if amount == line.goal.amount:
             return
-        self._apply(set_category_goal(self._category_id, amount, per),
-                    f"Change the {self._noun()} of {self._name} to {format_amount(amount)} {line.unit}")
+        self._settled = True                       # the focus-out that follows an Enter must not send it twice
+        change = set_category_goal(self._category_id, amount, per)
+        label = f"Change the {self._noun()} of {self._name} to {format_amount(amount)} {line.unit}"
+        # A timer of the editor, not a free-standing one: it goes with the editor and never fires after it
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: self._apply(change, label))
+        timer.start(0)
 
     def _change_unit(self, line: GoalLine, unit: GoalUnit) -> None:
         """A unit was picked for the goal: keep the amount and count it per the new unit."""
