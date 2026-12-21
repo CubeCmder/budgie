@@ -2,13 +2,18 @@
 
 Run with ``uv run --no-sync python tools/benchmark_graph.py [count]``. It measures a bulk commit, a
 one-record commit on the big graph, a structural diff of that change and a cascade delete, and checks that
-the incremental index is exact. Compare with the "Phase 0 baselines" table of ``docs/graph-design.md``
-(``with_transactions`` of 20k took 0.03 s and building the index 0.03 s). It writes nothing.
+the incremental index is exact. It also measures the container (phase 2): writing a new file, opening it
+(the figure to compare with ``ProjectFile.open``, 0.240 s in the "Phase 0 baselines" table of
+``docs/graph-design.md``), the share of ``open`` that each stage takes, and an incremental save of one edited
+record. Compare the commits with ``with_transactions`` of 20k (0.03 s) and building the index (0.03 s). It writes
+only to a temporary directory.
 """
 from __future__ import annotations
 
+import gc
 import statistics
 import sys
+import tempfile
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -23,6 +28,8 @@ from graph_testmodel import (  # noqa: E402
 )
 
 from budgie.graph import Graph, diff, edge  # noqa: E402
+from budgie.graph.container import Container, ContainerSpec, connect  # noqa: E402
+from budgie.graph.encoding import codec_of  # noqa: E402
 
 
 def timed[T](function: "callable[[], T]", repeat: int = 1) -> tuple[float, T]:  # type: ignore[valid-type]
@@ -83,6 +90,36 @@ def main(count: int) -> None:
     print(f"descendants of a kind (the tree):          {seconds * 1000:7.3f} ms ({len(below)} categories)")
     seconds, problems = timed(full.verify_index)
     print(f"verify_index (rebuild and compare):        {seconds:7.3f} s, problems: {list(problems)}")
+    containers(full, edited, count)
+
+
+def containers(full: Graph, edited: Transaction, count: int) -> None:
+    """Measure the container on the big graph: create, open (with its stages), and one incremental save."""
+    spec = ContainerSpec(0x42454E43, full.schema, 1)
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "bench.budgie"
+        seconds, container = timed(lambda: Container.create(path, spec, full, overwrite=True))
+        print(f"container: create (encode, write, rename): {seconds:7.3f} s ({path.stat().st_size // 1024} KiB)")
+        seconds, opened = timed(lambda: Container.open(path, spec), repeat=5)
+        print(f"container: open (decode, load, all checks):{seconds:7.3f} s, equal records: "
+              f"{all(dict(opened[1].all(c)) == dict(full.all(c)) for c in full.schema.types)}")
+        with connect(path) as connection:
+            seconds, rows = timed(lambda: connection.execute("SELECT type, id, fields FROM nodes").fetchall(), 5)
+            print(f"  stage: read the rows:                    {seconds:7.3f} s ({len(rows)} rows)")
+        codec = codec_of(spec.schema)
+        gc.disable()
+        try:
+            seconds, (records, _problems) = timed(lambda: codec.decode_rows(rows), 5)
+            print(f"  stage: decode the rows:                  {seconds:7.3f} s")
+            seconds, _graph = timed(lambda: Graph.load(spec.schema, records), 5)
+            print(f"  stage: Graph.load (index and checks):    {seconds:7.3f} s")
+            seconds, _again = timed(lambda: Graph.empty(spec.schema).commit(put=records), 3)
+            print(f"  for comparison: one ordinary commit:     {seconds:7.3f} s")
+        finally:
+            gc.enable()
+        changed, _delta = full.commit(put=[replace(edited, description="saved edit")])
+        seconds, result = timed(lambda: container.save(changed))
+        print(f"container: save after one edit:            {seconds * 1000:7.1f} ms ({result.written} row written)")
 
 
 if __name__ == "__main__":

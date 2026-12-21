@@ -710,6 +710,14 @@ No migration step is needed; the tool converts into the final model.
 
 - None for the conversion: its checks and repairs are decided (§10.1). Fixing what the tool lists needs only
   the current app (rename or move a root, remove a goal).
+- **The new file must never look like an old one to today's build** (found in phase 2). Today's app opens any
+  file with Budgie's application id and a `user_version` up to 7, and would run its SQL migrations on it. The
+  new format must therefore use a `user_version` above 7 (`ContainerSpec.version_offset`) or another
+  application id. Decide at phase 3.
+- **Loading speed** (phase 2): opening 20k transactions and 16k categorizations takes 0.45 s against today's
+  0.24 s (the phase 3 gate allows 0.29 s). Levers measured but not applied: `UUID.__hash__` (Python code,
+  about 750k calls), decoding ids and records, a lazy index. Decide at phase 3 whether to optimise or relax
+  the gate.
 - Static typing of field handles (a mypy plugin) versus handles checked at import.
 - `Ownership` link node (phase 7.3) versus keeping the `owner` override.
 - The UI work for unlimited depth, after which the cap of 3 can go.
@@ -751,6 +759,24 @@ Bulk commits are 2 to 3 times the sum of today's load and index build, still abo
 again, and skips the set comparison when the index only adds or removes. About 15% of what is left is
 `UUID.__hash__`, which is Python code and runs about 20 to 30 times for each record that enters the maps and
 buckets; the phase 3 gate (loading within 20%) is still to be judged on the real load path.
+
+### Phase 2 measurements (container, part 1; 2026-12-21, same machine)
+Same data (20,000 transactions, 16,000 categorizations; 36,129 rows, a 9.3 MB file):
+
+| Operation | Container | Today (`ProjectFile`) |
+|---|---|---|
+| `create` (encode and write every row) | 0.30 s | — |
+| `open` (read, decode, load with every check) | 0.45 s | 0.240 s |
+| of which read the rows / decode / `Graph.load` | 0.018 s / 0.21 s / 0.20 s | — |
+| An ordinary commit of the same records (for comparison with `Graph.load`) | 0.28 s | — |
+| `save` after one edit (diff, one row written) | 8.5 ms | — |
+
+`open` is about 1.9 times today's load, above the phase 3 gate of 1.2 times (0.288 s). It uses a bulk path,
+`Graph.load`, that runs the same shape and derived-id resolution and the same reference, constraint, unique and
+cycle checks as a commit, and builds the maps and index by grouping; a test feeds both paths the same invalid data
+and compares the violations. What is left is mostly record construction and id parsing in the decoder
+(about 0.15 s), derived-id verification (about 0.04 s) and `UUID.__hash__` (about 750,000 calls). Gate judgement
+stays with phase 3 on the real path.
 
 ## 14. Querying
 

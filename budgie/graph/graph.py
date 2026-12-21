@@ -24,6 +24,7 @@ from immutables import Map
 
 from budgie.graph import _checks, _queries
 from budgie.graph._plans import Plans, plans_of
+from budgie.graph.bulk import build_index
 from budgie.graph.delete import DeletePlan, plan_deletes
 from budgie.graph.delta import Delta, delta_from_pairs
 from budgie.graph.edges import Edge, EdgeRef
@@ -73,6 +74,61 @@ class Graph:
             A new empty graph (every call makes a new one).
         """
         return cls(schema, {each: Map() for each in schema.types}, Index.empty(plans_of(schema)))
+
+    @classmethod
+    def load(cls, schema: Schema, records: Iterable[Node]) -> Graph:
+        """The graph that holds exactly these records: a commit of all of them into the empty graph, made fast.
+
+        This is the path for loading a file. It resolves ids and runs every check of ``Tx.commit`` (shape,
+        references, constraints, unique keys, cycles and the schema's rules) with the same code, and builds the
+        maps and the index by grouping (see ``budgie.graph.bulk``) instead of one change at a time. A record of a
+        type with ``identity=`` may have its id unassigned or right, as in a commit.
+
+        Parameters
+        ----------
+        schema : Schema
+            The schema to bind the graph to.
+        records : Iterable[Node]
+            Every record of the graph, in any order.
+
+        Returns
+        -------
+        Graph
+            The graph, equal in content to ``Graph.empty(schema).commit(put=records)[0]``.
+
+        Raises
+        ------
+        CommitRejected
+            With every violation found, exactly as the commit would report them.
+        """
+        base = cls.empty(schema)
+        plans = base._plans
+        found: list[Violation] = []
+        puts, _ = _resolve(base, [_Put(record) for record in records], found)
+        if found:
+            raise CommitRejected(_ordered(found))
+        by_type: dict[type, list[Node]] = {each: [] for each in schema.types}
+        for record in puts.values():
+            by_type[type(record)].append(record)
+        graph = cls(schema, {each: Map({record.id: record for record in found_records})
+                             for each, found_records in by_type.items()},
+                    build_index(plans, by_type))
+        loaded = [record for each in by_type.values() for record in each]
+        _checks.check_references(graph, loaded, plans, found)
+        _checks.check_constraints(graph, loaded, plans, found)
+        _checks.check_unique(graph, loaded, plans, found)
+        _checks.check_cycles(graph, loaded, plans, found)
+        if not found and schema.rules and loaded:
+            delta = delta_from_pairs({each: {record.id: (None, record) for record in recs}
+                                      for each, recs in by_type.items() if recs})
+            for rule in schema.rules:
+                for violation in rule(base, graph, delta):
+                    if not isinstance(violation, Violation):
+                        raise TypeError(f"a rule must return Violations, not {violation!r}")
+                    found.append(violation)
+        if found:
+            raise CommitRejected(_ordered(found))
+        return graph
 
     # ---- reading ----------------------------------------------------------------------------------
 
