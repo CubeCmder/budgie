@@ -575,6 +575,30 @@ thrown away and converted again from the samples.
   prevents them.)
 - Gate: the baselines are recorded in this note.
 
+### Phase 0 baselines
+Measured on 2026-12-21 with `tools/benchmark_ledger.py` (seed 20260101) on `Linux x86_64`, Python 3.14.0.
+The synthetic ledger has 20,000 transactions, 3 persons, 6 accounts, 124 categories (4 roots, 24 categories,
+96 subcategories), 90 rules, 15,954 categorizations, 2 groups with 600 memberships and 4 goals. The samples
+have 172 transactions in 5 accounts. Times are wall-clock; "median of 5" means five runs.
+
+| Operation | Result | Note |
+|---|---|---|
+| Save a new project (`ProjectFile.create`) | 0.146 s | median of 5 |
+| Load a project (`ProjectFile.open`) | 0.240 s | median of 5 |
+| Incremental save after a one-transaction edit | 0.006 s | median of 5 |
+| Samples: save, then load | 0.004 s, 0.005 s | one run each |
+| Bulk insert of 20,000 transactions (`with_transactions`) | 0.031 s | median of 5, into a ledger with accounts only |
+| Bulk insert of 15,954 categorizations (`with_categorizations`) | 0.028 s | median of 5, index not yet built |
+| Build the reverse index (`state.index`) on a fresh state | 0.026 s | median of 5 |
+| Auto-categorize 20,000 transactions, decide only (`categorize`) | 0.911 s | one run, 90 rules |
+| Auto-categorize, decide and apply | 0.952 s | one run |
+| Memory kept by 200 undo steps of small edits | 1,097 KiB (5.48 KiB a step) | `tracemalloc`, index built before the edits |
+
+Times vary by a few percent from run to run; compare runs of one machine only. To run it again:
+`uv run --no-sync python tools/benchmark_ledger.py`. The script writes only to a temporary directory and points
+`BUDGIE_SETTINGS_FILE` at a scratch file before it imports anything of Budgie. The characterization tests are in
+`tests/ledger/test_link_cascades.py`.
+
 ### Phase 1: the kernel
 - §3 in full, with tests, and no Budgie code. Port the rejection cases of the original example: a dangling
   reference, a type missing from the schema, a bad policy, a cycle, a uniqueness violation, a wrong derived
