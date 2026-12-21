@@ -11,11 +11,21 @@ identity field in declaration order, so two tuples can never run together (``("a
 
 Namespaces, not names, stand for types and enums, so renaming a class or an enum changes no id. Renaming an
 enum *member* that is in an identity does, and a migration derives the ids again.
+
+Two paths make the same id. ``canonical_identity`` and ``derive_id_reference`` are the *reference*: plain, fully
+checked, and the source of every error message. ``compile_deriver`` builds, once per node type when the schema
+is made, a *fast* function that writes the same text with string concatenation (no ``json.dumps``, no
+per-record schema lookups) and hashes it the way ``uuid5`` does. The fast path handles only the well-formed
+case; for anything else (a wrong value, a lone surrogate) it hands the record to the reference, which raises
+the usual error. A test compares both on many random records.
 """
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from enum import Enum
+from hashlib import sha1
+from json.encoder import encode_basestring
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid5
 
@@ -60,8 +70,10 @@ def canonical_identity(schema: Schema, record: Node) -> str:
     return text
 
 
-def derive_id(schema: Schema, record: Node) -> Id[Any]:
-    """The id a record must have: ``uuid5(namespace of its type, canonical identity)``.
+def derive_id_reference(schema: Schema, record: Node) -> Id[Any]:
+    """The id a record must have, by the plain path: ``uuid5(namespace of its type, canonical identity)``.
+
+    This is the specification that ``compile_deriver`` must match bit for bit; the kernel uses the fast path.
 
     Parameters
     ----------
@@ -115,3 +127,107 @@ def _reference(schema: Schema, base: ft.RefType, value: Any, where: str) -> list
     else:
         raise ValueError(f"{where}: a union reference needs an Id that carries its kind, got a plain UUID")
     return [str(schema.namespace_of(target)), str(UUID(int=value.int))]
+
+
+# The bits that ``uuid.UUID(bytes=..., version=5)`` sets: the RFC 4122 variant (top two bits of byte 8) and
+# version 5 (top four bits of byte 6). Everything else of the digest is kept.
+_KEEP_VARIANT_VERSION = ~((0xC000 << 48) | (0xF000 << 64))
+_VARIANT_RFC_4122 = 0x8000 << 48
+_VERSION_5 = 5 << 76
+
+
+# ---- the fast path ------------------------------------------------------------------------------------
+
+#: An encoder of one identity value to its element of the canonical array, or ``None`` when the value is
+#: not the well-formed case (the caller then uses the reference path, which says what is wrong).
+type _Encoder = Callable[[Any], str | None]
+
+
+def _string_encoder(value: Any) -> str | None:
+    """A string element. ``encode_basestring`` is what ``json.dumps(ensure_ascii=False)`` itself calls for text."""
+    if value is None:
+        return "null"
+    return encode_basestring(value) if isinstance(value, str) else None
+
+
+def _enum_encoder(schema: Schema, base: ft.EnumType) -> _Encoder:
+    """The element of an enum field: ``["namespace","MEMBER"]``, with the text of each member made once."""
+    head = f'["{schema.namespace_of(base.enum)}",'
+    members = {member: head + encode_basestring(member.name) + "]" for member in base.enum}
+
+    def encode(value: Any) -> str | None:
+        if value is None:
+            return "null"
+        return members.get(value) if isinstance(value, base.enum) else None
+
+    return encode
+
+
+def _reference_encoder(schema: Schema, base: ft.RefType) -> _Encoder:
+    """The element of a reference field: ``["namespace","uuid"]`` or ``["namespace of the enum","MEMBER"]``."""
+    node_heads = {kind: f'["{schema.namespace_of(kind)}","' for kind in base.nodes}
+    enum_heads = {enum: f'["{schema.namespace_of(enum)}",' for enum in base.enums}
+    # A plain UUID is accepted when the field has exactly one possible target: the field says the kind.
+    plain_head = node_heads[base.nodes[0]] if len(base.nodes) == 1 and not base.enums else None
+
+    def encode(value: Any) -> str | None:
+        if value is None:
+            return "null"
+        if isinstance(value, UUID):
+            head = node_heads.get(value.kind) if isinstance(value, Id) else plain_head
+            return None if head is None else f'{head}{value}"]'
+        if isinstance(value, Enum):
+            head = enum_heads.get(type(value))
+            return None if head is None else head + encode_basestring(value.name) + "]"
+        return None
+
+    return encode
+
+
+def compile_deriver(schema: Schema, cls: type[Node]) -> Callable[[Node], Id[Any]]:
+    """Build the fast function that derives the id of a record of one node type.
+
+    Parameters
+    ----------
+    schema : Schema
+        The schema that holds the namespaces; the type's identity fields and their types are read from it.
+    cls : type[Node]
+        A registered node type that declares ``identity=``.
+
+    Returns
+    -------
+    Callable[[Node], Id[Any]]
+        A function from a record of ``cls`` to the same ``Id`` that ``derive_id_reference`` gives, raising
+        the same ``ValueError`` for a record that is not well formed.
+    """
+    decl = schema.decl(cls)
+    names = decl.identity
+    encoders: list[_Encoder] = []
+    for name in names:
+        base, _ = ft.unwrap_optional(decl.field(name).type)
+        if isinstance(base, ft.RefType):
+            encoders.append(_reference_encoder(schema, base))
+        elif isinstance(base, ft.EnumType):
+            encoders.append(_enum_encoder(schema, base))
+        else:
+            encoders.append(_string_encoder)
+    pairs = tuple(zip(names, encoders))
+    namespace = schema.namespace_of(cls).bytes  # what uuid5 puts in front of the name
+
+    def derive(record: Node) -> Id[Any]:
+        texts: list[str] = []
+        for name, encode in pairs:
+            text = encode(getattr(record, name))
+            if text is None:
+                return derive_id_reference(schema, record)
+            texts.append(text)
+        try:
+            data = ",".join(texts).join("[]").encode("utf-8")
+        except UnicodeEncodeError:  # a lone surrogate: the reference raises the clear error
+            return derive_id_reference(schema, record)
+        # uuid5 is exactly this: SHA-1 of namespace and name, 16 bytes, version 5.
+        number = int.from_bytes(sha1(namespace + data).digest()[:16])
+        number = (number & _KEEP_VARIANT_VERSION) | _VARIANT_RFC_4122 | _VERSION_5
+        return Id.from_int(number, cls)
+
+    return derive

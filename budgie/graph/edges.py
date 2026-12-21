@@ -1,12 +1,14 @@
 """References as edges, with the delete policy derived from the field (design 3.4)."""
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from enum import Enum
+from typing import NamedTuple
 
 from budgie.graph import fieldtypes as ft
 from budgie.graph.errors import SchemaError
-from budgie.graph.nodes import NodeDecl
+from budgie.graph.nodes import Node, NodeDecl
 from budgie.graph.refs import OnDelete
 
 
@@ -108,3 +110,51 @@ def _derived_policy(in_identity: bool, optional_or_many: bool) -> OnDelete:
     if in_identity:
         return OnDelete.CASCADE
     return OnDelete.UNLINK if optional_or_many else OnDelete.CASCADE
+
+
+class EdgeHandle(NamedTuple):
+    """A named reference field, made once at import with ``edge`` (``ACCOUNT_OF = edge(Transaction, "account")``).
+
+    It is a plain ``(source type, field name)`` pair, so it is accepted wherever ``via=(type, field)`` is, and
+    it compares and hashes like that pair. Which ``Edge`` it names is settled against a schema by
+    ``Schema.edge``.
+    """
+
+    source: type
+    field: str
+
+
+#: Every way to name an edge in a query: the ``Edge`` itself, a handle, or a bare ``(type, field)`` pair.
+type EdgeRef = Edge | EdgeHandle | tuple[type, str]
+
+
+def edge(source: type[Node], field: str) -> EdgeHandle:
+    """Name a field of a node type for use as ``via=`` in queries, checked at once.
+
+    The check needs no schema: the class must be a node type and have the field, so a misspelt name fails when
+    the module is imported, not at the first query. That the field is a reference (and so an edge) is checked
+    against the schema by ``Schema.edge``, which every query that takes a handle calls.
+
+    Parameters
+    ----------
+    source : type[Node]
+        A node type.
+    field : str
+        The name of one of its declared fields.
+
+    Returns
+    -------
+    EdgeHandle
+        The handle; ``(source, field)`` as a named tuple.
+
+    Raises
+    ------
+    SchemaError
+        When ``source`` is not a node type or has no such field.
+    """
+    if not (isinstance(source, type) and issubclass(source, Node) and source is not Node):
+        raise SchemaError(f"edge({source!r}, {field!r}): the first argument must be a node type")
+    names = {each.name for each in dataclasses.fields(source)} - {"id"}
+    if field not in names:
+        raise SchemaError(f"edge: {source.__qualname__} has no field {field!r} (fields: {', '.join(sorted(names))})")
+    return EdgeHandle(source, field)

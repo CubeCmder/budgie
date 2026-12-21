@@ -152,8 +152,18 @@ class IndexBuilder:
                 self._remove(slot, before, old.id)
                 self._add(slot, after, new.id)
                 continue
-            gone = set(field_values(spec, old)) if old is not None else set()
-            came = set(field_values(spec, new)) if new is not None else set()
+            if old is None or new is None:
+                # A pure add or remove (a bulk load): no need to build and compare two sets.
+                if new is not None:
+                    for value in (set(field_values(spec, new)) if spec.many else (getattr(new, spec.name),)):
+                        self._add(slot, value, new.id)
+                else:
+                    assert old is not None
+                    for value in (set(field_values(spec, old)) if spec.many else (getattr(old, spec.name),)):
+                        self._remove(slot, value, old.id)
+                continue
+            gone = set(field_values(spec, old))
+            came = set(field_values(spec, new))
             for value in gone - came:
                 assert old is not None
                 self._remove(slot, value, old.id)

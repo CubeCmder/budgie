@@ -2,6 +2,11 @@
 
 This package imports nothing from the rest of ``budgie``. Other packages import from ``budgie.graph`` only,
 never from a private module (``budgie.graph._*``).
+
+``__all__`` is the public API and nothing else. The public submodules (``index``, ``delete``, ``delta``,
+``fieldtypes``, ``identity`` ...) also hold helpers for the kernel's own use and for the encoding and migration
+code of phase 2 that lives inside this package (``IndexBuilder``, ``rebuild``, ``plan_deletes``,
+``delta_from_pairs``, ``walk``, ``compile_deriver`` ...); code outside the package does not use them.
 """
 from budgie.graph import constraints
 from budgie.graph.constraints import (
@@ -9,8 +14,9 @@ from budgie.graph.constraints import (
     positive,
 )
 from budgie.graph.constraints import range as in_range
-from budgie.graph.edges import Edge, derive_edges
+from budgie.graph.edges import Edge, EdgeHandle, EdgeRef, derive_edges, edge
 from budgie.graph.delete import Blocker, DeletePlan, Removal, Unlink
+from budgie.graph.derived import CacheInfo, Derived, derived
 from budgie.graph.delta import Change, Delta, TypeDelta
 from budgie.graph.diff import diff
 from budgie.graph.errors import CommitRejected, SchemaError
@@ -31,11 +37,13 @@ from budgie.graph.validate import check_record
 from budgie.graph.violations import Violation
 
 __all__ = [
-    "Blocker", "Change", "ClassConstraint", "CommitRejected", "Constraint", "Delta", "DeletePlan", "Edge", "EnumType", "FieldConstraint", "FieldDecl", "FieldType",
-    "FrozenSetType", "Graph", "Id", "Index", "KeyPart", "NORMALIZERS", "Node", "NodeDecl", "Norm", "Normalizer", "OnDelete",
-    "OptionalType", "Ref", "RefType", "Removal", "ScalarType", "Schema", "SchemaError", "Tx", "TupleType",
-    "TypeDelta", "UniqueKey", "Unlink",
-    "ValueDecl", "ValueType", "ValueUnionType", "Violation", "check_record", "constraints", "derive_edges",
-    "describe_node", "describe_value", "diff", "exactly_one_of", "field", "get_normalizer", "in_range", "node",
-    "non_blank", "non_negative", "norm", "ordered_before", "parse_type", "positive", "ref",
+    "Blocker", "CacheInfo", "Change", "ClassConstraint", "CommitRejected", "Constraint", "DeletePlan",
+    "Delta", "Derived", "Edge", "EdgeHandle", "EdgeRef", "EnumType", "FieldConstraint", "FieldDecl",
+    "FieldType", "FrozenSetType", "Graph", "Id", "Index", "KeyPart", "NORMALIZERS", "Node", "NodeDecl",
+    "Norm", "Normalizer", "OnDelete", "OptionalType", "Ref", "RefType", "Removal", "ScalarType", "Schema",
+    "SchemaError", "TupleType", "Tx", "TypeDelta", "UniqueKey", "Unlink", "ValueDecl", "ValueType",
+    "ValueUnionType", "Violation", "check_record", "constraints", "derive_edges", "derived",
+    "describe_node", "describe_value", "diff", "edge", "exactly_one_of", "field", "get_normalizer",
+    "in_range", "node", "non_blank", "non_negative", "norm", "ordered_before", "parse_type", "positive",
+    "ref",
 ]

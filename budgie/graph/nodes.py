@@ -14,7 +14,7 @@ from __future__ import annotations
 import annotationlib
 import dataclasses
 import typing
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from functools import cache
@@ -110,6 +110,25 @@ class UniqueKey:
     def fields(self) -> tuple[str, ...]:
         """The names of the fields in the key, in order."""
         return tuple(part.field for part in self.parts)
+
+    def of_values(self, values: Mapping[str, Any]) -> tuple[Any, ...]:
+        """The key for given field values (what ``of`` would give for a record that holds them).
+
+        Parameters
+        ----------
+        values : Mapping[str, Any]
+            One value for each field of the key, by field name; ``None`` stays ``None``.
+
+        Returns
+        -------
+        tuple[Any, ...]
+            One entry per part, each through its normalizer, so ``"CHEQUING "`` finds ``"chequing"``.
+        """
+        return tuple(
+            part.normalizer.apply(values[part.field])
+            if part.normalizer and values[part.field] is not None else values[part.field]
+            for part in self.parts
+        )
 
     def of(self, record: object) -> tuple[Any, ...]:
         """The key of a record: the values of its fields, each through its normalizer.

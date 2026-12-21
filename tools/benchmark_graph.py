@@ -22,7 +22,7 @@ from graph_testmodel import (  # noqa: E402
     Account, AccountType, Categorization, Category, CategoryKind, Person, Transaction, build_schema,
 )
 
-from budgie.graph import Graph, diff  # noqa: E402
+from budgie.graph import Graph, diff, edge  # noqa: E402
 
 
 def timed[T](function: "callable[[], T]", repeat: int = 1) -> tuple[float, T]:  # type: ignore[valid-type]
@@ -76,6 +76,11 @@ def main(count: int) -> None:
     account = full.get(Account, transactions[0].account)
     seconds, (_gone, removed) = timed(lambda: full.commit(delete=[account]))
     print(f"delete an account (cascades a sixth):      {seconds:7.3f} s ({len(removed)} records)")
+    seconds, found = timed(lambda: full.find(Account, owner=full.get(Account, transactions[0].account).owner, name="a0"))
+    print(f"find an account by its unique key:         {seconds * 1000000:7.1f} us ({found is not None})")
+    parent = edge(Category, "parent")
+    seconds, below = timed(lambda: full.descendants(CategoryKind.EXPENSE, parent), repeat=5)
+    print(f"descendants of a kind (the tree):          {seconds * 1000:7.3f} ms ({len(below)} categories)")
     seconds, problems = timed(full.verify_index)
     print(f"verify_index (rebuild and compare):        {seconds:7.3f} s, problems: {list(problems)}")
 

@@ -733,20 +733,24 @@ No operation changes complexity: a commit stays O(changes · log n), and a load 
 the schema is built, the accessors and encoders of each type (no reflection per record), and use one
 `Map.mutate()` batch for each commit.
 
-### Phase 1 measurements (kernel, part 2; 2026-12-21, same machine)
+### Phase 1 measurements (kernel, part 3; 2026-12-21, same machine)
 `tools/benchmark_graph.py`, test schema, 20,000 transactions and 16,000 categorizations:
 
-| Operation | Kernel | Today |
-|---|---|---|
-| Bulk commit, 20k transactions (with index and every check) | 0.14 s | 0.03 s + 0.03 s index |
-| Bulk commit, 16k categorizations (derived ids) | 0.33 s | 0.03 s |
-| One-record commit on the 20k graph | 0.016 ms | — |
-| `diff` of that one change | 6–9 ms | — |
-| Delete an account (cascade of 6,002 records) | 0.046 s | — |
+| Operation | Kernel, part 2 | Kernel, part 3 | Today |
+|---|---|---|---|
+| Bulk commit, 20k transactions (with index and every check) | 0.14 s | 0.12 s | 0.03 s + 0.03 s index |
+| Bulk commit, 16k categorizations (derived ids) | 0.33 s | 0.20 s | 0.03 s |
+| One-record commit on the 20k graph | 0.016 ms | 0.015 ms | — |
+| `diff` of that one change | 6–9 ms | 6–7 ms | — |
+| Delete an account (cascade of 6,002 records) | 0.046 s | 0.041 s | — |
+| `find` by unique key; `descendants` of a kind (30 categories) | — | about 20 us; 0.014 ms | — |
 
-Bulk commits are 2.5 to 5 times today's, above the 1.5–2 times expected; about 0.11 s of the categorization
-commit is derived-id work (`uuid5` and JSON per record). The phase 3 gate (loading within 20%) needs this
-lowered, first by precompiling the identity derivation per type.
+Bulk commits are 2 to 3 times the sum of today's load and index build, still above the 1.5–2 times expected. Part
+3 compiled the identity derivation once per type (the derived-id work fell from about 0.11 s to about 0.04 s for
+16k records, with ids bit for bit the same), copies a record with its derived id without running `__init__`
+again, and skips the set comparison when the index only adds or removes. About 15% of what is left is
+`UUID.__hash__`, which is Python code and runs about 20 to 30 times for each record that enters the maps and
+buckets; the phase 3 gate (loading within 20%) is still to be judged on the real load path.
 
 ## 14. Querying
 

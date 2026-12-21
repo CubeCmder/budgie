@@ -17,9 +17,9 @@ from uuid import UUID
 
 from budgie.graph import fieldtypes as ft
 from budgie.graph._components import strongly_connected
-from budgie.graph.edges import Edge, derive_edges
+from budgie.graph.edges import Edge, EdgeRef, derive_edges
 from budgie.graph.errors import SchemaError
-from budgie.graph.identity import canonical_identity, derive_id
+from budgie.graph.identity import canonical_identity, compile_deriver, derive_id_reference
 from budgie.graph.ids import Id
 from budgie.graph.nodes import (
     FieldDecl, Node, NodeDecl, UniqueKey, ValueDecl, describe_node, describe_value,
@@ -90,6 +90,9 @@ class Schema:
             cls: derive_edges(decl) for cls, decl in self._decls.items()
         }
         self._into: dict[type, tuple[Edge, ...]] = self._edges_into()
+        self._edge_slots: dict[tuple[type, str], Edge] = {
+            (each.source, each.field): each for edges in self._edges.values() for each in edges
+        }
         self._indexed: dict[type[Node], tuple[str, ...]] = self._check_indexes(indexes)
         self._components: tuple[tuple[type[Node], ...], ...] = ()
         self._cyclic_edges: frozenset[Edge] = frozenset()
@@ -98,6 +101,15 @@ class Schema:
             if not callable(rule):
                 raise SchemaError(f"rules must be callables, not {rule!r}")
         self._rules: tuple[Callable[..., Any], ...] = tuple(rules)
+        # A cheap "same record, other id" copy for the types that derive ids (see ``_id_copier``).
+        self._copiers: dict[type, Callable[[Any, Id[Any]], Any]] = {
+            cls: copier for cls, decl in self._decls.items()
+            if decl.identity and (copier := _id_copier(cls)) is not None
+        }
+        # One fast id function for each type with an identity, built once (see ``identity.compile_deriver``).
+        self._derivers: dict[type, Callable[[Node], Id[Any]]] = {
+            cls: compile_deriver(self, cls) for cls, decl in self._decls.items() if decl.identity
+        }
 
     # ---- validation -------------------------------------------------------------------------------
 
@@ -325,6 +337,42 @@ class Schema:
             raise KeyError(f"{getattr(target, '__qualname__', target)} is not a registered node type or "
                            f"enum") from None
 
+    def edge(self, ref: EdgeRef) -> Edge:
+        """The edge that an ``Edge``, an ``EdgeHandle`` or a ``(type, field)`` pair names in this schema.
+
+        Cost: O(1).
+
+        Parameters
+        ----------
+        ref : EdgeRef
+            The edge, a handle made by ``edge(T, "field")`` or a ``(source type, field name)`` pair.
+
+        Returns
+        -------
+        Edge
+            This schema's edge for that field.
+
+        Raises
+        ------
+        KeyError
+            When the type is not registered, has no such field, or the field holds no reference.
+        """
+        key = (ref.source, ref.field) if isinstance(ref, Edge) else (ref[0], ref[1])
+        found = self._edge_slots.get(key)
+        if found is not None:
+            return found
+        source, name = key
+        decl = self._decls.get(source)
+        if decl is None:
+            raise KeyError(f"{getattr(source, '__qualname__', source)} is not a registered node type")
+        if not any(each.name == name for each in decl.fields):
+            raise KeyError(f"{source.__qualname__} has no field {name!r}")
+        raise KeyError(f"{source.__qualname__}.{name} holds no reference, so it is not an edge")
+
+    def key_fields(self, cls: type[Node]) -> tuple[tuple[str, ...], ...]:
+        """The field names of each unique key of a node type, in key order (what ``Graph.find`` accepts)."""
+        return tuple(key.fields for key in self.unique(cls))
+
     def identity(self, cls: type[Node]) -> tuple[str, ...]:
         """The identity fields of a node type; empty when its ids are random."""
         return self.decl(cls).identity
@@ -346,8 +394,16 @@ class Schema:
         return canonical_identity(self, record)
 
     def derive_id(self, record: Node) -> Id[Any]:
-        """The derived id a record of an ``identity=`` type must have."""
-        return derive_id(self, record)
+        """The derived id a record of an ``identity=`` type must have (the compiled fast path).
+
+        Raises
+        ------
+        ValueError
+            When the type has no identity or a value is not what its field declares (the message comes from the
+            reference path, ``identity.derive_id_reference``, which the fast path hands such a record to).
+        """
+        deriver = self._derivers.get(type(record))
+        return deriver(record) if deriver is not None else derive_id_reference(self, record)
 
     def complete(self, record: Node) -> Node:
         """Give a record its id: derive it for an ``identity=`` type; a random-id record is returned as is.
@@ -370,11 +426,14 @@ class Schema:
         decl = self.decl(type(record))
         if not decl.identity:
             return record
-        derived = derive_id(self, record)
+        derived = self.derive_id(record)
         if record.id.assigned and record.id != derived:
             raise ValueError(f"{type(record).__qualname__}: id {record.id} disagrees with the derived id "
                              f"{derived}")
-        return record if record.id == derived else dataclasses.replace(record, id=derived)
+        if record.id == derived:
+            return record
+        copier = self._copiers.get(type(record))
+        return copier(record, derived) if copier is not None else dataclasses.replace(record, id=derived)
 
     def check_id(self, record: Node) -> Violation | None:
         """Check that a record's id is the one it must have.
@@ -387,7 +446,7 @@ class Schema:
         """
         decl = self.decl(type(record))
         if decl.identity:
-            derived = derive_id(self, record)
+            derived = self.derive_id(record)
             if record.id == derived:
                 return None
             return Violation("identity", type(record), record.id, None, derived,
@@ -401,3 +460,35 @@ class Schema:
         """Check a registered record against its declared constraints (see ``check_record``)."""
         self.decl(type(record))
         return check_record(record)
+
+
+def _id_copier(cls: type[Node]) -> Callable[[Any, Id[Any]], Any] | None:
+    """A function that copies a record of ``cls`` with a new id, without running ``__init__`` again.
+
+    ``dataclasses.replace`` builds the record again through ``__init__`` and ``__post_init__``, about twice as
+    slow as copying the slots, and the copy only changes the id, which the record already checked. A type that
+    defines its own ``__post_init__`` keeps ``replace`` (``None`` here), because that hook may mean to see
+    every new record.
+
+    Parameters
+    ----------
+    cls : type[Node]
+        A node type.
+
+    Returns
+    -------
+    Callable[[Any, Id[Any]], Any] | None
+        ``copy(record, id)``, or ``None`` when ``replace`` must be used.
+    """
+    if cls.__post_init__ is not Node.__post_init__:
+        return None
+    names = tuple(each.name for each in dataclasses.fields(cls) if each.name != "id")
+
+    def copy(record: Any, id: Id[Any]) -> Any:
+        made = object.__new__(cls)
+        for name in names:
+            object.__setattr__(made, name, getattr(record, name))
+        object.__setattr__(made, "id", id)
+        return made
+
+    return copy

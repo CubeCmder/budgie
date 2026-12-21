@@ -22,11 +22,11 @@ from uuid import UUID
 
 from immutables import Map
 
-from budgie.graph import _checks
+from budgie.graph import _checks, _queries
 from budgie.graph._plans import Plans, plans_of
 from budgie.graph.delete import DeletePlan, plan_deletes
 from budgie.graph.delta import Delta, delta_from_pairs
-from budgie.graph.edges import Edge
+from budgie.graph.edges import Edge, EdgeRef
 from budgie.graph.errors import CommitRejected
 from budgie.graph.index import Index, IndexBuilder, rebuild
 from budgie.graph.nodes import Node
@@ -160,15 +160,84 @@ class Graph:
         self._map(node_type)
         return frozenset(self._index.lookup(node_type, field, value))
 
-    def referrers(self, target: UUID | Enum, via: Edge | tuple[type, str] | None = None) -> frozenset[UUID]:
+    def find[N: Node](self, node_type: type[N], /, **key: Any) -> N | None:
+        """The one record that holds a unique key, or ``None``.
+
+        Cost: one probe of the key index, O(log n). The values are normalized as the key declares, so
+        ``find(Account, owner=ana.id, name=" CHEQUING")`` finds ``"Chequing"``; ``None`` is a value
+        (``owner=None`` finds the account with no owner).
+
+        Parameters
+        ----------
+        node_type : type[N]
+            A registered node type with a ``unique=`` key.
+        **key : Any
+            One value for each field of one unique key, by field name.
+
+        Returns
+        -------
+        N | None
+            The record, or ``None`` when no record holds that key.
+
+        Raises
+        ------
+        TypeError
+            When the names are not exactly the fields of one unique key of the type.
+        """
+        return cast("N | None", _queries.find_by_key(self, node_type, key))
+
+    def ancestors(self, item: UUID | Node, via: EdgeRef) -> tuple[UUID, ...]:
+        """The nodes above a record along a self-referencing edge, nearest first.
+
+        Cost: O(depth * log n); only the records on the way up are read.
+
+        Parameters
+        ----------
+        item : UUID | Node
+            A record, or the id of one, of the edge's source type (``KeyError`` when it does not exist).
+        via : EdgeRef
+            The edge, as ``edge(Category, "parent")``, an ``Edge`` or ``(Category, "parent")``. It must lead from
+            a type to itself (``ValueError`` otherwise).
+
+        Returns
+        -------
+        tuple[UUID, ...]
+            The parent, its parent, and so on, each once. A parent that is an enum member (a root under a kind)
+            ends the list and is not in it. For a collection edge the order is breadth first.
+        """
+        return _queries.ancestors(self, item, via)
+
+    def descendants(self, item: UUID | Node | Enum, via: EdgeRef) -> tuple[UUID, ...]:
+        """Every record below a node along a self-referencing edge, by the reverse index (no scan).
+
+        Cost: O(k log n + k log k) for the k records returned.
+
+        Parameters
+        ----------
+        item : UUID | Node | Enum
+            A record or an id of the edge's source type, or a member of an enum that the edge may hold
+            (``descendants(CategoryKind.EXPENSE, via=PARENT)`` is every category under Expense).
+        via : EdgeRef
+            The edge, as for ``ancestors``.
+
+        Returns
+        -------
+        tuple[UUID, ...]
+            The children, then theirs, each once, level by level; within a level ordered by id number.
+            ``item`` itself is not in it.
+        """
+        return _queries.descendants(self, item, via)
+
+    def referrers(self, target: UUID | Enum, via: EdgeRef | None = None) -> frozenset[UUID]:
         """The ids of the records that point at a node or an enum member.
 
         Parameters
         ----------
         target : UUID | Enum
             A node id, or a member of an enum that some reference field may hold.
-        via : Edge | tuple[type, str] | None
-            Restrict to one edge, given as the ``Edge`` or as ``(source type, field)``; ``None`` for all.
+        via : EdgeRef | None
+            Restrict to one edge, given as the ``Edge``, a handle (``edge(T, "field")``) or ``(source type,
+            field)``; ``None`` for all. A name that is no edge of the schema raises ``KeyError``.
 
         Returns
         -------
@@ -181,7 +250,8 @@ class Graph:
             kind = self._index.kind_of(target)
         if kind is None:
             return frozenset()
-        wanted = (via.source, via.field) if isinstance(via, Edge) else via
+        chosen = None if via is None else self.schema.edge(via)
+        wanted = None if chosen is None else (chosen.source, chosen.field)
         found: set[UUID] = set()
         for edge in self.schema.edges_into(kind):
             if wanted is None or (edge.source, edge.field) == wanted:

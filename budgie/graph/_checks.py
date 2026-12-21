@@ -49,7 +49,9 @@ def check_references(graph: Graph, records: Iterable[Node], plans: Plans, found:
     for record in records:
         cls = type(record)
         for edge in plans.by_type[cls].edges:
-            for value in reference_values(edge, record):
+            held = getattr(record, edge.field)
+            # A tuple of one avoids a generator per field: this loop runs for every field of every touched record.
+            for value in (held if edge.many and held is not None else (held,)):
                 if value is None:
                     if not edge.optional:
                         found.append(Violation("required", cls, record.id, edge.field, None,

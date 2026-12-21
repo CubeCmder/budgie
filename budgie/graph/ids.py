@@ -52,6 +52,27 @@ class Id[T](UUID):
         return Id(uuid4(), kind)
 
     @classmethod
+    def from_int[K](cls, number: int, kind: type[K]) -> Id[K]:
+        """Make an identifier straight from its 128-bit number (no intermediate ``UUID``).
+
+        Parameters
+        ----------
+        number : int
+            The identifier as an integer, ``0 <= number < 2**128``.
+        kind : type[K]
+            The node type the identifier names.
+
+        Returns
+        -------
+        Id[K]
+            The identifier; equal to ``Id(UUID(int=number), kind)``.
+        """
+        made: Id[K] = object.__new__(Id)
+        UUID.__init__(made, int=number)
+        object.__setattr__(made, "_kind", kind)
+        return made
+
+    @classmethod
     def unassigned(cls, kind: type[T]) -> Id[T]:
         """The placeholder of a record whose id is not yet known (the nil UUID).
 
