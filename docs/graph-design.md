@@ -713,6 +713,10 @@ No migration step is needed; the tool converts into the final model.
 - Static typing of field handles (a mypy plugin) versus handles checked at import.
 - `Ownership` link node (phase 7.3) versus keeping the `owner` override.
 - The UI work for unlimited depth, after which the cap of 3 can go.
+- **The UI layer (decided 2026-12-21: ask the owner before any UI work).** The GUI is to be decoupled from the
+  backend by a viewmodel layer. Its design comes before any phase step that touches `budgie/gui/`: the move
+  of the settings code to the owner tables (phase 3) and the pages leaving the facade (phase 6). Pages are not
+  ported straight onto kernel queries.
 
 ## 13. Performance expectations (measured 2026-12-21, synthetic 20k transactions, today's code)
 
@@ -728,6 +732,21 @@ No migration step is needed; the tool converts into the final model.
 No operation changes complexity: a commit stays O(changes · log n), and a load stays O(n). Precompile, when
 the schema is built, the accessors and encoders of each type (no reflection per record), and use one
 `Map.mutate()` batch for each commit.
+
+### Phase 1 measurements (kernel, part 2; 2026-12-21, same machine)
+`tools/benchmark_graph.py`, test schema, 20,000 transactions and 16,000 categorizations:
+
+| Operation | Kernel | Today |
+|---|---|---|
+| Bulk commit, 20k transactions (with index and every check) | 0.14 s | 0.03 s + 0.03 s index |
+| Bulk commit, 16k categorizations (derived ids) | 0.33 s | 0.03 s |
+| One-record commit on the 20k graph | 0.016 ms | — |
+| `diff` of that one change | 6–9 ms | — |
+| Delete an account (cascade of 6,002 records) | 0.046 s | — |
+
+Bulk commits are 2.5 to 5 times today's, above the 1.5–2 times expected; about 0.11 s of the categorization
+commit is derived-id work (`uuid5` and JSON per record). The phase 3 gate (loading within 20%) needs this
+lowered, first by precompiling the identity derivation per type.
 
 ## 14. Querying
 

@@ -1,0 +1,650 @@
+"""The ``Graph``: one immutable version of the data, and the transaction that makes the next one (design 3.8).
+
+A ``Graph`` holds one persistent ``immutables.Map`` per registered node type and the eager index, bound to a
+``Schema``. It never changes. The only way to a new version is a ``Tx``::
+
+    tx = graph.begin()
+    tx.put(account, transaction)        # order does not matter: a child may come before its parent
+    tx.delete(Group, group_id)
+    new_graph, delta = tx.commit()      # or CommitRejected, carrying every violation
+
+All checks run once, at commit, on the end state of the whole transaction. A commit that changes nothing
+returns the *same* graph object and an empty delta; a type the commit did not change keeps the same ``Map``
+object, so "was this store touched?" is an identity test.
+"""
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Iterable, Mapping
+from enum import Enum
+from typing import Any, cast
+from uuid import UUID
+
+from immutables import Map
+
+from budgie.graph import _checks
+from budgie.graph._plans import Plans, plans_of
+from budgie.graph.delete import DeletePlan, plan_deletes
+from budgie.graph.delta import Delta, delta_from_pairs
+from budgie.graph.edges import Edge
+from budgie.graph.errors import CommitRejected
+from budgie.graph.index import Index, IndexBuilder, rebuild
+from budgie.graph.nodes import Node
+from budgie.graph.schema import Schema
+from budgie.graph.violations import Violation
+
+
+class Graph:
+    """An immutable version of the data. Make one with ``Graph.empty`` and change it with ``begin()``.
+
+    Equality is identity, like the ledger state it replaces: two graphs with the same content are two
+    graphs, and "is it saved?" is ``graph is saved_graph``.
+
+    Parameters
+    ----------
+    schema : Schema
+        The schema the graph is bound to.
+    maps : Mapping[type, Map[UUID, Node]]
+        One map of records for each registered node type. Private to the kernel: use ``Graph.empty``.
+    index : Index
+        The index of those records.
+    """
+
+    __slots__ = ("schema", "_maps", "_index", "_plans", "__weakref__")
+
+    def __init__(self, schema: Schema, maps: Mapping[type, Map[UUID, Node]], index: Index) -> None:
+        self.schema = schema
+        self._maps: dict[type, Map[UUID, Node]] = dict(maps)
+        self._index = index
+        self._plans: Plans = plans_of(schema)
+
+    @classmethod
+    def empty(cls, schema: Schema) -> Graph:
+        """The graph with no records.
+
+        Parameters
+        ----------
+        schema : Schema
+            The schema to bind it to.
+
+        Returns
+        -------
+        Graph
+            A new empty graph (every call makes a new one).
+        """
+        return cls(schema, {each: Map() for each in schema.types}, Index.empty(plans_of(schema)))
+
+    # ---- reading ----------------------------------------------------------------------------------
+
+    def _map(self, node_type: type) -> Map[UUID, Node]:
+        """The map of one type, with a clear error for a type the schema does not know."""
+        try:
+            return self._maps[node_type]
+        except KeyError:
+            raise KeyError(f"{getattr(node_type, '__qualname__', node_type)} is not a node type of this "
+                           f"graph's schema") from None
+
+    @property
+    def index(self) -> Index:
+        """The eager index (see ``budgie.graph.index``)."""
+        return self._index
+
+    def get[N: Node](self, node_type: type[N], id: UUID) -> N:
+        """The record of a type with an id.
+
+        Parameters
+        ----------
+        node_type : type[N]
+            A registered node type.
+        id : UUID
+            The id (an ``Id`` or a plain ``UUID``).
+
+        Returns
+        -------
+        N
+            The stored record.
+
+        Raises
+        ------
+        KeyError
+            When there is no such record.
+        """
+        found = self._map(node_type).get(id)
+        if found is None:
+            raise KeyError(f"no {node_type.__qualname__} with id {id}")
+        return cast(N, found)
+
+    def has(self, node_type: type, id: UUID) -> bool:
+        """True when a record of that type has that id."""
+        return id in self._map(node_type)
+
+    def all[N: Node](self, node_type: type[N]) -> Map[UUID, N]:
+        """Every record of a type, as the store's own persistent map.
+
+        The same object is returned until a commit changes the type, so a caller may keep it as a cache key.
+        Do not rely on its iteration order.
+        """
+        return cast("Map[UUID, N]", self._map(node_type))
+
+    def count(self, node_type: type) -> int:
+        """The number of records of a type."""
+        return len(self._map(node_type))
+
+    def resolve(self, id: UUID) -> Node | None:
+        """The record with an id, of whatever type (through the all-ids index), or ``None``."""
+        kind = self._index.kind_of(id)
+        return None if kind is None else self._maps[kind][id]
+
+    def where(self, node_type: type, field: str, value: Any) -> frozenset[UUID]:
+        """The ids of the records of a type that hold a value in an indexed field.
+
+        Parameters
+        ----------
+        node_type : type
+            A registered node type.
+        field : str
+            An indexed field: a reference, a field of a unique key, or one named in ``Schema(indexes=)``.
+        value : Any
+            The value; ``None`` is a value (``where(Account, "owner", None)``); for a collection field, one item.
+
+        Returns
+        -------
+        frozenset[UUID]
+            The ids; empty when none.
+
+        Raises
+        ------
+        KeyError
+            When the type or the field is unknown or not indexed.
+        """
+        self._map(node_type)
+        return frozenset(self._index.lookup(node_type, field, value))
+
+    def referrers(self, target: UUID | Enum, via: Edge | tuple[type, str] | None = None) -> frozenset[UUID]:
+        """The ids of the records that point at a node or an enum member.
+
+        Parameters
+        ----------
+        target : UUID | Enum
+            A node id, or a member of an enum that some reference field may hold.
+        via : Edge | tuple[type, str] | None
+            Restrict to one edge, given as the ``Edge`` or as ``(source type, field)``; ``None`` for all.
+
+        Returns
+        -------
+        frozenset[UUID]
+            The ids of the referring records (of every type when ``via`` is ``None``).
+        """
+        if isinstance(target, Enum):
+            kind: type | None = type(target)
+        else:
+            kind = self._index.kind_of(target)
+        if kind is None:
+            return frozenset()
+        wanted = (via.source, via.field) if isinstance(via, Edge) else via
+        found: set[UUID] = set()
+        for edge in self.schema.edges_into(kind):
+            if wanted is None or (edge.source, edge.field) == wanted:
+                found.update(self._index.lookup(edge.source, edge.field, target))
+        return frozenset(found)
+
+    def plan_delete(self, node_type: type, id: UUID) -> DeletePlan:
+        """What deleting one record would take, unlink and be blocked by, without deleting anything.
+
+        Parameters
+        ----------
+        node_type : type
+            The record's node type.
+        id : UUID
+            Its id. A record that does not exist gives an empty plan.
+
+        Returns
+        -------
+        DeletePlan
+            The cascade (with which records are silent: a part of their target), the unlinked references
+            and the blockers.
+        """
+        return self.plan_deletes([(node_type, id)])
+
+    def plan_deletes(self, targets: Iterable[tuple[type, UUID]]) -> DeletePlan:
+        """The same for several records at once, as one delete.
+
+        Parameters
+        ----------
+        targets : Iterable[tuple[type, UUID]]
+            ``(node type, id)`` pairs; a pair whose record does not exist is ignored.
+        """
+        return plan_deletes(self, [id for cls, id in targets if cls in self._maps and id in self._maps[cls]])
+
+    def verify_index(self) -> tuple[str, ...]:
+        """Rebuild the index from the records and compare it with the carried one (for tests).
+
+        Returns
+        -------
+        tuple[str, ...]
+            One line for each difference; empty when the incremental index is exactly right.
+        """
+        fresh = rebuild(self._plans, (record for each in self._maps.values() for record in each.values()))
+        problems: list[str] = []
+        if dict(fresh.ids) != dict(self._index.ids):
+            problems.append("the all-ids index differs")
+        mine, theirs = self._index.snapshot(), fresh.snapshot()
+        for slot in sorted(set(mine) | set(theirs), key=lambda s: (s[0].__qualname__, s[1])):
+            if mine.get(slot) != theirs.get(slot):
+                problems.append(f"index of {slot[0].__qualname__}.{slot[1]} differs")
+        return tuple(problems)
+
+    # ---- writing ----------------------------------------------------------------------------------
+
+    def begin(self) -> Tx:
+        """Start a transaction on this graph (see ``Tx``)."""
+        return Tx(self)
+
+    def commit(self, put: Iterable[Node] = (), delete: Iterable[Node | tuple[type, UUID]] = ()
+               ) -> tuple[Graph, Delta]:
+        """A transaction of one batch: put some records, delete some, commit.
+
+        Parameters
+        ----------
+        put : Iterable[Node]
+            Records to add or replace.
+        delete : Iterable[Node | tuple[type, UUID]]
+            Records (or ``(type, id)`` pairs) to delete.
+
+        Returns
+        -------
+        tuple[Graph, Delta]
+            The new graph and what changed (see ``Tx.commit``).
+        """
+        tx = Tx(self)
+        tx.put(*put)
+        for each in delete:
+            if isinstance(each, Node):
+                tx.delete(each)
+            else:
+                tx.delete(*each)
+        return tx.commit()
+
+    def _with_maps(self, replaced: Mapping[type, Map[UUID, Node]]) -> Graph:
+        """A copy that holds other maps for some types (same index); used to restore untouched types."""
+        maps = dict(self._maps)
+        maps.update(replaced)
+        return Graph(self.schema, maps, self._index)
+
+    def __repr__(self) -> str:
+        sizes = ", ".join(f"{cls.__qualname__}={len(each)}" for cls, each in self._maps.items() if each)
+        return f"Graph({sizes})"
+
+
+# ---- the transaction ----------------------------------------------------------------------------------
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Put:
+    """A pending put."""
+
+    record: Node
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Delete:
+    """A pending delete."""
+
+    node_type: type
+    id: UUID
+
+
+class Tx:
+    """A batch of writes on one graph, checked and applied together by ``commit``.
+
+    Order of calls does not matter. A put of a record with the id of a stored one replaces it (an edit); a
+    put equal to what is stored is skipped; a delete of something that does not exist is a no-op. A record
+    of a type with ``identity=`` may be put with its id unassigned (it is derived) but not with a wrong id.
+    Putting and deleting the same id in one transaction is refused, and so are two different puts of one id.
+    A transaction is used once.
+
+    Parameters
+    ----------
+    base : Graph
+        The graph the writes apply to.
+    """
+
+    def __init__(self, base: Graph) -> None:
+        self._base = base
+        self._ops: list[_Put | _Delete] = []
+        self._view: tuple[int, dict[UUID, Node], dict[UUID, type]] | None = None
+        self._pending: tuple[int, Graph] | None = None
+        self._done = False
+
+    @property
+    def base(self) -> Graph:
+        """The graph this transaction started from (unchanged by anything done here)."""
+        return self._base
+
+    def _open(self) -> None:
+        if self._done:
+            raise RuntimeError("this transaction is finished; start another with graph.begin()")
+
+    def put(self, *records: Node) -> Tx:
+        """Add or replace records.
+
+        Parameters
+        ----------
+        *records : Node
+            Any number of records. A record of an unregistered type is refused at commit.
+
+        Returns
+        -------
+        Tx
+            This transaction, for chaining.
+        """
+        self._open()
+        for record in records:
+            if not isinstance(record, Node):
+                raise TypeError(f"put takes records, not {record!r}")
+            self._ops.append(_Put(record))
+        return self
+
+    def delete(self, target: type | Node, id: UUID | None = None) -> Tx:
+        """Delete a record, and with it whatever the delete policies take.
+
+        Parameters
+        ----------
+        target : type | Node
+            The record to delete, or its node type (then ``id`` is needed).
+        id : UUID | None
+            The id, when ``target`` is a type.
+
+        Returns
+        -------
+        Tx
+            This transaction, for chaining.
+        """
+        self._open()
+        if isinstance(target, Node):
+            node_type, node_id = type(target), UUID(int=target.id.int)
+        elif id is None:
+            raise TypeError("delete(node_type, id) needs the id")
+        else:
+            node_type, node_id = target, id
+        self._ops.append(_Delete(node_type, node_id))
+        return self
+
+    def get[N: Node](self, node_type: type[N], id: UUID) -> N:
+        """Read a record as this transaction would leave it (puts seen, explicit deletes seen).
+
+        Cascades and unlinks are not applied here; ``pending()`` gives the graph with them.
+
+        Raises
+        ------
+        KeyError
+            When the record is deleted or does not exist.
+        """
+        if self._view is None or self._view[0] != len(self._ops):
+            puts, deletes = _resolve(self._base, self._ops, [])  # problems are the commit's to report
+            self._view = (len(self._ops), puts, deletes)
+        _, puts, deletes = self._view
+        seen = puts.get(id)
+        if seen is not None:
+            if type(seen) is not node_type or id in deletes:
+                raise KeyError(f"no {node_type.__qualname__} with id {id}")
+            return seen
+        if id in deletes:
+            raise KeyError(f"no {node_type.__qualname__} with id {id}")
+        return self._base.get(node_type, id)
+
+    def has(self, node_type: type, id: UUID) -> bool:
+        """True when ``get`` would find the record."""
+        try:
+            self.get(node_type, id)
+        except KeyError:
+            return False
+        return True
+
+    def pending(self) -> Graph:
+        """The graph this transaction would produce, **unchecked** (cascades and unlinks applied).
+
+        For reads that need the index (``referrers``, ``where``) in the middle of building a change. It is not
+        validated: it may hold a dangling reference that ``commit`` would refuse. It is cached until the
+        next write.
+
+        Returns
+        -------
+        Graph
+            The unchecked end state.
+
+        Raises
+        ------
+        CommitRejected
+            When a record cannot be placed at all (an unregistered type, a wrong id, a clash of ids).
+        """
+        self._open()
+        if self._pending is None or self._pending[0] != len(self._ops):
+            found: list[Violation] = []
+            built = _build(self._base, self._ops, found)
+            shape = [v for v in found if v.kind in _SHAPE_KINDS]
+            if shape:
+                raise CommitRejected(_ordered(shape))
+            self._pending = (len(self._ops), built[0])
+        return self._pending[1]
+
+    def plan_delete(self, node_type: type, id: UUID) -> DeletePlan:
+        """What deleting a record would do, seen from the state this transaction has built so far."""
+        return self.pending().plan_delete(node_type, id)
+
+    def commit(self) -> tuple[Graph, Delta]:
+        """Check the end state and, when it is valid, make the new graph.
+
+        Returns
+        -------
+        tuple[Graph, Delta]
+            The new graph and exactly what changed. When nothing changed, the **same** graph object and an
+            empty delta. A type the commit did not change keeps the same ``Map`` object.
+
+        Raises
+        ------
+        CommitRejected
+            With every violation found (sorted deterministically), when any check fails. The base graph is
+            unchanged. Records that cannot be placed (unregistered type, wrong id, clashing ids) are reported
+            alone, because the other checks need them placed; everything else is reported together.
+        """
+        self._open()
+        self._done = True
+        found: list[Violation] = []
+        graph, delta = _build(self._base, self._ops, found)
+        if not any(v.kind in _SHAPE_KINDS for v in found) and delta:
+            plans = self._base._plans
+            records = [new for part in delta.parts.values()
+                       for new in (*part.added.values(), *(c.new for c in part.changed.values()))]
+            _checks.check_references(graph, records, plans, found)
+            _checks.check_constraints(graph, records, plans, found)
+            _checks.check_unique(graph, records, plans, found)
+            _checks.check_cycles(graph, records, plans, found)
+            if not found:
+                for rule in self._base.schema.rules:
+                    for violation in rule(self._base, graph, delta):
+                        if not isinstance(violation, Violation):
+                            raise TypeError(f"a rule must return Violations, not {violation!r}")
+                        found.append(violation)
+        if found:
+            raise CommitRejected(_ordered(found))
+        return graph, delta
+
+
+#: Violations that mean a record could not be placed in the graph at all.
+_SHAPE_KINDS = frozenset({"unknown_type", "identity", "duplicate_identity", "id_collision", "conflicting_ops"})
+
+
+def _ordered(found: list[Violation]) -> list[Violation]:
+    """Sort violations so the error does not depend on set or map iteration order."""
+    return sorted(found, key=lambda v: (v.kind, v.node_type.__qualname__ if v.node_type else "",
+                                        v.id.int if v.id else 0, v.field or "", v.message))
+
+
+# ---- building the end state ---------------------------------------------------------------------------
+
+class _Builder:
+    """Applies record writes to a graph with one mutation per touched type and an ``IndexBuilder``."""
+
+    def __init__(self, base: Graph) -> None:
+        self.base = base
+        self.touched: dict[UUID, type] = {}
+        self._mutations: dict[type, Any] = {}
+        self._index = IndexBuilder(base.index, base._plans)
+
+    def current(self, node_type: type, id: UUID) -> Node | None:
+        """The record as it stands in the work in progress."""
+        mutation = self._mutations.get(node_type)
+        return (mutation if mutation is not None else self.base._maps[node_type]).get(id)
+
+    def _mutation(self, node_type: type) -> Any:
+        mutation = self._mutations.get(node_type)
+        if mutation is None:
+            mutation = self._mutations[node_type] = self.base._maps[node_type].mutate()
+        return mutation
+
+    def put(self, record: Node) -> None:
+        """Write a record; skipped when it equals the stored one (so an untouched type is never mutated)."""
+        cls = type(record)
+        old = self.current(cls, record.id)
+        if old is record or (old is not None and old == record):
+            return
+        self._mutation(cls)[record.id] = record
+        self._index.replace(old, record)
+        self.touched[record.id] = cls
+
+    def remove(self, node_type: type, id: UUID) -> None:
+        """Delete a record; a record that is not there is ignored."""
+        old = self.current(node_type, id)
+        if old is None:
+            return
+        del self._mutation(node_type)[id]
+        self._index.replace(old, None)
+        self.touched[id] = node_type
+
+    def finish(self) -> Graph:
+        """The graph the writes give."""
+        maps = dict(self.base._maps)
+        for cls, mutation in self._mutations.items():
+            maps[cls] = mutation.finish()
+        return Graph(self.base.schema, maps, self._index.finish())
+
+
+def _resolve(base: Graph, ops: list[_Put | _Delete], found: list[Violation]
+             ) -> tuple[dict[UUID, Node], dict[UUID, type]]:
+    """Turn the operations into the records to put (ids completed) and the ids to delete.
+
+    Problems that stop a record from being placed are appended to ``found``: an unregistered type, a wrong
+    derived id, one id in two types, two different puts of one id, one id both put and deleted.
+    """
+    schema, plans = base.schema, base._plans
+    puts: dict[UUID, Node] = {}
+    deletes: dict[UUID, type] = {}
+    for op in ops:
+        if isinstance(op, _Put):
+            record = op.record
+            cls = type(record)
+            plan = plans.by_type.get(cls)
+            if plan is None:
+                found.append(Violation("unknown_type", cls, record.id, None, None,
+                                       f"{cls.__qualname__} is not a node type of this schema"))
+                continue
+            if plan.has_identity:
+                try:
+                    record = schema.complete(record)
+                except ValueError as error:
+                    found.append(Violation("identity", cls, record.id, None, None, str(error)))
+                    continue
+            earlier = puts.get(record.id)
+            if earlier is None:
+                puts[record.id] = record
+            elif type(earlier) is not cls:
+                found.append(Violation("id_collision", cls, record.id, None, type(earlier),
+                                       f"id {record.id} is put as both {type(earlier).__qualname__} and "
+                                       f"{cls.__qualname__}"))
+            elif earlier != record:
+                found.append(Violation("duplicate_identity", cls, record.id, None, None,
+                                       f"{cls.__qualname__} {record.id} is put twice with different "
+                                       f"content in one transaction"))
+        else:
+            if op.node_type not in plans.by_type:
+                found.append(Violation("unknown_type", op.node_type, op.id, None, None,
+                                       f"{getattr(op.node_type, '__qualname__', op.node_type)} is not a node "
+                                       f"type of this schema"))
+                continue
+            deletes[op.id] = op.node_type
+    for id, record in puts.items():
+        stored = base.index.kind_of(id)
+        if stored is not None and stored is not type(record):
+            found.append(Violation("id_collision", type(record), id, None, stored,
+                                   f"id {id} already names a {stored.__qualname__}"))
+        if id in deletes:
+            found.append(Violation("conflicting_ops", type(record), id, None, None,
+                                   f"{type(record).__qualname__} {id} is both put and deleted in one "
+                                   f"transaction"))
+    return puts, deletes
+
+
+def _unlinked(record: Node, edge: Edge, target: UUID) -> Node:
+    """The record with one reference to a deleted node cleared: ``None``, or the id left out of the collection."""
+    value = getattr(record, edge.field)
+    if edge.many and value is not None:
+        kept = [each for each in value if each != target]
+        changes: dict[str, Any] = {edge.field: type(value)(kept)}
+    else:
+        changes = {edge.field: None}
+    return dataclasses.replace(record, **changes)
+
+
+def _build(base: Graph, ops: list[_Put | _Delete], found: list[Violation]) -> tuple[Graph, Delta]:
+    """Apply the operations to ``base`` without checking the result, and say what changed.
+
+    Puts are applied first, then the delete closure is computed on that state (so a record re-pointed away
+    from a deleted node is not cascaded, and a new record pointing at one is), then removals and unlinks.
+    Blockers of the closure and the problems of ``_resolve`` go to ``found``; when either exists, deletes are
+    not applied.
+
+    Returns
+    -------
+    tuple[Graph, Delta]
+        The end state and the delta against ``base``; ``(base, empty)`` when nothing changed.
+    """
+    puts, deletes = _resolve(base, ops, found)
+    if found:
+        return base, Delta()
+    touched: dict[UUID, type] = {}
+    current = base
+    if puts:
+        builder = _Builder(base)
+        for record in puts.values():
+            builder.put(record)
+        touched.update(builder.touched)
+        current = builder.finish() if builder.touched else base
+    if deletes:
+        plan = plan_deletes(current, deletes)
+        found.extend(plan.violations())
+        if plan.allowed and (plan.deleted or plan.unlinked):
+            builder = _Builder(current)
+            holders: dict[UUID, tuple[type, list[tuple[str, UUID]]]] = {}
+            for link in plan.unlinked:
+                holders.setdefault(link.id, (link.node_type, []))[1].append((link.field, link.target))
+            for id, (cls, links) in holders.items():
+                stored = builder.current(cls, id)
+                assert stored is not None
+                edited: Node = stored
+                edges = {edge.field: edge for edge in base._plans.by_type[cls].edges}
+                for field, target in links:
+                    edited = _unlinked(edited, edges[field], target)
+                builder.put(edited)
+            for gone in plan.deleted:
+                builder.remove(gone.node_type, gone.id)
+            touched.update(builder.touched)
+            current = builder.finish()
+    pairs: dict[type, dict[UUID, tuple[Node | None, Node | None]]] = {}
+    for id, cls in touched.items():
+        pairs.setdefault(cls, {})[id] = (base._maps[cls].get(id), current._maps[cls].get(id))
+    delta = delta_from_pairs(pairs)
+    if not delta:
+        return base, delta
+    # A type whose writes cancelled out keeps the base's own map object.
+    restore = {cls: base._maps[cls] for cls in pairs if not delta.of(cls) and current._maps[cls] is not base._maps[cls]}
+    return (current._with_maps(restore) if restore else current), delta

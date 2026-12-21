@@ -15,7 +15,12 @@ class Violation:
     Attributes
     ----------
     kind : str
-        What was checked, for example ``"constraint"`` (later parts add ``"dangling"``, ``"unique"``...).
+        What was checked. Written by the checks of a record: ``"constraint"``, ``"identity"`` (a wrong or
+        missing id), ``"unknown_type"``, ``"duplicate_identity"`` (two different puts of one id),
+        ``"id_collision"`` (one UUID in two types), ``"conflicting_ops"`` (one id both put and deleted),
+        ``"required"``, ``"dangling"``, ``"wrong_kind"``, ``"bad_reference"``, ``"unique"``, ``"cycle"``,
+        ``"restrict"`` (a delete that a referrer forbids) and ``"rule"`` (a schema rule; a rule may use
+        any kind it likes).
     node_type : type | None
         The node type of the record at fault.
     id : UUID | None
