@@ -7,8 +7,9 @@ the closure cascades, unlinks or refuses it).
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from enum import Enum
+from operator import attrgetter
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -46,35 +47,65 @@ def check_references(graph: Graph, records: Iterable[Node], plans: Plans, found:
         Where violations are appended (``required``, ``bad_reference``, ``dangling``, ``wrong_kind``).
     """
     kind_of = graph.index.kind_of
+    by_type: dict[type, list[Node]] = {}
     for record in records:
-        cls = type(record)
+        by_type.setdefault(type(record), []).append(record)
+    for cls, held in by_type.items():
         for edge in plans.by_type[cls].edges:
-            held = getattr(record, edge.field)
-            # A tuple of one avoids a generator per field: this loop runs for every field of every touched record.
-            for value in (held if edge.many and held is not None else (held,)):
-                if value is None:
-                    if not edge.optional:
-                        found.append(Violation("required", cls, record.id, edge.field, None,
-                                               f"{cls.__qualname__}.{edge.field} is required and holds None"))
-                elif isinstance(value, Enum):
-                    if type(value) not in edge.enums:
-                        found.append(Violation("bad_reference", cls, record.id, edge.field, value,
-                                               f"{cls.__qualname__}.{edge.field} cannot hold the member "
-                                               f"{value!r}: {type(value).__qualname__} is not allowed here"))
-                elif isinstance(value, UUID):
+            if edge.many:
+                for record in held:
+                    for value in _items(edge, record):
+                        _check_reference(kind_of, cls, record, edge, value, found)
+                continue
+            # A single reference, one column at a time: the common case (an ``Id`` of the right kind that exists, or
+            # an optional ``None``) is settled by a test or two; everything else is judged by ``_check_reference``,
+            # the one place that words each violation.
+            targets = edge.targets
+            optional = edge.optional
+            for record, value in zip(held, map(attrgetter(edge.field), held)):
+                if type(value) is Id:
                     actual = kind_of(value)
-                    if actual is None:
-                        found.append(Violation("dangling", cls, record.id, edge.field, value,
-                                               f"{cls.__qualname__}.{edge.field} points at {value}, which "
-                                               f"does not exist"))
-                    elif actual not in edge.targets or (isinstance(value, Id) and value.kind is not actual):
-                        found.append(Violation("wrong_kind", cls, record.id, edge.field, value,
-                                               f"{cls.__qualname__}.{edge.field} points at {value}, a "
-                                               f"{actual.__qualname__}, which this field cannot hold"))
-                else:
-                    found.append(Violation("bad_reference", cls, record.id, edge.field, value,
-                                           f"{cls.__qualname__}.{edge.field} holds {value!r}, which is not "
-                                           f"an id"))
+                    if actual is value.kind and actual in targets:
+                        continue
+                elif value is None and optional:
+                    continue
+                _check_reference(kind_of, cls, record, edge, value, found)
+
+
+def _items(edge: Edge, record: Node) -> Iterator[Any]:
+    """The values to check in a reference field: the items of a collection (``None`` when it is unset), or the one value."""
+    value = getattr(record, edge.field)
+    if edge.many and value is not None:
+        return iter(value)  # type: ignore[no-any-return]
+    return iter((value,))
+
+
+def _check_reference(kind_of: Callable[[UUID], type | None], cls: type, record: Node, edge: Edge, value: Any,
+                     found: list[Violation]) -> None:
+    """Check one value of a reference field of a record; append a violation when it is wrong."""
+    if value is None:
+        if not edge.optional:
+            found.append(Violation("required", cls, record.id, edge.field, None,
+                                   f"{cls.__qualname__}.{edge.field} is required and holds None"))
+    elif isinstance(value, Enum):
+        if type(value) not in edge.enums:
+            found.append(Violation("bad_reference", cls, record.id, edge.field, value,
+                                   f"{cls.__qualname__}.{edge.field} cannot hold the member "
+                                   f"{value!r}: {type(value).__qualname__} is not allowed here"))
+    elif isinstance(value, UUID):
+        actual = kind_of(value)
+        if actual is None:
+            found.append(Violation("dangling", cls, record.id, edge.field, value,
+                                   f"{cls.__qualname__}.{edge.field} points at {value}, which "
+                                   f"does not exist"))
+        elif actual not in edge.targets or (isinstance(value, Id) and value.kind is not actual):
+            found.append(Violation("wrong_kind", cls, record.id, edge.field, value,
+                                   f"{cls.__qualname__}.{edge.field} points at {value}, a "
+                                   f"{actual.__qualname__}, which this field cannot hold"))
+    else:
+        found.append(Violation("bad_reference", cls, record.id, edge.field, value,
+                               f"{cls.__qualname__}.{edge.field} holds {value!r}, which is not "
+                               f"an id"))
 
 
 def check_constraints(graph: Graph, records: Iterable[Node], plans: Plans, found: list[Violation]) -> None:

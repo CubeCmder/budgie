@@ -56,7 +56,7 @@ from uuid import UUID
 
 from budgie.graph import fieldtypes as ft
 from budgie.graph.errors import SchemaError
-from budgie.graph.ids import Id
+from budgie.graph.ids import Id, id_from_int
 from budgie.graph.nodes import Node, enum_member_names
 from budgie.graph.schema import Schema
 
@@ -386,6 +386,53 @@ def _dec_uuid(v: Any) -> Any:
     return UUID(int=parse_uuid_text(v))
 
 
+_UUID_FULL = _UUID_TEXT.fullmatch
+_KIND_ID: Final = frozenset({"kind", "id"})
+_ENUM_MEMBER: Final = frozenset({"enum", "member"})
+
+
+def _intern(kind: type, text: Any, memo: dict[str, Id[Any]]) -> Id[Any]:
+    """The ``Id`` of a canonical UUID text, made and kept in the memo of its kind (``_Bad`` when it is not canonical)."""
+    if type(text) is not str or _UUID_FULL(text) is None:
+        parse_uuid_text(text)  # raises the precise ``_Bad``
+    # ``parse_uuid_text`` written out (the text is canonical here): one call fewer for each id of a file.
+    return memo.setdefault(text, id_from_int(int(text.replace("-", ""), 16), kind))
+
+
+def _quick_float(v: Any) -> float:
+    """A finite float of the plain case; ``ValueError`` (which the generated decoder turns into the strict path)
+    for an int, a bool, a string, ``inf`` or ``nan``."""
+    if type(v) is float and math.isfinite(v):
+        return v
+    raise ValueError("not the plain case")
+
+
+_DECIMAL_FULL = _DECIMAL_TEXT.fullmatch
+_FROM_ISO = datetime.fromisoformat
+
+
+def _quick_decimal(v: Any) -> Decimal:
+    """A decimal of the plain case (a string of the decimal form); ``ValueError`` otherwise."""
+    if type(v) is str and _DECIMAL_FULL(v) is not None:
+        return Decimal(v)
+    raise ValueError("not the plain case")
+
+
+def _quick_datetime(v: Any) -> datetime:
+    """A UTC datetime of the plain case (text that ``fromisoformat`` reads with a ``+00:00`` zone); ``ValueError``
+    for anything else, including a zone other than UTC and a naive datetime (the strict path converts or refuses)."""
+    made = _FROM_ISO(v)  # TypeError for a non-string
+    if made.tzinfo is UTC:
+        return made
+    raise ValueError("not the plain case")
+
+
+#: Decoders of the plain case, used by the generated row decoders; each raises when the value is anything else,
+#: and the strict decoder then judges it.
+_FAST_SCALARS: Final[dict[str, Callable[[Any], Any]]] = {
+    "float": _quick_float, "decimal": _quick_decimal, "datetime": _quick_datetime,
+}
+
 _SCALARS: Final[dict[str, tuple[_Enc, _Dec]]] = {
     "str": (_enc_str, _dec_str), "int": (_enc_int, _dec_int), "float": (_enc_float, _dec_float),
     "bool": (_enc_bool, _dec_bool), "none": (_enc_none, _dec_none), "decimal": (_enc_decimal, _dec_decimal),
@@ -507,8 +554,12 @@ class Codec:
         self._by_name: dict[str, _TypeCodec] = {}
         # While ``decode_rows`` runs, the ids that references hold are remembered by their text (an account is
         # referred to by thousands of transactions); ``_memoing[0]`` says whether, and the dicts are emptied after.
+        # The memo is one for each kind, shared by every reference to that kind and by the ids of its own records, so a
+        # record and the references to it hold the very same ``Id`` object (a map lookup then ends at the identity test).
         self._memoing: list[bool] = [False]
         self._memos: list[dict[str, Id[Any]]] = []
+        self._memo_by_kind: dict[type, dict[str, Id[Any]]] = {}
+        self._fasts: dict[type, Callable[[str, Any], Node | None] | None] = {}
         self._check_tags()
         # Value types may be recursive (a spec holds specs), so the compiled functions look a value type's codec
         # up in ``self._values`` when they run, not when they are built.
@@ -562,10 +613,12 @@ class Codec:
             return self._frozenset(ftype)
         raise TypeError(f"not a field type: {ftype!r}")  # pragma: no cover - the tree is closed
 
-    def _new_memo(self) -> dict[str, Id[Any]]:
-        """A memo of ids by text for one reference target; ``decode_rows`` empties them all when it ends."""
-        memo: dict[str, Id[Any]] = {}
-        self._memos.append(memo)
+    def _memo_of(self, kind: type) -> dict[str, Id[Any]]:
+        """The memo of ids by text for one kind; ``decode_rows`` empties them all when it ends."""
+        memo = self._memo_by_kind.get(kind)
+        if memo is None:
+            memo = self._memo_by_kind[kind] = {}
+            self._memos.append(memo)
         return memo
 
     def _make_id(self, kind: type, text: Any, memo: dict[str, Id[Any]]) -> Id[Any]:
@@ -606,7 +659,7 @@ class Codec:
                     return str(v)
                 raise _wrong("an id", v)
 
-            memo = self._new_memo()
+            memo = self._memo_of(target)
 
             def dec_one(v: Any) -> Any:
                 return self._make_id(target, v, memo)
@@ -615,7 +668,7 @@ class Codec:
         kinds = {schema.name_of(cls): cls for cls in ftype.nodes}
         enums = {schema.name_of(cls): {name: cls[name] for name in enum_member_names(cls)} for cls in ftype.enums}
         allowed = {cls: schema.name_of(cls) for cls in ftype.nodes}
-        memos = {cls: self._new_memo() for cls in ftype.nodes}
+        memos = {cls: self._memo_of(cls) for cls in ftype.nodes}
         enum_names = {cls: schema.name_of(cls) for cls in ftype.enums}
 
         def enc(v: Any, k: KindOf | None) -> Any:
@@ -891,8 +944,9 @@ class Codec:
         """Decode many stored rows at once (the loading path), collecting every problem instead of stopping.
 
         The rows of one type are parsed with one ``json`` call; a row that breaks that (it is not JSON, or is
-        several values) is found by parsing the rows of the type one by one. Each row is then decoded with
-        ``decode_fields``.
+        several values) is found by parsing the rows of the type one by one. Each row is then decoded by a function
+        generated for its type (``_fast_decoder``), which handles only the well-formed case; any other row goes through
+        ``decode_fields``, so the records and the problems are the ones ``decode_fields`` alone would give.
 
         Parameters
         ----------
@@ -913,7 +967,15 @@ class Codec:
         try:
             for type_name, entries in grouped.items():
                 parsed = self._parse_all(type_name, entries, problems)
+                known = self._by_name.get(type_name)
+                fast = self._fast_decoder(known) if known is not None else None
                 for (id, _), data in parsed:
+                    # The fast decoder answers ``None`` for anything that is not the plain, well-formed case; the
+                    # strict path then decodes the row and says exactly what is wrong with it.
+                    made = fast(id, data) if fast is not None else None
+                    if made is not None:
+                        records.append(made)
+                        continue
                     try:
                         records.append(self.decode_fields(type_name, id, data))
                     except EncodingError as error:
@@ -924,12 +986,132 @@ class Codec:
                 memo.clear()
         return records, problems
 
+    def _fast_decoder(self, tc: _TypeCodec) -> Callable[[str, Any], Node | None] | None:
+        """The generated decoder of one node type (made on first use), or ``None`` when there is none.
+
+        The generated function takes the id text and the parsed data of a row and returns the record, or ``None``
+        when anything is not the plain, well-formed case (a wrong value, a missing or unknown key, a record the class
+        refuses, the nil id): the caller then runs ``decode_fields``, which raises the precise error. So the function
+        never has to say what is wrong, and it cannot accept what the strict path refuses: a field that needs any
+        real checking (a decimal, a date, an enum, a collection...) is decoded by the very decoder the strict path
+        uses; only the ``str``, ``int`` and ``bool`` checks and the memoised references are written out. The record
+        is built by writing the slots directly when its class has no ``__post_init__`` of its own (the base one
+        only checks the id, which is right here), and by its constructor otherwise.
+
+        Parameters
+        ----------
+        tc : _TypeCodec
+            The compiled codec of a node type of the schema.
+
+        Returns
+        -------
+        Callable[[str, Any], Node | None] | None
+            ``fast(id_text, data)``; ``None`` for a type that cannot be generated for (never today).
+        """
+        if tc.cls in self._fasts:
+            return self._fasts[tc.cls]
+        cls = tc.cls
+        decls = {each.name: each for each in self.schema.fields(cls)}
+        schema_name = self.schema.name_of
+        namespace: dict[str, Any] = {
+            "INTERN": _intern, "KEYS": tc.keys, "cls": cls, "OWN": self._memo_of(cls), "_Bad": _Bad, "NEW": object.__new__,
+        }
+        body: list[str] = []
+        for position, each in enumerate(tc.fields):
+            base, optional = ft.unwrap_optional(decls[each.name].type)
+            key = repr(each.name)
+            namespace[f"D{position}"] = each.dec
+            scalar = {"str": "str", "int": "int", "bool": "bool"}.get(base.kind) if isinstance(base, ft.ScalarType) else None
+            if scalar is not None:
+                guard = f"type(v{position}) is not {scalar}"
+                if optional:
+                    guard = f"v{position} is not None and {guard}"
+                body.append(f"        v{position} = data[{key}]\n        if {guard}: return None")
+            elif isinstance(base, ft.RefType) and not base.is_union and not base.enums:
+                memo = self._memo_of(base.nodes[0])
+                namespace[f"M{position}"] = memo
+                namespace[f"K{position}"] = base.nodes[0]
+                look = f"M{position}.get(r{position}) or INTERN(K{position}, r{position}, M{position})"
+                body.append(f"        r{position} = data[{key}]\n        v{position} = "
+                            + (f"None if r{position} is None else ({look})" if optional else f"({look})"))
+            elif isinstance(base, ft.RefType):
+                kinds = {schema_name(cls): cls for cls in base.nodes}
+                namespace[f"UC{position}"] = kinds
+                namespace[f"UM{position}"] = {name: self._memo_of(cls) for name, cls in kinds.items()}
+                namespace[f"UE{position}"] = {schema_name(cls): {name: cls[name] for name in enum_member_names(cls)}
+                                              for cls in base.enums}
+                namespace[f"UK{position}"] = _KIND_ID
+                namespace[f"UX{position}"] = _ENUM_MEMBER
+                lines = [f"        r{position} = data[{key}]"]
+                if optional:
+                    lines += [f"        if r{position} is None:", f"            v{position} = None",
+                              f"        elif r{position}.keys() == UK{position}:"]
+                else:
+                    lines += [f"        if r{position}.keys() == UK{position}:"]
+                lines += [
+                    f"            n{position} = r{position}['kind']; t{position} = r{position}['id']",
+                    f"            m{position} = UM{position}[n{position}]",
+                    f"            v{position} = m{position}.get(t{position}) or INTERN(UC{position}[n{position}], "
+                    f"t{position}, m{position})",
+                    f"        elif r{position}.keys() == UX{position}:",
+                    f"            v{position} = UE{position}[r{position}['enum']][r{position}['member']]",
+                    "        else:",
+                    "            return None",
+                ]
+                body.append("\n".join(lines))
+            elif isinstance(base, ft.EnumType):
+                namespace[f"E{position}"] = {name: base.enum[name] for name in enum_member_names(base.enum)}
+                body.append(f"        r{position} = data[{key}]\n        v{position} = "
+                            + (f"None if r{position} is None else E{position}[r{position}]" if optional
+                               else f"E{position}[r{position}]"))  # a miss is a KeyError: the strict path words it
+            elif isinstance(base, ft.ScalarType) and base.kind in _FAST_SCALARS:
+                namespace[f"F{position}"] = _FAST_SCALARS[base.kind]
+                body.append(f"        r{position} = data[{key}]\n        v{position} = "
+                            + (f"None if r{position} is None else F{position}(r{position})" if optional
+                               else f"F{position}(r{position})"))
+            else:
+                body.append(f"        v{position} = D{position}(data[{key}])")
+        count = len(tc.fields)
+        slots: dict[str, Any] = {name: getattr(cls, name, None) for name in [*decls, "id"]}
+        direct = (cls.__post_init__ is Node.__post_init__  # type: ignore[attr-defined]
+                  and all(type(slot).__name__ == "member_descriptor" for slot in slots.values())
+                  and all(f.init for f in dataclasses.fields(cls)))
+        if direct:
+            build = ["        made = NEW(cls)"]
+            for position, each in enumerate(tc.fields):
+                namespace[f"S{position}"] = slots[each.name].__set__
+                build.append(f"        S{position}(made, v{position})")
+            namespace["SID"] = slots["id"].__set__
+            build.append("        SID(made, own)\n        return made")
+        elif tc.positional:
+            args = "".join(f"v{position}, " for position in range(count))
+            build = [f"        return cls({args}id=own)"]
+        else:
+            args = ", ".join(f"{each.name}=v{position}" for position, each in enumerate(tc.fields))
+            build = [f"        return cls({args}{', ' if args else ''}id=own)"]
+        source = "\n".join([
+            "def fast(text, data):",
+            "    try:",
+            "        if type(data) is not dict or data.keys() != KEYS: return None",
+            "        own = OWN.get(text)",
+            "        if own is None:",
+            "            own = INTERN(cls, text, OWN)",
+            "        if not own.int: return None",
+            *body, *build,
+            "    except Exception:",
+            "        return None",
+        ])
+        exec(source, namespace)  # noqa: S102 - the source is made from the schema's own field names, nothing else
+        made: Callable[[str, Any], Node | None] = namespace["fast"]
+        self._fasts[cls] = made
+        return made
+
     @staticmethod
     def _parse_all(type_name: str, entries: list[tuple[str, str]],
                    problems: list[DataProblem]) -> list[tuple[tuple[str, str], Any]]:
         """Parse the texts of one type, in one call when they are all sound, else one by one."""
         try:
-            parsed = _LOADS("[" + ",".join(text for _, text in entries) + "]")
+            parsed = _LOADS("[" + ",".join([text for _, text in entries]) + "]")
             if len(parsed) == len(entries):
                 return list(zip(entries, parsed, strict=True))
         except ValueError:

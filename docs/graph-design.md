@@ -714,10 +714,11 @@ No migration step is needed; the tool converts into the final model.
   file with Budgie's application id and a `user_version` up to 7, and would run its SQL migrations on it. The
   new format must therefore use a `user_version` above 7 (`ContainerSpec.version_offset`) or another
   application id. Decide at phase 3.
-- **Loading speed** (phase 2): opening 20k transactions and 16k categorizations takes 0.45 s against today's
-  0.24 s (the phase 3 gate allows 0.29 s). Levers measured but not applied: `UUID.__hash__` (Python code,
-  about 750k calls), decoding ids and records, a lazy index. Decide at phase 3 whether to optimise or relax
-  the gate.
+- **Loading speed** (phase 2, optimised after phase 2 part 2): opening 20k transactions and 16k categorizations
+  took 0.45 s against today's 0.24 s. The owner decided to reduce it, and it is now about 0.27 s (a single open
+  of a file, 0.43 s before), inside the phase 3 gate of 0.288 s. What was done is in "Loading speed, after
+  optimisation" below; every check still runs at load, and tests compare each fast path with the plain path it
+  replaces. Not done, by decision: a lazy index.
 - Static typing of field handles (a mypy plugin) versus handles checked at import.
 - `Ownership` link node (phase 7.3) versus keeping the `owner` override.
 - The UI work for unlimited depth, after which the cap of 3 can go.
@@ -780,6 +781,31 @@ cycle checks as a commit, and builds the maps and index by grouping; a test feed
 and compares the violations. What is left is mostly record construction and id parsing in the decoder
 (about 0.15 s), derived-id verification (about 0.04 s) and `UUID.__hash__` (about 750,000 calls). Gate judgement
 stays with phase 3 on the real path.
+
+### Loading speed, after optimisation (2026-12-21, same machine, same data)
+`Container.open` of the 36,129-row file, one open at a time (the file is read once and the graph is not yet in
+memory, as in the app), median of 9:
+
+| Stage | Before | After |
+|---|---|---|
+| `open` in total | 0.434 s | 0.27 s (0.285 s in `tools/benchmark_graph.py`, which also frees the previous result inside the timing) |
+| read the rows | 0.018 s | 0.018 s |
+| decode the rows | 0.21 s | 0.13 s |
+| `Graph.load` (index and every check) | 0.20 s | 0.118 s |
+| bulk commit, 20k transactions / 16k categorizations / both in one | 0.12 s / 0.20 s / 0.32 s | 0.108 s / 0.170 s / 0.277 s |
+| `validate_data` | about 14 us a record | unchanged |
+
+What gave the gain, from the largest: (1) `Map` built from `zip(...)` pairs and not from a `dict` (one hash of every
+id fewer, and no `dict`; the maps, the all-ids index and the large buckets): 20 ms; (2) a decoder generated for
+each node type from the schema (ids, `str`/`int`/`bool` checks and references written out, memoised ids, the
+slots written directly when the class has no `__post_init__` of its own; any row that is not the plain case is
+decoded by the strict path, which words the error): about 45 ms; (3) `Id` computes its hash once (a slot, read by a
+short `__hash__`) and is made without `UUID.__init__`: 28 ms together; (4) one id object for a record and for the
+references to it (one memo for each kind): fewer comparisons; (5) derived ids are verified as numbers, with no `Id`
+made to be compared, and the reference text of an id is formatted in one step: 15 ms; (6) reference checks run one
+column at a time, with the full per-value check only for what is not the plain case: 7 ms; (7) no wrapper object for
+each put and no collision loop over an empty base: 3 ms. The hash is still about 650,000 calls a load, now cheap.
+
 
 ## 14. Querying
 

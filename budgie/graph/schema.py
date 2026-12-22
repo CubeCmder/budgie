@@ -19,7 +19,9 @@ from budgie.graph import fieldtypes as ft
 from budgie.graph._components import strongly_connected
 from budgie.graph.edges import Edge, EdgeRef, derive_edges
 from budgie.graph.errors import SchemaError
-from budgie.graph.identity import canonical_identity, compile_deriver, derive_id_reference
+from budgie.graph.identity import (
+    canonical_identity, compile_deriver, compile_number_deriver, derive_id_reference,
+)
 from budgie.graph.ids import Id
 from budgie.graph.nodes import (
     FieldDecl, Node, NodeDecl, UniqueKey, ValueDecl, describe_node, describe_value,
@@ -109,6 +111,10 @@ class Schema:
         # One fast id function for each type with an identity, built once (see ``identity.compile_deriver``).
         self._derivers: dict[type, Callable[[Node], Id[Any]]] = {
             cls: compile_deriver(self, cls) for cls, decl in self._decls.items() if decl.identity
+        }
+        # The same, as numbers: ``complete`` compares ids and only makes an ``Id`` when it must give one.
+        self._number_derivers: dict[type, Callable[[Node], int]] = {
+            cls: compile_number_deriver(self, cls) for cls, decl in self._decls.items() if decl.identity
         }
 
     # ---- validation -------------------------------------------------------------------------------
@@ -423,15 +429,18 @@ class Schema:
         ValueError
             When the record already has an id that disagrees with the derived one.
         """
-        decl = self.decl(type(record))
-        if not decl.identity:
+        number_of = self._number_derivers.get(type(record))
+        if number_of is None:
+            self.decl(type(record))  # the clear error for a type that is not registered
             return record
-        derived = self.derive_id(record)
-        if record.id.assigned and record.id != derived:
-            raise ValueError(f"{type(record).__qualname__}: id {record.id} disagrees with the derived id "
+        number = number_of(record)
+        current = record.id
+        if current.int == number:  # the usual case (a record read from a file): nothing is made
+            return record
+        derived = Id.from_int(number, type(record))
+        if current.assigned:
+            raise ValueError(f"{type(record).__qualname__}: id {current} disagrees with the derived id "
                              f"{derived}")
-        if record.id == derived:
-            return record
         copier = self._copiers.get(type(record))
         return copier(record, derived) if copier is not None else dataclasses.replace(record, id=derived)
 

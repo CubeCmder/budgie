@@ -24,7 +24,7 @@ from immutables import Map
 
 from budgie.graph import _checks, _queries
 from budgie.graph._plans import Plans, plans_of
-from budgie.graph.bulk import build_index
+from budgie.graph.bulk import build_index, build_maps
 from budgie.graph.delete import DeletePlan, plan_deletes
 from budgie.graph.delta import Delta, delta_from_pairs
 from budgie.graph.edges import Edge, EdgeRef
@@ -104,15 +104,14 @@ class Graph:
         base = cls.empty(schema)
         plans = base._plans
         found: list[Violation] = []
-        puts, _ = _resolve(base, [_Put(record) for record in records], found)
+        puts, _ = _resolve(base, records, found)
         if found:
             raise CommitRejected(_ordered(found))
         by_type: dict[type, list[Node]] = {each: [] for each in schema.types}
         for record in puts.values():
             by_type[type(record)].append(record)
-        graph = cls(schema, {each: Map({record.id: record for record in found_records})
-                             for each, found_records in by_type.items()},
-                    build_index(plans, by_type))
+        maps, id_lists = build_maps(by_type)
+        graph = cls(schema, maps, build_index(plans, by_type, id_lists))
         loaded = [record for each in by_type.values() for record in each]
         _checks.check_references(graph, loaded, plans, found)
         _checks.check_constraints(graph, loaded, plans, found)
@@ -655,9 +654,12 @@ class _Builder:
         return Graph(self.base.schema, maps, self._index.finish())
 
 
-def _resolve(base: Graph, ops: list[_Put | _Delete], found: list[Violation]
+def _resolve(base: Graph, ops: Iterable[_Put | _Delete | Node], found: list[Violation]
              ) -> tuple[dict[UUID, Node], dict[UUID, type]]:
     """Turn the operations into the records to put (ids completed) and the ids to delete.
+
+    An operation may be a bare record, which is a put (a load has nothing else, and a wrapper made for each of
+    tens of thousands of records would only be thrown away).
 
     Problems that stop a record from being placed are appended to ``found``: an unregistered type, a wrong
     derived id, one id in two types, two different puts of one id, one id both put and deleted.
@@ -666,8 +668,8 @@ def _resolve(base: Graph, ops: list[_Put | _Delete], found: list[Violation]
     puts: dict[UUID, Node] = {}
     deletes: dict[UUID, type] = {}
     for op in ops:
-        if isinstance(op, _Put):
-            record = op.record
+        if not isinstance(op, _Delete):
+            record = op.record if isinstance(op, _Put) else op
             cls = type(record)
             plan = plans.by_type.get(cls)
             if plan is None:
@@ -680,10 +682,10 @@ def _resolve(base: Graph, ops: list[_Put | _Delete], found: list[Violation]
                 except ValueError as error:
                     found.append(Violation("identity", cls, record.id, None, None, str(error)))
                     continue
-            earlier = puts.get(record.id)
-            if earlier is None:
-                puts[record.id] = record
-            elif type(earlier) is not cls:
+            earlier = puts.setdefault(record.id, record)  # one hash for the lookup and the store
+            if earlier is record:
+                continue
+            if type(earlier) is not cls:
                 found.append(Violation("id_collision", cls, record.id, None, type(earlier),
                                        f"id {record.id} is put as both {type(earlier).__qualname__} and "
                                        f"{cls.__qualname__}"))
@@ -698,12 +700,15 @@ def _resolve(base: Graph, ops: list[_Put | _Delete], found: list[Violation]
                                        f"type of this schema"))
                 continue
             deletes[op.id] = op.node_type
-    for id, record in puts.items():
-        stored = base.index.kind_of(id)
+    # An empty base (a load) has nothing for an id to collide with, and a transaction that deletes nothing has
+    # nothing to conflict with: both loops over every put are skipped then.
+    check_stored = bool(base.index.ids)
+    for id, record in puts.items() if (check_stored or deletes) else ():
+        stored = base.index.kind_of(id) if check_stored else None
         if stored is not None and stored is not type(record):
             found.append(Violation("id_collision", type(record), id, None, stored,
                                    f"id {id} already names a {stored.__qualname__}"))
-        if id in deletes:
+        if deletes and id in deletes:
             found.append(Violation("conflicting_ops", type(record), id, None, None,
                                    f"{type(record).__qualname__} {id} is both put and deleted in one "
                                    f"transaction"))

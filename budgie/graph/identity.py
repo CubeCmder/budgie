@@ -173,15 +173,37 @@ def _reference_encoder(schema: Schema, base: ft.RefType) -> _Encoder:
     def encode(value: Any) -> str | None:
         if value is None:
             return "null"
+        if isinstance(value, Id):  # the usual case: the id says what it refers to
+            head = node_heads.get(value.kind)
+            if head is None:
+                return None
+            h = f"{value.int:032x}"  # ``uuid_text`` written out: this runs once per record of a load
+            return f'{head}{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"]'
         if isinstance(value, UUID):
-            head = node_heads.get(value.kind) if isinstance(value, Id) else plain_head
-            return None if head is None else f'{head}{value}"]'
+            return None if plain_head is None else f'{plain_head}{uuid_text(value.int)}"]'
         if isinstance(value, Enum):
             head = enum_heads.get(type(value))
             return None if head is None else head + encode_basestring(value.name) + "]"
         return None
 
     return encode
+
+
+def uuid_text(number: int) -> str:
+    """The canonical text of a UUID number: what ``str(UUID(int=number))`` gives, one call shorter.
+
+    Parameters
+    ----------
+    number : int
+        The identifier as an integer, ``0 <= number < 2**128``.
+
+    Returns
+    -------
+    str
+        Lower case, hyphenated (8-4-4-4-12).
+    """
+    h = f"{number:032x}"
+    return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
 
 
 def compile_deriver(schema: Schema, cls: type[Node]) -> Callable[[Node], Id[Any]]:
@@ -200,6 +222,33 @@ def compile_deriver(schema: Schema, cls: type[Node]) -> Callable[[Node], Id[Any]
         A function from a record of ``cls`` to the same ``Id`` that ``derive_id_reference`` gives, raising
         the same ``ValueError`` for a record that is not well formed.
     """
+    number_of = compile_number_deriver(schema, cls)
+
+    def derive(record: Node) -> Id[Any]:
+        return Id.from_int(number_of(record), cls)
+
+    return derive
+
+
+def compile_number_deriver(schema: Schema, cls: type[Node]) -> Callable[[Node], int]:
+    """Build the fast function that derives the id of a record as a number, without making an ``Id``.
+
+    Checking the id of a record that was read from a file only needs to compare numbers, and an ``Id`` made to be
+    compared and thrown away is most of the cost of the check. ``compile_deriver`` is this function plus the ``Id``.
+
+    Parameters
+    ----------
+    schema : Schema
+        The schema that holds the namespaces; the type's identity fields and their types are read from it.
+    cls : type[Node]
+        A registered node type that declares ``identity=``.
+
+    Returns
+    -------
+    Callable[[Node], int]
+        A function from a record of ``cls`` to the 128-bit number of the id ``derive_id_reference`` gives,
+        raising the same ``ValueError`` for a record that is not well formed.
+    """
     decl = schema.decl(cls)
     names = decl.identity
     encoders: list[_Encoder] = []
@@ -214,20 +263,36 @@ def compile_deriver(schema: Schema, cls: type[Node]) -> Callable[[Node], Id[Any]
     pairs = tuple(zip(names, encoders))
     namespace = schema.namespace_of(cls).bytes  # what uuid5 puts in front of the name
 
-    def derive(record: Node) -> Id[Any]:
+    if len(pairs) == 1:
+        (only_name, only_encode), = pairs
+
+        def derive_one(record: Node) -> int:
+            # One identity field (a link node): no list and no join.
+            text = only_encode(getattr(record, only_name))
+            if text is None:
+                return derive_id_reference(schema, record).int
+            try:
+                data = f"[{text}]".encode("utf-8")
+            except UnicodeEncodeError:  # a lone surrogate: the reference raises the clear error
+                return derive_id_reference(schema, record).int
+            number = int.from_bytes(sha1(namespace + data).digest()[:16])
+            return (number & _KEEP_VARIANT_VERSION) | _VARIANT_RFC_4122 | _VERSION_5
+
+        return derive_one
+
+    def derive(record: Node) -> int:
         texts: list[str] = []
         for name, encode in pairs:
             text = encode(getattr(record, name))
             if text is None:
-                return derive_id_reference(schema, record)
+                return derive_id_reference(schema, record).int
             texts.append(text)
         try:
             data = ",".join(texts).join("[]").encode("utf-8")
         except UnicodeEncodeError:  # a lone surrogate: the reference raises the clear error
-            return derive_id_reference(schema, record)
+            return derive_id_reference(schema, record).int
         # uuid5 is exactly this: SHA-1 of namespace and name, 16 bytes, version 5.
         number = int.from_bytes(sha1(namespace + data).digest()[:16])
-        number = (number & _KEEP_VARIANT_VERSION) | _VARIANT_RFC_4122 | _VERSION_5
-        return Id.from_int(number, cls)
+        return (number & _KEEP_VARIANT_VERSION) | _VARIANT_RFC_4122 | _VERSION_5
 
     return derive
