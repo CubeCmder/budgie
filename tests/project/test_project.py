@@ -1,4 +1,4 @@
-"""The project file: a ledger state in SQLite, saved incrementally, versioned and migratable."""
+"""The project file: a ledger state in a kernel container, saved incrementally, with its own signature and a draft format."""
 import json
 import sqlite3
 import tempfile
@@ -12,9 +12,12 @@ from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
+from budgie.graph.container import ContainerSpec
+from budgie.interchange.exporter import ExportSelection, export_project
+from budgie.matching.categorizer import categorize
 from budgie.project import AutoSave, ProjectError, ProjectFile, SaveResult, SCHEMA_VERSION
-from budgie.project import migrations, specs
-from budgie.project.tables import TABLES
+from budgie.project.format import APPLICATION_ID, LEGACY_APPLICATION_ID, SPEC, UI_TABLES
+
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.goals import GoalRecord, GoalUnit
@@ -40,7 +43,7 @@ def rich_state() -> LedgerState:
     """A state that uses every kind of field and value the file has to keep."""
     pat, sam = PersonRecord(uuid4(), "Pat", "#112233"), PersonRecord(uuid4(), "Sam", "#abcdef")
     main = AccountRecord(uuid4(), "Main", AccountType.CHECKING, "RBC", "1234", "everyday", True, pat.id)
-    card = AccountRecord(uuid4(), "Visa", AccountType.CREDIT_CARD, "", "", "", False, None)
+    card = AccountRecord(uuid4(), "Visa", AccountType.CREDIT_CARD, "", "", "", False, None, SignConvention.NegativeIsExpense)
     expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
     food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, expense.id, "Eating")
     groceries = CategoryRecord(uuid4(), "Groceries", CategoryLevel.Three, food.id, "Café & épicerie")
@@ -73,15 +76,23 @@ def rich_state() -> LedgerState:
     })
 
 
+
+
 class ProjectCase(TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name) / "ledger.budgie"
 
-    def rows(self, table: str) -> list[tuple]:
+    def rows(self, type_name: str) -> list[tuple]:
+        """``(id, fields)`` of the records of one type, as stored."""
         with closing(sqlite3.connect(self.path)) as connection:
-            return connection.execute(f"SELECT * FROM {table}").fetchall()
+            return connection.execute("SELECT id, fields FROM nodes WHERE type = ? ORDER BY id", (type_name,)).fetchall()
+
+    def every_row(self) -> list[tuple]:
+        """Every stored record, as ``(type, id, fields)``."""
+        with closing(sqlite3.connect(self.path)) as connection:
+            return connection.execute("SELECT type, id, fields FROM nodes ORDER BY type, id").fetchall()
 
     def sql(self, statement: str, *parameters) -> None:
         with closing(sqlite3.connect(self.path)) as connection:
@@ -90,6 +101,10 @@ class ProjectCase(TestCase):
 
     def reopen(self) -> LedgerState:
         return ProjectFile.open(self.path)[1]
+
+    def names(self) -> list[str]:
+        """What is in the folder of the project: a refusal must leave no backup, journal or side file."""
+        return sorted(p.name for p in self.path.parent.iterdir())
 
 
 class TestRoundTrip(ProjectCase):
@@ -122,7 +137,8 @@ class TestRoundTrip(ProjectCase):
 
     def test_dates_are_stored_as_sortable_utc_text(self):
         ProjectFile.create(self.path, rich_state())
-        stored = [row[2] for row in self.rows("transactions")]
+        stored = [json.loads(fields)["date"] for _, fields in self.rows("transaction")]
+        self.assertEqual(3, len(stored))
         self.assertTrue(all(text.endswith("+00:00") for text in stored))
 
     def test_unicode_and_empty_text(self):
@@ -148,6 +164,7 @@ class TestRoundTrip(ProjectCase):
         self.assertEqual(state.rules, loaded.rules)
         detached = [r for r in loaded.rules.values() if r.category_id not in loaded.categories]
         self.assertEqual(1, len(detached))
+        self.assertIsNone(detached[0].category_id)           # detached is None, never a stand-in id
 
     def test_floats_booleans_and_enums(self):
         state = rich_state()
@@ -172,6 +189,114 @@ class TestRoundTrip(ProjectCase):
         self.assertIs(state, project.saved_state)
         self.assertFalse(project.is_dirty(state))
 
+    def test_a_sign_convention_survives_a_round_trip_and_none_stays_none(self):
+        explicit = AccountRecord(uuid4(), "A", AccountType.CHECKING, sign_convention=SignConvention.PositiveIsExpense)
+        implicit = AccountRecord(uuid4(), "B", AccountType.CHECKING)
+        ProjectFile.create(self.path, LedgerState().with_accounts([explicit, implicit]))
+        loaded = self.reopen()
+        self.assertEqual(SignConvention.PositiveIsExpense, loaded.accounts[explicit.id].sign_convention)
+        self.assertIsNone(loaded.accounts[implicit.id].sign_convention)
+
+    def test_every_record_type_with_every_optional_field_set_and_empty(self):
+        """The rich ledger holds each optional field both ways; check that it really does, so the round trip means it."""
+        state = rich_state()
+        self.assertEqual({None, "T-1"}, {t.transfer_id for t in state.transactions.values()})
+        self.assertEqual({None, "BANK-1"}, {t.external_id for t in state.transactions.values()})
+        self.assertEqual({None, "DÉPÔT"}, {z.matched_pattern for z in state.categorizations.values()})
+        self.assertEqual(2, len({z.matched_rule_id is None for z in state.categorizations.values()}))
+        self.assertEqual(2, len({a.owner_id is None for a in state.accounts.values()}))
+        self.assertEqual(2, len({a.sign_convention is None for a in state.accounts.values()}))
+        self.assertEqual(2, len({c.parent_id is None for c in state.categories.values()}))
+        self.assertEqual(2, len({r.category_id is None for r in state.rules.values()}))
+        self.assertEqual(2, len({g.color is None for g in state.groups.values()}))
+        self.assertEqual({None, GoalUnit.MONTH, GoalUnit.YEAR, GoalUnit.QUARTER}, {g.per for g in state.goals.values()})
+        self.assertEqual(2, len({g.category_id is None for g in state.goals.values()}))
+        self.assertEqual({MembershipSource.MANUAL, MembershipSource.RULE}, {m.source for m in state.memberships.values()})
+
+
+def samples_state() -> LedgerState:
+    """The scrambled ``samples/`` imported as the app imports them, then categorized (a real, varied ledger)."""
+    from budgie.interchange import Import
+    from budgie.interchange.formats.csv_format import CsvFormat
+    from budgie.interchange.formats.json_format import JsonCategoryFormat
+    from budgie.interchange.subjects.categories import CategorySubject
+    from budgie.interchange.subjects.transactions import TransactionSubject
+    from budgie.readers.parsed import ColumnMapping
+    import dataclasses
+
+    folder = Path(__file__).resolve().parents[2] / "samples"
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    state = LedgerState()
+    state = Import(CategorySubject(), JsonCategoryFormat()).prepare(state, folder / manifest["categories"]).verdict()(state)
+    people = {p["name"]: PersonRecord(uuid4(), p["name"], p["color"]) for p in manifest["people"]}
+    state = state.with_persons(people.values())
+    for entry in manifest["accounts"]:
+        convention = SignConvention[entry["sign"]] if entry["sign"] else None
+        account = AccountRecord(uuid4(), entry["name"], AccountType[entry["type"]], institution=entry["institution"],
+                                owner_id=people[entry["person"]].id, sign_convention=convention)
+        state = state.with_accounts([account])
+        skip = [s.upper() for s in entry["skip"]]
+        csv_format = CsvFormat(ColumnMapping(**entry["columns"]))
+        batch = csv_format.read(folder / entry["file"])
+        keep = [i for i, row in enumerate(batch.items) if not any(s in row.description.upper() for s in skip)]
+        batch = dataclasses.replace(batch, items=tuple(batch.items[i] for i in keep),
+                                    origins=tuple(batch.origins[i] for i in keep))
+        state = Import(TransactionSubject(account.id), csv_format).prepare_batch(state, batch).verdict()(state)
+    return categorize(state)(state)
+
+
+class TestRoundTripOfRealisticData(ProjectCase):
+    def test_the_imported_samples_come_back_equal(self):
+        state = samples_state()
+        self.assertGreater(len(state.transactions), 100)
+        self.assertGreater(len(state.categorizations), 50)
+        ProjectFile.create(self.path, state)
+        loaded = self.reopen()
+        self.assertEqual(contents(state), contents(loaded))
+        loaded.verify_index()
+
+    def test_every_rule_spec_and_limit_survives_the_file(self):
+        groceries = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
+        specs_ = TestSpecsEveryKind.specs
+        limits = TestSpecsEveryKind.limits
+        rules = [RuleRecord(uuid4(), groceries.id, spec, 55.5, 7, bool(i % 2), limit)
+                 for i, (spec, limit) in enumerate((s, l) for s in specs_ for l in limits)]
+        state = LedgerState().with_categories([groceries]).with_rules(rules)
+        ProjectFile.create(self.path, state)
+        loaded = self.reopen()
+        self.assertEqual(len(specs_) * len(limits), len(loaded.rules))
+        self.assertEqual(dict(state.rules), dict(loaded.rules))
+
+    def test_a_rule_with_limits_survives_a_reopen_exactly(self):
+        state = rich_state()
+        ProjectFile.create(self.path, state)
+        limited = next(r for r in state.rules.values() if r.constraints)
+        loaded = self.reopen().rules[limited.id]
+        self.assertEqual(limited, loaded)
+        self.assertEqual(Decimal("100.50"), loaded.constraints[0].maximum)
+
+    def test_removing_the_limits_of_a_rule_is_saved(self):
+        state = rich_state()
+        project = ProjectFile.create(self.path, state)
+        limited = next(r for r in state.rules.values() if r.constraints)
+        project.save(state.with_rules([replace(limited, constraints=())]))
+        self.assertEqual((), self.reopen().rules[limited.id].constraints)
+
+
+class TestSpecsEveryKind:
+    """The specs and limits that the round trip of the rules uses (every kind, nested)."""
+
+    specs = [
+        RegexSpec("x"), RegexSpec("x", MatchField.MERCHANT), KeywordSpec("k"), KeywordSpec("k", 12.5),
+        AllOf((RegexSpec("a"), KeywordSpec("b"))), AnyOf((RegexSpec("a"),)), Not(RegexSpec("a")), AllOf(()),
+        AllOf((Not(AnyOf((KeywordSpec("deep"), AllOf((RegexSpec("deeper"),))))), RegexSpec("é"))),
+    ]
+    limits = (
+        (), (AmountConstraint(Decimal("788.42"), Decimal("788.42")),),
+        (AmountConstraint(maximum=Decimal("0.10"), direction=Direction.INCOME), DateConstraint(weekdays=frozenset({6}))),
+        (DateConstraint(days_of_month=frozenset({31}), start=date(2026, 1, 1)), DateConstraint(end=date(2026, 2, 28))),
+    )
+
 
 class TestIncrementalSave(ProjectCase):
     def setUp(self) -> None:
@@ -185,18 +310,41 @@ class TestIncrementalSave(ProjectCase):
         return state.with_transactions([t]), t
 
     def test_saving_an_unchanged_state_writes_and_opens_nothing(self):
-        with patch("budgie.project.file._connect", side_effect=AssertionError("the file must not be opened")):
+        with patch("budgie.graph.container.connect", side_effect=AssertionError("the file must not be opened")):
             self.assertEqual(SaveResult(), self.project.save(self.state))
 
+    def test_a_state_with_the_same_records_writes_nothing_and_keeps_the_revision(self):
+        again = self.state.with_transactions([next(iter(self.state.transactions.values()))])
+        self.assertIs(self.state, again)      # a no-op change is the same state; a rebuilt one is tested next
+        rebuilt = LedgerState.load([record for store in (
+            self.state.persons, self.state.accounts, self.state.transactions, self.state.categories,
+            self.state.categorizations, self.state.rules, self.state.groups, self.state.memberships, self.state.goals)
+            for record in store.values()])
+        self.assertIsNot(self.state, rebuilt)
+        with patch("budgie.graph.container.connect", side_effect=AssertionError("the file must not be opened")):
+            self.assertEqual(SaveResult(), self.project.save(rebuilt))
+        self.assertEqual(0, ProjectFile.info(self.path).revision)
+        self.assertFalse(self.project.is_dirty(rebuilt))
+
     def test_only_the_changed_rows_are_written(self):
+        before = self.every_row()
         after, new = self.added_transaction(self.state)
-        with patch("budgie.project.file._write", wraps=__import__("budgie.project.file", fromlist=["_write"])._write) as spy:
-            result = self.project.save(after)
-        changes = spy.call_args.args[1]
-        self.assertEqual({new.id}, set(changes.transactions.added))
-        self.assertEqual((0, 0), (len(changes.persons.added), len(changes.accounts.added)))
+        result = self.project.save(after)
         self.assertEqual(SaveResult(inserted=1), result)
+        rows = self.every_row()
+        self.assertEqual(set(before), set(rows) - {row for row in rows if row[1] == str(new.id)})   # every other row is as it was
+        self.assertEqual(len(before) + 1, len(rows))
         self.assertEqual(contents(after), contents(self.reopen()))
+
+    def test_one_edit_writes_one_row(self):
+        target = next(t for t in self.state.transactions.values() if t.description == "BIG")
+        before = self.every_row()
+        result = self.project.save(self.state.with_transactions([replace(target, notes="edited")]))
+        self.assertEqual(SaveResult(updated=1), result)
+        changed = set(self.every_row()) ^ set(before)
+        self.assertEqual({str(target.id)}, {row[1] for row in changed})
+        self.assertEqual(2, len(changed))                     # the old text and the new text of the one row
+        self.assertEqual(1, ProjectFile.info(self.path).revision)
 
     def test_insert_update_and_delete_are_counted_separately(self):
         t = next(iter(self.state.transactions.values()))
@@ -213,7 +361,7 @@ class TestIncrementalSave(ProjectCase):
         result = self.project.save(after)
         self.assertEqual(1 + 2 + 2 + 2, result.deleted)   # the account, its two transactions, their two categorizations, their two memberships
         self.assertEqual(contents(after), contents(self.reopen()))
-        self.assertEqual(1, len(self.rows("accounts")))
+        self.assertEqual(1, len(self.rows("account")))
 
     def test_a_change_to_a_categorization_is_one_updated_row(self):
         key = next(k for k, z in self.state.categorizations.items() if z.matched_rule_id is not None)   # the rule-made one
@@ -274,14 +422,12 @@ class TestSafety(ProjectCase):
         pat = next(iter(self.state.persons.values()))
         main = next(a for a in self.state.accounts.values() if a.name == "Main")
         after = self.state.with_persons([replace(pat, name="CHANGED")]).with_accounts([replace(main, name="CHANGED")])
-
-        def explode(key, record):
-            raise RuntimeError("disk on fire")
-
-        broken = tuple(replace(t, encode=explode) if t.name == "accounts" else t for t in TABLES)
-        with patch("budgie.project.file.TABLES", broken):
+        before = self.every_row()
+        # The revision is the last thing a save writes: the rows of both records are in the transaction by then.
+        with patch("budgie.graph.container._set_meta", side_effect=RuntimeError("disk on fire")):
             with self.assertRaises(RuntimeError):
-                self.project.save(after)               # persons were written before accounts failed
+                self.project.save(after)
+        self.assertEqual(before, self.every_row())
         self.assertEqual(contents(self.state), contents(self.reopen()))
         self.assertIs(self.state, self.project.saved_state)
         self.assertEqual(0, ProjectFile.info(self.path).revision)
@@ -289,9 +435,10 @@ class TestSafety(ProjectCase):
     def test_after_a_failed_save_the_next_one_works(self):
         pat = next(iter(self.state.persons.values()))
         after = self.state.with_persons([replace(pat, name="X")])
-        with patch("budgie.project.file._write", side_effect=sqlite3.OperationalError("database is locked")):
-            with self.assertRaises(ProjectError):
+        with patch("budgie.graph.container._set_meta", side_effect=sqlite3.OperationalError("database is locked")):
+            with self.assertRaises(ProjectError) as context:
                 self.project.save(after)
+        self.assertIn("locked", str(context.exception))
         self.assertEqual(SaveResult(updated=1), self.project.save(after))
         self.assertEqual(contents(after), contents(self.reopen()))
 
@@ -304,7 +451,9 @@ class TestSafety(ProjectCase):
         with self.assertRaises(ProjectError) as context:
             self.project.save(mine)
         self.assertIn("changed by something else", str(context.exception))
+        self.assertIn("nothing was saved", str(context.exception))
         self.assertEqual("THEIRS", self.reopen().persons[pat.id].name)
+        self.assertIs(self.state, self.project.saved_state)
 
     def test_create_refuses_to_replace_a_file(self):
         with self.assertRaises(ProjectError):
@@ -321,13 +470,22 @@ class TestSafety(ProjectCase):
 
     def test_a_failed_create_leaves_nothing_behind(self):
         target = Path(self.directory.name) / "new.budgie"
-        with patch("budgie.project.file._write", side_effect=RuntimeError("boom")):
+
+        def two_rows_then_fail(graph):
+            yield "person", str(uuid4()), '{"color":"#000000","name":"A"}'
+            raise RuntimeError("boom")
+
+        with patch("budgie.graph.container._rows", two_rows_then_fail):
             with self.assertRaises(RuntimeError):
                 ProjectFile.create(target, self.state)
         self.assertEqual([], [p.name for p in Path(self.directory.name).iterdir() if p.name.startswith("new")])
 
     def test_a_failed_overwrite_keeps_the_old_project(self):
-        with patch("budgie.project.file._write", side_effect=RuntimeError("boom")):
+        def one_row_then_fail(graph):
+            yield "person", str(uuid4()), '{"color":"#000000","name":"A"}'
+            raise RuntimeError("boom")
+
+        with patch("budgie.graph.container._rows", one_row_then_fail):
             with self.assertRaises(RuntimeError):
                 ProjectFile.create(self.path, LedgerState(), overwrite=True)
         self.assertEqual(contents(self.state), contents(self.reopen()))
@@ -337,6 +495,30 @@ class TestSafety(ProjectCase):
         copy = self.project.save_as(other, self.state)
         self.assertEqual(other, copy.path)
         self.assertEqual(contents(self.state), contents(ProjectFile.open(other)[1]))
+        self.assertEqual(contents(self.state), contents(self.reopen()))
+        self.assertEqual(self.path, self.project.path)
+
+    def test_save_as_writes_from_memory_not_from_the_file(self):
+        pat = next(iter(self.state.persons.values()))
+        changed = self.state.with_persons([replace(pat, name="NOT SAVED YET")])
+        copy = self.project.save_as(Path(self.directory.name) / "copy.budgie", changed)
+        self.assertIs(changed, copy.saved_state)
+        self.assertEqual("NOT SAVED YET", ProjectFile.open(copy.path)[1].persons[pat.id].name)
+        self.assertEqual(pat.name, self.reopen().persons[pat.id].name)
+
+    def test_save_as_works_when_this_file_is_gone(self):
+        self.path.unlink()
+        copy = self.project.save_as(Path(self.directory.name) / "copy.budgie", self.state)
+        self.assertEqual(contents(self.state), contents(ProjectFile.open(copy.path)[1]))
+
+    def test_save_as_refuses_an_existing_file_and_this_file(self):
+        other = Path(self.directory.name) / "copy.budgie"
+        other.write_bytes(b"mine")
+        with self.assertRaises(ProjectError):
+            self.project.save_as(other, self.state)
+        self.assertEqual(b"mine", other.read_bytes())
+        with self.assertRaises(ProjectError):
+            self.project.save_as(self.path, self.state, overwrite=True)
         self.assertEqual(contents(self.state), contents(self.reopen()))
 
     def test_backup_copies_what_is_on_disk(self):
@@ -359,400 +541,271 @@ class TestRefusingBadFiles(ProjectCase):
 
     def test_a_file_that_is_not_a_database(self):
         self.path.write_text("this is not sqlite", encoding="utf-8")
-        with self.assertRaises(ProjectError):
-            ProjectFile.open(self.path)
+        for attempt in (ProjectFile.open, ProjectFile.info):
+            with self.assertRaises(ProjectError):
+                attempt(self.path)
+        self.assertEqual("this is not sqlite", self.path.read_text(encoding="utf-8"))
 
     def test_a_database_that_is_not_a_budgie_project(self):
         with closing(sqlite3.connect(self.path)) as connection:
             connection.execute("CREATE TABLE other (x)")
             connection.commit()
-        with self.assertRaises(ProjectError) as context:
-            ProjectFile.open(self.path)
-        self.assertIn("not a Budgie project", str(context.exception))
+        original = self.path.read_bytes()
+        for attempt in (ProjectFile.open, ProjectFile.info):
+            with self.assertRaises(ProjectError) as context:
+                attempt(self.path)
+            self.assertIn("not a Budgie project", str(context.exception))
+        self.assertEqual(original, self.path.read_bytes())
+        self.assertEqual([self.path.name], self.names())
 
     def test_a_project_from_a_newer_program(self):
+        from budgie.graph.container import Container
+        Container.create(self.path, ContainerSpec(APPLICATION_ID, SPEC.schema, SCHEMA_VERSION + 1))
+        for attempt in (ProjectFile.open, ProjectFile.info):
+            with self.assertRaises(ProjectError) as context:
+                attempt(self.path)
+            self.assertIn("newer version", str(context.exception))
+
+    def test_a_file_with_a_damaged_header(self):
         ProjectFile.create(self.path, rich_state())
-        self.sql(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+        self.sql("DELETE FROM graph_meta WHERE key = 'manifest_hash'")
         with self.assertRaises(ProjectError) as context:
             ProjectFile.open(self.path)
-        self.assertIn("newer version", str(context.exception))
-        with self.assertRaises(ProjectError):
-            ProjectFile.info(self.path)
+        self.assertIn("damaged project header", str(context.exception))
 
-    def test_a_row_that_cannot_be_a_record(self):
+    def test_a_file_that_cannot_be_read_to_the_end_is_damaged(self):
+        ProjectFile.create(self.path, samples_state())
+        data = bytearray(self.path.read_bytes())
+        for offset in range(len(data) // 2, len(data) // 2 + 4096):    # trash the middle of the file
+            data[offset] = 0xFF
+        self.path.write_bytes(bytes(data))
+        with self.assertRaises(ProjectError):
+            ProjectFile.open(self.path)
+
+    def test_a_row_that_cannot_be_a_record_is_refused_and_named(self):
         ProjectFile.create(self.path, rich_state())
         cases = {
-            "accounts": "UPDATE accounts SET type = 'spaceship'",
-            "transactions": "UPDATE transactions SET date = 'yesterday'",
-            "transactions ": "UPDATE transactions SET amount = 'lots'",
-            "rules": "UPDATE rules SET spec = '{not json'",
-            "rules ": "UPDATE rules SET spec = '{\"kind\": \"telepathy\"}'",
-            "categories": "UPDATE categories SET level = 9",
+            "account": "UPDATE nodes SET fields = json_set(fields, '$.type', 'SPACESHIP') WHERE type = 'account'",
+            "transaction": "UPDATE nodes SET fields = json_set(fields, '$.date', 'yesterday') WHERE type = 'transaction'",
+            "transaction ": "UPDATE nodes SET fields = json_set(fields, '$.amount', 'lots') WHERE type = 'transaction'",
+            "rule": "UPDATE nodes SET fields = '{not json' WHERE type = 'rule'",
+            "rule ": "UPDATE nodes SET fields = json_set(fields, '$.spec.type', 'telepathy') WHERE type = 'rule'",
+            "category": "UPDATE nodes SET fields = json_set(fields, '$.level', 'Nine') WHERE type = 'category'",
+            "goal": "UPDATE nodes SET fields = json_set(fields, '$.amount', '-5') WHERE type = 'goal'",
+            "person": "UPDATE nodes SET fields = json_set(fields, '$.surprise', 1) WHERE type = 'person'",
+            # a goal that is on neither a category nor a group: its own check refuses it, as it does when it is built
+            "goal ": "UPDATE nodes SET fields = json_set(fields, '$.category_id', NULL, '$.group_id', NULL) WHERE type = 'goal'",
         }
         original = self.path.read_bytes()
         for label, statement in cases.items():
             with self.subTest(label.strip(), statement=statement):
                 self.path.write_bytes(original)
                 self.sql(statement)
+                victims = {row[0] for row in self.rows(label.strip())}
                 with self.assertRaises(ProjectError) as context:
                     ProjectFile.open(self.path)
-                self.assertIn(label.strip(), str(context.exception))
+                message = str(context.exception)
+                self.assertIn(label.strip(), message)                       # the type
+                self.assertTrue(any(id_ in message for id_ in victims), message)   # and at least one record, by id
+
+    def test_damage_that_reading_the_records_does_not_meet_is_found_too(self):
+        project = ProjectFile.create(self.path)
+        for number in range(40):
+            project.save_filter(f"filter {number}", "FILLER " * 100)
+        content = bytearray(self.path.read_bytes())
+        size = int.from_bytes(content[16:18], "big")
+        page = content.index(b"FILLER", size) // size      # a page of the interface's table: no record is on it
+        content[page * size:page * size + 8] = b"\xff" * 8
+        self.path.write_bytes(content)
+        with self.assertRaises(ProjectError) as context:
+            ProjectFile.open(self.path)
+        self.assertIn("damaged", str(context.exception))
+
+    def test_a_damaged_row_names_its_type_id_and_field(self):
+        state = rich_state()
+        ProjectFile.create(self.path, state)
+        target = next(t for t in state.transactions.values() if t.description == "BIG")
+        self.sql("UPDATE nodes SET fields = json_set(fields, '$.amount', 'lots') WHERE type = 'transaction' AND id = ?",
+                 str(target.id))
+        with self.assertRaises(ProjectError) as context:
+            ProjectFile.open(self.path)
+        message = str(context.exception)
+        for part in ("transaction", str(target.id), "amount"):
+            self.assertIn(part, message)
 
     def test_a_date_without_a_zone_is_refused_not_guessed(self):
         ProjectFile.create(self.path, rich_state())
-        self.sql("UPDATE transactions SET date = '2025-03-04T00:00:00'")
+        self.sql("UPDATE nodes SET fields = json_set(fields, '$.date', '2025-03-04T00:00:00') WHERE type = 'transaction'")
         with self.assertRaises(ProjectError) as context:
             ProjectFile.open(self.path)
-        self.assertIn("timezone-aware", str(context.exception))
+        self.assertIn("no time zone", str(context.exception))
 
     def test_data_that_breaks_a_reference_is_refused_whole(self):
         ProjectFile.create(self.path, rich_state())
-        self.sql("UPDATE transactions SET account_id = ?", str(uuid4()))
+        self.sql("UPDATE nodes SET fields = json_set(fields, '$.account_id', ?) WHERE type = 'transaction'", str(uuid4()))
         with self.assertRaises(ProjectError) as context:
             ProjectFile.open(self.path)
-        self.assertIn("inconsistent", str(context.exception))
-        self.assertIn("unknown accounts", str(context.exception))
+        self.assertIn("refused", str(context.exception))
+        self.assertIn("account", str(context.exception))
 
     def test_a_categorization_citing_a_missing_rule_is_refused(self):
         ProjectFile.create(self.path, rich_state())
-        self.sql("DELETE FROM rules")
+        self.sql("DELETE FROM nodes WHERE type = 'rule'")
         with self.assertRaises(ProjectError) as context:
             ProjectFile.open(self.path)
-        self.assertIn("unknown rules", str(context.exception))
+        self.assertIn("rule", str(context.exception))
 
-    def test_extra_tables_and_columns_from_other_tools_are_ignored(self):
+    def test_a_membership_row_with_a_wrong_id_is_refused(self):
+        ProjectFile.create(self.path, rich_state())
+        self.sql("UPDATE nodes SET id = ? WHERE type = 'membership' AND id = (SELECT MIN(id) FROM nodes WHERE type = 'membership')",
+                 str(uuid4()))
+        with self.assertRaises(ProjectError) as context:
+            ProjectFile.open(self.path)
+        self.assertIn("MembershipRecord", str(context.exception))
+        self.assertIn("derived id", str(context.exception))
+
+    def test_a_refusal_leaves_the_file_as_it_was(self):
+        ProjectFile.create(self.path, rich_state())
+        self.sql("UPDATE nodes SET fields = json_set(fields, '$.amount', 'lots') WHERE type = 'transaction'")
+        original = self.path.read_bytes()
+        with self.assertRaises(ProjectError):
+            ProjectFile.open(self.path)
+        self.assertEqual(original, self.path.read_bytes())
+        self.assertEqual([self.path.name], self.names())
+
+    def test_tables_of_other_tools_are_ignored_and_a_stray_key_in_a_record_is_not(self):
         state = rich_state()
         ProjectFile.create(self.path, state)
         self.sql("CREATE TABLE notes (id TEXT, text TEXT)")
-        self.sql("ALTER TABLE persons ADD COLUMN nickname TEXT")
+        self.sql("CREATE TABLE ui_extra (x)")           # a table of the interface that this build does not know
         self.assertEqual(contents(state), contents(self.reopen()))
 
 
-V = SCHEMA_VERSION   # the version the files made by these tests have
+class TestTheSignature(ProjectCase):
+    """The file has an identity of its own, so builds that do not know it refuse it and this code refuses theirs."""
 
+    def old_format_file(self) -> bytes:
+        """A file as the builds before the kernel wrote it: their application id, version 7, one table per store."""
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute(f"PRAGMA application_id = {LEGACY_APPLICATION_ID}")
+            connection.execute("PRAGMA user_version = 7")
+            connection.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            connection.execute("INSERT INTO meta VALUES ('revision', '12')")
+            connection.execute("CREATE TABLE persons (id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL)")
+            connection.execute("INSERT INTO persons VALUES (?, 'Pat', '#112233')", (str(uuid4()),))
+            connection.commit()
+        return self.path.read_bytes()
 
-class TestMigrations(ProjectCase):
-    def make_old_project(self) -> LedgerState:
-        state = rich_state()
-        ProjectFile.create(self.path, state)
-        return state
+    def test_a_new_file_carries_its_own_application_id_and_version_one(self):
+        ProjectFile.create(self.path)
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(APPLICATION_ID, connection.execute("PRAGMA application_id").fetchone()[0])
+            self.assertEqual(1, connection.execute("PRAGMA user_version").fetchone()[0])
+            self.assertEqual("1", connection.execute("SELECT value FROM graph_meta WHERE key = 'version'").fetchone()[0])
+        self.assertEqual((1, 0), (SCHEMA_VERSION, SPEC.version_offset))
+        self.assertNotEqual(LEGACY_APPLICATION_ID, APPLICATION_ID)
 
-    def test_a_current_file_is_not_touched_or_backed_up(self):
-        self.make_old_project()
+    def test_the_application_id_is_documented_and_is_the_four_letters(self):
+        self.assertEqual(b"BDG2", APPLICATION_ID.to_bytes(4, "big"))
+        self.assertEqual(b"BUDG", LEGACY_APPLICATION_ID.to_bytes(4, "big"))
+
+    def test_the_old_application_id_is_the_one_the_old_build_checks(self):
+        """The old build reads ``PRAGMA application_id`` and refuses any file that is not ``0x42554447``; ours is not."""
+        ProjectFile.create(self.path)
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertNotEqual(0x42554447, connection.execute("PRAGMA application_id").fetchone()[0])
+
+    def test_a_file_in_the_old_format_is_refused_with_the_way_to_convert_it(self):
+        original = self.old_format_file()
+        for attempt in (ProjectFile.open, ProjectFile.info):
+            with self.assertRaises(ProjectError) as context:
+                attempt(self.path)
+            message = str(context.exception)
+            self.assertIn("old format", message)
+            self.assertIn("tools/convert_legacy_project.py", message)
+            self.assertIn(str(self.path), message)
+        self.assertEqual(original, self.path.read_bytes())          # byte for byte
+        self.assertEqual([self.path.name], self.names())            # no backup, no journal, no side file
+
+    def test_a_file_in_the_old_format_is_refused_whatever_its_version(self):
+        self.old_format_file()
+        for version in (1, 3, 7):
+            with self.subTest(version=version):
+                self.sql(f"PRAGMA user_version = {version}")
+                with self.assertRaises(ProjectError) as context:
+                    ProjectFile.open(self.path)
+                self.assertIn("old format", str(context.exception))
+
+    def test_a_file_that_is_no_budgie_file_at_all_is_refused_as_before(self):
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute("PRAGMA application_id = 12345")
+            connection.execute("CREATE TABLE persons (id TEXT)")
+            connection.commit()
+        with self.assertRaises(ProjectError) as context:
+            ProjectFile.open(self.path)
+        self.assertIn("not a Budgie project file", str(context.exception))
+        self.assertNotIn("old format", str(context.exception))
+
+    def test_a_current_file_is_not_touched_or_backed_up_by_opening_it(self):
+        ProjectFile.create(self.path, rich_state())
         before = self.path.read_bytes()
         ProjectFile.open(self.path)
+        ProjectFile.info(self.path)
         self.assertEqual(before, self.path.read_bytes())
-        self.assertEqual([self.path.name], sorted(p.name for p in self.path.parent.iterdir()))
+        self.assertEqual([self.path.name], self.names())
 
-    def test_an_older_file_is_upgraded_after_a_backup(self):
-        state = self.make_old_project()
-        ran = []
 
-        def to_two(connection):
-            ran.append(V)
-            connection.execute("INSERT INTO meta (key, value) VALUES ('migrated', 'yes')")
+class TestTheFormatIsADraft(ProjectCase):
+    """A file whose data has another shape than this code's is refused; nothing is migrated, backed up or locked."""
 
-        with patch.object(migrations, "SCHEMA_VERSION", V + 1), patch.object(migrations, "MIGRATIONS", {V: to_two}):
-            project, loaded = ProjectFile.open(self.path)
-            self.assertEqual(contents(state), contents(loaded))
-        self.assertEqual([V], ran)
-        with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(V + 1, connection.execute("PRAGMA user_version").fetchone()[0])
-            self.assertEqual("yes", connection.execute("SELECT value FROM meta WHERE key='migrated'").fetchone()[0])
-        backup = self.path.with_name(self.path.name + f".v{V}.bak")
-        self.assertTrue(backup.exists())
-        with closing(sqlite3.connect(backup)) as connection:
-            self.assertEqual(V, connection.execute("PRAGMA user_version").fetchone()[0])
-            self.assertEqual(0, connection.execute("SELECT COUNT(*) FROM meta WHERE key='migrated'").fetchone()[0])
+    def draft_file(self) -> bytes:
+        """A file that claims this code's signature and version but was written by a build with another schema."""
+        from budgie.graph import Schema
+        from budgie.graph.container import Container
+        from budgie.ledger.schema import NAMESPACES
+        other = ContainerSpec(APPLICATION_ID, Schema(nodes={"person": PersonRecord},
+                                                    namespaces={"person": NAMESPACES["person"]}), SCHEMA_VERSION)
+        Container.create(self.path, other)
+        return self.path.read_bytes()
 
-    def test_steps_run_in_order(self):
-        self.make_old_project()
-        order = []
-        steps = {V + k: (lambda c, k=k: order.append(k)) for k in range(3)}
-        with patch.object(migrations, "SCHEMA_VERSION", V + 3), patch.object(migrations, "MIGRATIONS", steps):
-            ProjectFile.open(self.path)
-        self.assertEqual([0, 1, 2], order)
-
-    def test_a_partly_upgraded_file_continues_from_where_it_is(self):
-        self.make_old_project()
-        self.sql(f"PRAGMA user_version = {V + 1}")
-        order = []
-        steps = {V: lambda c: order.append(0), V + 1: lambda c: order.append(1)}
-        with patch.object(migrations, "SCHEMA_VERSION", V + 2), patch.object(migrations, "MIGRATIONS", steps):
-            ProjectFile.open(self.path)
-        self.assertEqual([1], order)
-
-    def test_a_failing_migration_leaves_the_file_unchanged_and_says_where_the_backup_is(self):
-        state = self.make_old_project()
-        before = contents(state)
-
-        def half_done_then_fail(connection):
-            connection.execute("CREATE TABLE half (x)")
-            connection.execute("DELETE FROM transactions")
-            raise RuntimeError("cannot convert")
-
-        with patch.object(migrations, "SCHEMA_VERSION", V + 1), patch.object(migrations, "MIGRATIONS", {V: half_done_then_fail}):
+    def test_a_draft_from_another_build_is_refused_with_a_clear_message(self):
+        original = self.draft_file()
+        for attempt in (ProjectFile.open, ProjectFile.info):
             with self.assertRaises(ProjectError) as context:
-                ProjectFile.open(self.path)
-        self.assertIn("unchanged", str(context.exception))
-        self.assertIn(f".v{V}.bak", str(context.exception))
-        with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(V, connection.execute("PRAGMA user_version").fetchone()[0])
-            self.assertEqual(0, connection.execute("SELECT COUNT(*) FROM sqlite_master WHERE name='half'").fetchone()[0])
-        self.assertEqual(before, contents(self.reopen()))
+                attempt(self.path)
+            message = str(context.exception)
+            self.assertIn("another shape", message)
+            self.assertIn("draft", message)
+            self.assertIn("convert the original project again", message)
+            self.assertIn("tools/convert_legacy_project.py", message)
+        self.assertEqual(original, self.path.read_bytes())
+        self.assertEqual([self.path.name], self.names())
 
-    def test_a_missing_step_is_reported(self):
-        self.make_old_project()
-        with patch.object(migrations, "SCHEMA_VERSION", V + 2), patch.object(migrations, "MIGRATIONS", {V + 1: lambda c: None}):
-            with self.assertRaises(ProjectError) as context:
-                ProjectFile.open(self.path)
-        self.assertIn(f"no migration from version {V}", str(context.exception))
-
-    def test_a_second_upgrade_does_not_overwrite_the_first_backup(self):
-        self.make_old_project()
-        with patch.object(migrations, "SCHEMA_VERSION", V + 1), patch.object(migrations, "MIGRATIONS", {V: lambda c: None}):
+    def test_a_draft_says_what_differs(self):
+        self.draft_file()
+        with self.assertRaises(ProjectError) as context:
             ProjectFile.open(self.path)
-        self.sql(f"PRAGMA user_version = {V}")
-        with patch.object(migrations, "SCHEMA_VERSION", V + 1), patch.object(migrations, "MIGRATIONS", {V: lambda c: None}):
-            ProjectFile.open(self.path)
-        names = sorted(p.name for p in self.path.parent.iterdir() if p.name.endswith(".bak"))
-        self.assertEqual(2, len(names))
+        self.assertIn("account", str(context.exception))     # the record types this build has and the draft lacks
 
-    def test_info_describes_an_old_file_without_upgrading_it(self):
-        self.make_old_project()
-        with patch.object(migrations, "SCHEMA_VERSION", V + 1), patch.object(migrations, "MIGRATIONS", {V: lambda c: None}):
-            info = ProjectFile.info(self.path)
-        self.assertEqual(V, info.version)
-        with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(V, connection.execute("PRAGMA user_version").fetchone()[0])
-
-    def test_a_new_file_carries_the_current_version_and_identity(self):
+    def test_the_manifest_of_the_file_is_the_one_of_the_code(self):
         ProjectFile.create(self.path)
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(SCHEMA_VERSION, connection.execute("PRAGMA user_version").fetchone()[0])
-            self.assertEqual(migrations.APPLICATION_ID, connection.execute("PRAGMA application_id").fetchone()[0])
+            stored = connection.execute("SELECT value FROM graph_meta WHERE key = 'manifest_hash'").fetchone()[0]
+        self.assertEqual(SPEC.manifest_hash, stored)
 
-    def test_the_schema_in_the_file_matches_the_tables_declared_in_code(self):
-        ProjectFile.create(self.path)
+    def test_nothing_of_a_snapshot_a_lock_or_a_migration_is_written(self):
+        ProjectFile.create(self.path, rich_state())
         with closing(sqlite3.connect(self.path)) as connection:
-            for table in TABLES:
-                columns = tuple(row[1] for row in connection.execute(f"PRAGMA table_info({table.name})"))
-                self.assertEqual(table.columns, columns, table.name)
+            tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        self.assertEqual({"nodes", "graph_meta", "graph_owners"}, tables)      # the ui tables come with the first use
 
-
-#: The rules table as versions 1 to 3 had it, before a rule could carry limits.
-V3_RULES = ("CREATE TABLE rules (id TEXT PRIMARY KEY, category_id TEXT NOT NULL, spec TEXT NOT NULL, confidence REAL NOT NULL, "
-            "priority INTEGER NOT NULL, enabled INTEGER NOT NULL)")
-
-
-def put_rules_back_to_version_three(connection: sqlite3.Connection) -> None:
-    """Take the limits column off the rules table of a file made by the current code (the rows stay)."""
-    connection.execute("DROP TABLE IF EXISTS saved_filters")     # version 6 added it
-    connection.execute("DROP TABLE IF EXISTS goals")             # version 7 added it
-    connection.execute("ALTER TABLE rules RENAME TO rules_now")
-    connection.execute(V3_RULES)
-    connection.execute("INSERT INTO rules SELECT id, category_id, spec, confidence, priority, enabled FROM rules_now")
-    connection.execute("DROP TABLE rules_now")
-
-
-def put_groups_back_to_version_four(connection: sqlite3.Connection) -> None:
-    """Give the groups table of a file made by the current code the flag column it had until version 4."""
-    connection.execute("DROP TABLE IF EXISTS saved_filters")     # version 6 added it
-    connection.execute("DROP TABLE IF EXISTS goals")             # version 7 added it
-    connection.execute("ALTER TABLE groups ADD COLUMN hide_from_totals INTEGER NOT NULL DEFAULT 0")
-
-
-class TestVersionOneToTwo(ProjectCase):
-    """The real first migration: an account can carry its own sign convention."""
-
-    V1_ACCOUNTS = ("CREATE TABLE accounts (id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, institution TEXT NOT NULL, "
-                   "account_number_last4 TEXT NOT NULL, description TEXT NOT NULL, is_active INTEGER NOT NULL, owner_id TEXT)")
-
-    def make_version_one(self, account_id):
-        """A genuine version 1 file: made by the current code, then its accounts table put back as it was."""
-        ProjectFile.create(self.path)
+    def test_the_file_is_the_container_and_nothing_per_store(self):
+        ProjectFile.create(self.path, rich_state())
         with closing(sqlite3.connect(self.path)) as connection:
-            connection.execute("DROP TABLE groups")             # version 1 had no groups yet
-            connection.execute("DROP TABLE memberships")
-            put_rules_back_to_version_three(connection)
-            connection.execute("DROP TABLE accounts")
-            connection.execute(self.V1_ACCOUNTS)
-            connection.execute("INSERT INTO accounts VALUES (?, 'Old card', 'credit_card', 'Bank', '', '', 1, NULL)", (str(account_id),))
-            connection.execute("PRAGMA user_version = 1")
-            connection.commit()
-
-    def test_a_version_one_file_opens_with_every_account_following_its_type(self):
-        account_id = uuid4()
-        self.make_version_one(account_id)
-        project, state = ProjectFile.open(self.path)
-        account = state.accounts[account_id]
-        self.assertEqual(("Old card", None), (account.name, account.sign_convention))
-        self.assertEqual(SignConvention.PositiveIsExpense, account.effective_sign_convention)   # a credit card
-        self.assertTrue(self.path.with_name(self.path.name + ".v1.bak").exists())
-        with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(SCHEMA_VERSION, connection.execute("PRAGMA user_version").fetchone()[0])
-
-    def test_the_upgraded_file_can_keep_a_sign_convention(self):
-        account_id = uuid4()
-        self.make_version_one(account_id)
-        project, state = ProjectFile.open(self.path)
-        changed = replace(state.accounts[account_id], sign_convention=SignConvention.NegativeIsExpense)
-        project.save(state.with_accounts([changed]))
-        reopened = self.reopen()
-        self.assertEqual(SignConvention.NegativeIsExpense, reopened.accounts[account_id].sign_convention)
-
-    def test_a_sign_convention_survives_a_round_trip_and_none_stays_none(self):
-        explicit = AccountRecord(uuid4(), "A", AccountType.CHECKING, sign_convention=SignConvention.PositiveIsExpense)
-        implicit = AccountRecord(uuid4(), "B", AccountType.CHECKING)
-        ProjectFile.create(self.path, LedgerState().with_accounts([explicit, implicit]))
-        loaded = self.reopen()
-        self.assertEqual(SignConvention.PositiveIsExpense, loaded.accounts[explicit.id].sign_convention)
-        self.assertIsNone(loaded.accounts[implicit.id].sign_convention)
-
-
-class TestVersionTwoToThree(ProjectCase):
-    """The second migration: groups and their memberships."""
-
-    def make_version_two(self, state):
-        """A genuine version 2 file: made by the current code, then the group tables taken away."""
-        ProjectFile.create(self.path, state)
-        with closing(sqlite3.connect(self.path)) as connection:
-            connection.execute("DROP TABLE groups")
-            connection.execute("DROP TABLE memberships")
-            put_rules_back_to_version_three(connection)
-            connection.execute("PRAGMA user_version = 2")
-            connection.commit()
-
-    def test_a_version_two_file_opens_with_no_groups_and_gets_a_backup(self):
-        account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
-        self.make_version_two(LedgerState().with_accounts([account]))
-        project, state = ProjectFile.open(self.path)
-        self.assertEqual(({account.id}, 0, 0), (set(state.accounts), len(state.groups), len(state.memberships)))
-        self.assertTrue(self.path.with_name(self.path.name + ".v2.bak").exists())
-        with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(SCHEMA_VERSION, connection.execute("PRAGMA user_version").fetchone()[0])
-
-    def test_the_upgraded_file_can_keep_groups(self):
-        account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
-        txn = TransactionRecord(uuid4(), account.id, datetime(2026, 1, 1, tzinfo=timezone.utc), Decimal("-5"), "X")
-        self.make_version_two(LedgerState().with_accounts([account]).with_transactions([txn]))
-        project, state = ProjectFile.open(self.path)
-        group = GroupRecord(uuid4(), "Condo", "#7F77DD", "closing costs")
-        project.save(state.with_groups([group]).with_memberships([MembershipRecord(group.id, txn.id)]))
-        reopened = self.reopen()
-        self.assertEqual(group, reopened.groups[group.id])
-        self.assertEqual({(group.id, txn.id)}, {(m.group_id, m.transaction_id) for m in reopened.memberships.values()})
-
-
-class TestVersionThreeToFour(ProjectCase):
-    """The third migration: a rule can carry amount and date limits."""
-
-    def make_version_three(self, state):
-        """A genuine version 3 file: made by the current code, then the limits column taken away."""
-        ProjectFile.create(self.path, state)
-        with closing(sqlite3.connect(self.path)) as connection:
-            put_rules_back_to_version_three(connection)
-            put_groups_back_to_version_four(connection)
-            connection.execute("PRAGMA user_version = 3")
-            connection.commit()
-
-    def old_rule(self):
-        return RuleRecord(uuid4(), None, KeywordSpec("iga", 70.0), 90.0, 4, False)
-
-    def test_a_version_three_file_opens_with_its_rules_unchanged_and_without_limits(self):
-        rule = self.old_rule()
-        self.make_version_three(LedgerState().with_rules([rule]))
-        project, state = ProjectFile.open(self.path)
-        self.assertEqual(rule, state.rules[rule.id])
-        self.assertEqual((), state.rules[rule.id].constraints)
-        self.assertTrue(self.path.with_name(self.path.name + ".v3.bak").exists())
-        with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(SCHEMA_VERSION, connection.execute("PRAGMA user_version").fetchone()[0])
-
-    def test_the_upgraded_file_can_keep_limits(self):
-        rule = self.old_rule()
-        self.make_version_three(LedgerState().with_rules([rule]))
-        project, state = ProjectFile.open(self.path)
-        limited = replace(rule, constraints=(AmountConstraint(Decimal("788.42"), Decimal("788.42")),))
-        project.save(state.with_rules([limited]))
-        self.assertEqual(limited, self.reopen().rules[rule.id])
-
-
-class TestVersionFourToFive(ProjectCase):
-    """The fourth migration: a group no longer has the flag that hid it from the totals."""
-
-    def make_version_four(self, state):
-        """A genuine version 4 file: made by the current code, then the flag column put back on the groups."""
-        ProjectFile.create(self.path, state)
-        with closing(sqlite3.connect(self.path)) as connection:
-            put_groups_back_to_version_four(connection)
-            connection.execute("UPDATE groups SET hide_from_totals = 1")
-            connection.execute("PRAGMA user_version = 4")
-            connection.commit()
-
-    def test_a_version_four_file_keeps_its_groups_and_loses_the_flag(self):
-        group = GroupRecord(uuid4(), "Condo", "#7F77DD", "closing costs")
-        self.make_version_four(LedgerState().with_groups([group]))
-        project, state = ProjectFile.open(self.path)
-        self.assertEqual(group, state.groups[group.id])
-        self.assertTrue(self.path.with_name(self.path.name + ".v4.bak").exists())
-        with closing(sqlite3.connect(self.path)) as connection:
-            columns = [row[1] for row in connection.execute("PRAGMA table_info(groups)")]
-            self.assertNotIn("hide_from_totals", columns)
-            self.assertEqual(SCHEMA_VERSION, connection.execute("PRAGMA user_version").fetchone()[0])
-
-
-class TestVersionFiveToSix(ProjectCase):
-    """The fifth migration: filters the user named."""
-
-    def make_version_five(self, state):
-        """A genuine version 5 file: made by the current code, then the filters table taken away."""
-        ProjectFile.create(self.path, state)
-        with closing(sqlite3.connect(self.path)) as connection:
-            connection.execute("DROP TABLE saved_filters")
-            connection.execute("DROP TABLE goals")
-            connection.execute("PRAGMA user_version = 5")
-            connection.commit()
-
-    def test_a_version_five_file_opens_with_no_filters_and_can_keep_some(self):
-        group = GroupRecord(uuid4(), "Condo", "#7F77DD", "")
-        self.make_version_five(LedgerState().with_groups([group]))
-        project, state = ProjectFile.open(self.path)
-        self.assertEqual(group, state.groups[group.id])
-        self.assertEqual({}, project.saved_filters())
-        self.assertTrue(self.path.with_name(self.path.name + ".v5.bak").exists())
-        project.save_filter("Trip", "{}")
-        self.assertEqual({"Trip": "{}"}, ProjectFile.open(self.path)[0].saved_filters())
-
-
-class TestVersionSixToSeven(ProjectCase):
-    """The sixth migration: goals, for the categories and groups that a person holds to an amount."""
-
-    def make_version_six(self, state):
-        """A genuine version 6 file: made by the current code, then the goals table taken away."""
-        ProjectFile.create(self.path, state)
-        with closing(sqlite3.connect(self.path)) as connection:
-            connection.execute("DROP TABLE goals")
-            connection.execute("PRAGMA user_version = 6")
-            connection.commit()
-
-    def test_a_version_six_file_keeps_its_ledger_and_has_no_goals(self):
-        group = GroupRecord(uuid4(), "Condo", "#7F77DD", "")
-        self.make_version_six(LedgerState().with_groups([group]))
-        project, state = ProjectFile.open(self.path)
-        self.assertEqual(group, state.groups[group.id])
-        self.assertEqual({}, dict(state.goals))
-        self.assertTrue(self.path.with_name(self.path.name + ".v6.bak").exists())
-        with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(SCHEMA_VERSION, connection.execute("PRAGMA user_version").fetchone()[0])
-
-    def test_the_upgraded_file_can_keep_goals(self):
-        group = GroupRecord(uuid4(), "Condo", "#7F77DD", "")
-        self.make_version_six(LedgerState().with_groups([group]))
-        project, state = ProjectFile.open(self.path)
-        goal = GoalRecord(uuid4(), Decimal("20000.50"), group_id=group.id)
-        project.save(state.with_goals([goal]))
-        self.assertEqual(goal, self.reopen().goals[goal.id])
+            tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        for old in ("persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups",
+                    "memberships", "goals", "meta", "saved_filters"):
+            self.assertNotIn(old, tables)
 
 
 class TestSavedFilters(ProjectCase):
@@ -794,6 +847,50 @@ class TestSavedFilters(ProjectCase):
         self.project.set_last_filter("y")
         copy = self.project.save_as(self.path.with_name("copy.budgie"), LedgerState())
         self.assertEqual(({"A": "x"}, "y"), (copy.saved_filters(), copy.last_filter()))
+
+    def test_the_filters_are_in_the_tables_of_the_ui_owner_with_their_own_version(self):
+        self.project.save_filter("A", "x")
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual([("A", "x")], connection.execute("SELECT name, body FROM ui_saved_filters").fetchall())
+            self.assertEqual([("ui", 1)], connection.execute("SELECT owner, version FROM graph_owners").fetchall())
+            names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        self.assertEqual({f"ui_{name}" for name in UI_TABLES}, {n for n in names if n.startswith("ui_")})
+
+    def test_filters_of_a_newer_interface_are_refused_not_overwritten(self):
+        self.project.save_filter("A", "x")
+        self.sql("UPDATE graph_owners SET version = 2 WHERE owner = 'ui'")
+        fresh, _ = ProjectFile.open(self.path)         # the ledger opens: the tables of the interface are not its business
+        with self.assertRaises(ProjectError) as context:
+            fresh.saved_filters()
+        self.assertIn("version 2", str(context.exception))
+        self.assertEqual([("A", "x")], [tuple(r) for r in self.table_rows("ui_saved_filters")])
+
+    def table_rows(self, table: str) -> list[tuple]:
+        with closing(sqlite3.connect(self.path)) as connection:
+            return connection.execute(f"SELECT * FROM {table}").fetchall()
+
+    def test_a_file_without_the_tables_gets_them_on_first_use(self):
+        self.path.unlink()
+        ProjectFile.create(self.path)
+        fresh, _ = ProjectFile.open(self.path)
+        self.assertEqual(({}, None, {}), (fresh.saved_filters(), fresh.last_filter(), fresh.view_settings()))
+        fresh.save_filter("A", "x")
+        self.assertEqual({"A": "x"}, ProjectFile.open(self.path)[0].saved_filters())
+
+    def test_reading_the_settings_never_writes(self):
+        for name, prepare in (("without the tables", lambda p: None), ("with them", lambda p: p.save_filter("A", "x"))):
+            with self.subTest(file=name):
+                self.path.unlink(missing_ok=True)
+                prepare(ProjectFile.create(self.path))
+                before = self.path.read_bytes()
+                project, _ = ProjectFile.open(self.path)
+                # Any lock for writing would now have to wait for this one, and fail: a reader needs none.
+                with closing(sqlite3.connect(self.path, isolation_level=None)) as other:
+                    other.execute("BEGIN IMMEDIATE")
+                    with patch("budgie.graph.container.Owner.ensure_tables", side_effect=AssertionError("a read wrote")):
+                        project.saved_filters(), project.last_filter(), project.view_settings(), project.view_setting("a")
+                    other.execute("ROLLBACK")
+                self.assertEqual(before, self.path.read_bytes())
 
 
 class TestViewSettings(ProjectCase):
@@ -843,9 +940,18 @@ class TestViewSettings(ProjectCase):
         self.assertEqual({}, self.project.view_settings())
 
     def test_keeping_a_setting_is_no_change_of_the_ledger(self):
-        before = ProjectFile.info(self.path).revision
-        self.project.set_view_setting("a", "one")
-        self.assertEqual(before, ProjectFile.info(self.path).revision)
+        project = ProjectFile.create(self.path, rich_state(), overwrite=True)
+        before_rows, before = self.every_row(), ProjectFile.info(self.path)
+        with closing(sqlite3.connect(self.path)) as connection:
+            meta_before = connection.execute("SELECT key, value FROM graph_meta ORDER BY key").fetchall()
+        project.set_view_setting("a", "one")
+        project.save_filter("f", "g")
+        project.set_last_filter("h")
+        with closing(sqlite3.connect(self.path)) as connection:
+            meta_after = connection.execute("SELECT key, value FROM graph_meta ORDER BY key").fetchall()
+        self.assertEqual(before.revision, ProjectFile.info(self.path).revision)
+        self.assertEqual(before_rows, self.every_row())            # not one record row changed
+        self.assertEqual(meta_before, meta_after)                  # nor the revision, nor the dates
 
     def test_save_as_takes_the_settings_along(self):
         self.project.set_view_setting("a", "one")
@@ -853,22 +959,21 @@ class TestViewSettings(ProjectCase):
         copy = self.project.save_as(self.path.with_name("copy.budgie"), LedgerState())
         self.assertEqual({"a": "one", "b": "two"}, copy.view_settings())
 
-
-class TestLimitsInTheFile(ProjectCase):
-    def test_a_rule_with_limits_survives_a_reopen_exactly(self):
-        state = rich_state()
-        ProjectFile.create(self.path, state)
-        limited = next(r for r in state.rules.values() if r.constraints)
-        loaded = self.reopen().rules[limited.id]
-        self.assertEqual(limited, loaded)
-        self.assertEqual(Decimal("100.50"), loaded.constraints[0].maximum)
-
-    def test_removing_the_limits_of_a_rule_is_saved(self):
-        state = rich_state()
-        project = ProjectFile.create(self.path, state)
-        limited = next(r for r in state.rules.values() if r.constraints)
-        project.save(state.with_rules([replace(limited, constraints=())]))
-        self.assertEqual((), self.reopen().rules[limited.id].constraints)
+    def test_an_export_copies_none_of_them(self):
+        project = ProjectFile.create(self.path, rich_state(), overwrite=True)
+        project.set_view_setting("dashboard_layout", "mine")
+        project.save_filter("f", "g")
+        project.set_last_filter("h")
+        sink = self.path.with_name("part.budgie")
+        export_project(project.saved_state, ExportSelection(), sink)
+        with closing(sqlite3.connect(sink)) as connection:
+            tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            owners = connection.execute("SELECT * FROM graph_owners").fetchall()
+        self.assertEqual({"nodes", "graph_meta", "graph_owners"}, tables)
+        self.assertEqual([], owners)
+        opened, state = ProjectFile.open(sink)
+        self.assertEqual(contents(project.saved_state), contents(state))
+        self.assertEqual(({}, None, {}), (opened.saved_filters(), opened.last_filter(), opened.view_settings()))
 
 
 class TestGroupsInTheFile(ProjectCase):
@@ -905,14 +1010,7 @@ class TestGroupsInTheFile(ProjectCase):
         loaded = self.reopen()
         self.assertEqual((0, 0, 3), (len(loaded.groups), len(loaded.memberships), len(loaded.transactions)))
 
-    def test_a_membership_row_with_a_wrong_id_is_refused(self):
-        with closing(sqlite3.connect(self.path)) as connection:
-            connection.execute("UPDATE memberships SET id = ? WHERE rowid = (SELECT MIN(rowid) FROM memberships)", (str(uuid4()),))
-            connection.commit()
-        with self.assertRaises(ProjectError):
-            ProjectFile.open(self.path)
-
-    def test_info_counts_the_group_tables(self):
+    def test_info_counts_the_group_records(self):
         info = ProjectFile.info(self.path)
         self.assertEqual((1, 2), (info.counts["groups"], info.counts["memberships"]))
 
@@ -927,10 +1025,13 @@ class TestInfo(ProjectCase):
              "groups": 2, "memberships": 3, "goals": 4}, info.counts)
         self.assertEqual((SCHEMA_VERSION, 0), (info.version, info.revision))
         self.assertTrue(info.created_at and info.saved_at)
+        self.assertEqual(self.path, info.path)
 
     def test_an_empty_project(self):
         ProjectFile.create(self.path)
-        self.assertEqual(0, sum(ProjectFile.info(self.path).counts.values()))
+        info = ProjectFile.info(self.path)
+        self.assertEqual(0, sum(info.counts.values()))
+        self.assertEqual(set(STORES), set(info.counts))     # a store with no row still has its count
 
 
 class TestAutoSave(ProjectCase):
@@ -1042,117 +1143,3 @@ class TestAutoSave(ProjectCase):
         self.assertIsNone(auto.last_error)
         self.assertEqual(contents(self.session.state), contents(self.reopen()))
         self.assertEqual(5, len(self.reopen().transactions))
-
-
-class TestSpecCodec(TestCase):
-    specs = [
-        RegexSpec("x"), RegexSpec("x", MatchField.DESCRIPTION), KeywordSpec("k"), KeywordSpec("k", 12.5),
-        AllOf((RegexSpec("a"), KeywordSpec("b"))), AnyOf((RegexSpec("a"),)), Not(RegexSpec("a")), AllOf(()),
-        AllOf((Not(AnyOf((KeywordSpec("deep"), AllOf((RegexSpec("deeper"),))))), RegexSpec("é"))),
-    ]
-
-    def test_every_kind_round_trips(self):
-        for spec in self.specs:
-            with self.subTest(spec):
-                self.assertEqual(spec, specs.loads(specs.dumps(spec)))
-
-    def test_all_of_and_any_of_are_not_confused(self):
-        children = (RegexSpec("a"), RegexSpec("b"))
-        self.assertIsInstance(specs.loads(specs.dumps(AllOf(children))), AllOf)
-        self.assertIsInstance(specs.loads(specs.dumps(AnyOf(children))), AnyOf)
-        self.assertNotEqual(specs.dumps(AllOf(children)), specs.dumps(AnyOf(children)))
-
-    def test_equal_specs_give_equal_text(self):
-        self.assertEqual(specs.dumps(KeywordSpec("k", 5.0)), specs.dumps(KeywordSpec("k", 5.0)))
-
-    def test_every_stored_spec_names_its_kind(self):
-        self.assertEqual({"regex", "keyword", "all_of", "any_of", "not"}, {specs.to_data(s)["kind"] for s in self.specs})
-
-    def test_bad_input_is_a_value_error(self):
-        for text in ("[]", '{"kind": "nope"}', '{"pattern": "x"}', '{"kind": "regex"}', '{"kind": "all_of", "specs": 5}',
-                     '{"kind": "regex", "pattern": "x", "field": "nowhere"}', "{oops"):
-            with self.subTest(text):
-                with self.assertRaises(ValueError):
-                    specs.loads(text)
-
-    def test_a_spec_of_an_unknown_type_cannot_be_stored(self):
-        with self.assertRaises(TypeError):
-            specs.to_data(object())      # type: ignore[arg-type]
-
-
-class TestConstraintCodec(TestCase):
-    limits = (
-        (), (AmountConstraint(Decimal("788.42"), Decimal("788.42")),),
-        (AmountConstraint(maximum=Decimal("0.10"), direction=Direction.INCOME), DateConstraint(weekdays=frozenset({6}))),
-        (DateConstraint(days_of_month=frozenset({31}), start=date(2026, 1, 1)), DateConstraint(end=date(2026, 2, 28))),
-    )
-
-    def test_every_kind_round_trips(self):
-        for limits in self.limits:
-            with self.subTest(limits):
-                self.assertEqual(limits, specs.loads_constraints(specs.dumps_constraints(limits)))
-
-    def test_money_is_stored_as_text_and_sets_in_sorted_order(self):
-        data = json.loads(specs.dumps_constraints((AmountConstraint(Decimal("788.42"), None, Direction.EXPENSE),
-                                                   DateConstraint(frozenset({4, 0}), frozenset({15, 1})))))
-        self.assertEqual({"kind": "amount", "minimum": "788.42", "maximum": None, "direction": "expense"}, data[0])
-        self.assertEqual([0, 4], data[1]["weekdays"])
-        self.assertEqual([1, 15], data[1]["days_of_month"])
-
-    def test_equal_limits_give_equal_text_whatever_the_set_order(self):
-        a, b = DateConstraint(weekdays=frozenset({1, 2, 3})), DateConstraint(weekdays=frozenset({3, 2, 1}))
-        self.assertEqual(specs.dumps_constraints((a,)), specs.dumps_constraints((b,)))
-
-    def test_stored_values_that_make_no_sense_are_value_errors(self):
-        amount = {"kind": "amount", "minimum": "1", "maximum": None, "direction": "any"}
-        date_limit = {"kind": "date", "weekdays": [], "days_of_month": [], "start": None, "end": None}
-        broken = [
-            "{oops", "{}", '"text"', "[5]", "[{}]",
-            json.dumps([{"kind": "weather"}]),
-            json.dumps([{"kind": "amount"}]),
-            json.dumps([{**amount, "minimum": "abc"}]),
-            json.dumps([{**amount, "maximum": "0.5"}]),
-            json.dumps([{**amount, "direction": "sideways"}]),
-            json.dumps([{**date_limit, "start": "yesterday"}]),
-            json.dumps([{**date_limit, "weekdays": [9]}]),
-            json.dumps([date_limit]),                     # a date limit that limits nothing
-        ]
-        self.assertEqual((AmountConstraint(Decimal(1)),), specs.loads_constraints(json.dumps([amount])))   # the base case is sound
-        for text in broken:
-            with self.subTest(text), self.assertRaises(ValueError):
-                specs.loads_constraints(text)
-
-    def test_a_limit_is_refused_where_a_spec_belongs(self):
-        """Limits are not specs: stored in the spec column, or inside a combination, they are an unknown kind."""
-        amount = {"kind": "amount", "minimum": "1", "maximum": None, "direction": "any"}
-        for data in (amount, {"kind": "all_of", "specs": [amount]}, {"kind": "not", "spec": amount}):
-            with self.subTest(data), self.assertRaises(ValueError):
-                specs.loads(json.dumps(data))
-
-    def test_a_limit_of_an_unknown_type_cannot_be_stored(self):
-        with self.assertRaises(TypeError):
-            specs.dumps_constraints((object(),))      # type: ignore[arg-type]
-
-
-class TestTableRegistry(TestCase):
-    def test_every_store_of_the_ledger_has_a_table(self):
-        self.assertEqual(set(STORES), {t.store for t in TABLES})
-
-    def test_names_are_unique_and_keys_come_first(self):
-        self.assertEqual(len(TABLES), len({t.name for t in TABLES}))
-        for table in TABLES:
-            self.assertEqual(table.columns[0], table.key)
-
-    def test_rules_load_before_the_categorizations_that_cite_them(self):
-        order = [t.name for t in TABLES]
-        self.assertLess(order.index("rules"), order.index("categorizations"))
-        self.assertLess(order.index("categories"), order.index("categorizations"))
-        self.assertLess(order.index("accounts"), order.index("transactions"))
-        self.assertLess(order.index("persons"), order.index("accounts"))
-
-    def test_encode_and_decode_are_inverse_for_every_table(self):
-        state = rich_state()
-        for table in TABLES:
-            for key, record in getattr(state, table.store).items():
-                with self.subTest(table.name):
-                    self.assertEqual((key, record), table.decode(table.encode(key, record)))

@@ -1,15 +1,16 @@
-"""Rule specs as JSON text, for the ``rules`` table of a project file.
+"""Rule specs and limits as plain data: the codec of the category JSON interchange format.
 
-Each kind of spec has a name (``"regex"``, ``"all_of"``, ...). The name is part of the stored form,
+Each kind of spec has a name (``"regex"``, ``"all_of"``, ...). The name is part of the written form,
 because ``AllOf`` and ``AnyOf`` have the same shape and could not be told apart without it. A new
 kind of spec is one entry in ``_KINDS``; files that hold the older kinds keep loading unchanged.
 
-The amount and date limits of a rule are stored apart, in their own column (``dumps_constraints``).
-They are not specs, so a limit found where a spec belongs is refused as an unknown kind.
+The amount and date limits of a rule are written apart (``constraints_to_data``). They are not specs, so
+a limit found where a spec belongs is refused as an unknown kind.
+
+The project file does not use this module: it stores the records through the kernel's own encoding.
 """
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
@@ -93,25 +94,6 @@ def from_data(data: dict[str, Any]) -> RuleSpec:
     return result
 
 
-def dumps(spec: RuleSpec) -> str:
-    """A spec as compact JSON text (keys sorted, so equal specs give equal text)."""
-    return json.dumps(to_data(spec), separators=(",", ":"), sort_keys=True, ensure_ascii=False)
-
-
-def loads(text: str) -> RuleSpec:
-    """Rebuild a spec from ``dumps`` output.
-
-    Raises
-    ------
-    ValueError
-        If the text is not JSON or does not describe a spec.
-    """
-    data = json.loads(text)
-    if not isinstance(data, dict):
-        raise ValueError("a rule spec must be a JSON object")
-    return from_data(data)
-
-
 #: kind -> (limit class, limit -> dict, dict -> limit). Numbers are stored as text, never as floats.
 _CONSTRAINTS: dict[str, tuple[type, Callable[[Any], dict[str, Any]], Callable[[dict[str, Any]], Any]]] = {
     "amount": (AmountConstraint,
@@ -171,22 +153,3 @@ def constraints_from_data(data: Any) -> tuple[Constraint, ...]:
         except (KeyError, TypeError, ArithmeticError) as error:      # ArithmeticError: Decimal("abc")
             raise ValueError(f"malformed {kind!r} limit: {error!r}") from error
     return tuple(found)
-
-
-def dumps_constraints(constraints: Sequence[Constraint]) -> str:
-    """The limits of a rule as compact JSON text (keys sorted, so equal limits give equal text)."""
-    return json.dumps(constraints_to_data(constraints), separators=(",", ":"), sort_keys=True, ensure_ascii=False)
-
-
-def loads_constraints(text: str) -> tuple[Constraint, ...]:
-    """Rebuild the limits of a rule from ``dumps_constraints`` output.
-
-    Raises
-    ------
-    ValueError
-        If the text is not JSON or does not describe a list of limits (see ``constraints_from_data``).
-    """
-    data = json.loads(text)
-    if not isinstance(data, list):
-        raise ValueError("the limits of a rule must be a JSON list")
-    return constraints_from_data(data)

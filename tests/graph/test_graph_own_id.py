@@ -112,3 +112,31 @@ class TestEncoding(TestCase):
         graph, _ = Graph.empty(SCHEMA).commit(put=[shop, Visit(Id.unassigned(Visit), shop.id, "mon")])
         (visit,) = [graph.get(Visit, each) for each in graph.all(Visit)]
         self.assertEqual(visit, codec.decode("visit", str(visit.id), codec.encode(visit)))
+
+
+class TestSettlingTheId(TestCase):
+    """``Node.__post_init__`` returns early for an id that is already settled; every other case is as before."""
+
+    def test_an_assigned_id_of_the_kind_is_kept_as_the_very_same_object(self):
+        given = Id.new(Shop)
+        self.assertIs(given, Shop(given, "a").id)
+
+    def test_a_plain_uuid_is_given_the_kind(self):
+        plain = uuid4()
+        made = Shop(plain, "a")
+        self.assertIsInstance(made.id, Id)
+        self.assertEqual((plain.int, Shop), (made.id.int, made.id.kind))
+
+    def test_an_id_of_another_kind_is_refused(self):
+        with self.assertRaises(TypeError):
+            Shop(Id.new(Visit), "a")
+
+    def test_the_placeholder_of_a_derived_type_stays_unassigned_until_the_schema_fills_it_in(self):
+        shop = Shop(uuid4(), "a")
+        visit = Visit(Id.unassigned(Visit), shop.id, "mon")
+        self.assertFalse(visit.id.assigned)
+        self.assertTrue(SCHEMA.complete(visit).id.assigned)
+
+    def test_what_is_not_an_id_is_refused(self):
+        with self.assertRaises(TypeError):
+            Shop("not an id", "a")

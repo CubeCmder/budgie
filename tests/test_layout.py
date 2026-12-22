@@ -14,7 +14,7 @@ ALLOWED = {
     "matching": {"utils", "ledger"},
     "session": {"utils", "ledger"},
     "readers": {"utils", "ledger"},
-    "project": {"utils", "ledger", "matching", "session"},
+    "project": {"utils", "ledger", "matching", "session", "graph"},
     "interchange": {"utils", "ledger", "analysis", "matching", "readers", "project"},
     "reports": {"utils", "ledger", "analysis", "interchange"},
     "gui": {"utils", "ledger", "analysis", "matching", "session", "project", "readers", "interchange", "reports"},

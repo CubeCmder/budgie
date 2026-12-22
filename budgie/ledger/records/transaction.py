@@ -10,6 +10,8 @@ from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.records.refs import Ref
 from budgie.utils.timeutil import UTC
 
+_UTC_OFFSET = UTC.utcoffset(None)   # zero: the offset of the one canonical zone
+
 
 @node
 class TransactionRecord(Node):
@@ -30,8 +32,9 @@ class TransactionRecord(Node):
     def __post_init__(self) -> None:
         Node.__post_init__(self)   # settles the id (zero-argument super() does not work in a slotted dataclass)
         # Naive datetimes are refused rather than guessed at; see ``budgie.utils.timeutil.as_utc`` to make one.
-        if self.date.tzinfo is None or self.date.utcoffset() is None:
+        offset = self.date.utcoffset()    # ``None`` when the datetime has no zone (or a zone that gives no offset)
+        if offset is None:
             raise ValueError(f"a transaction date must be timezone-aware, got {self.date!r}; use budgie.utils.timeutil.as_utc")
-        if self.date.utcoffset() != UTC.utcoffset(None):
+        if offset != _UTC_OFFSET:
             # One canonical zone, so equal moments compare equal and `.date()` means the same everywhere.
             object.__setattr__(self, "date", self.date.astimezone(UTC))

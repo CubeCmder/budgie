@@ -686,6 +686,21 @@ Times vary by a few percent from run to run; compare runs of one machine only. T
 The old index was built on first use, so the old insert figures leave it out (0.026 s to build). About 40% of the
 categorization write is deriving ids. The gate is judged at the end of the phase, on the owner's decision.
 
+### Phase 3 measurements, step 2 (2026-12-22, same machine)
+The project file is a kernel container with its own signature (application id `BDG2`, version 1).
+
+| Operation | Phase 0 | Step 2 | Gate |
+|---|---|---|---|
+| Load a project (with SQLite's `quick_check`, as before) | 0.240 s | 0.31 s | 0.288 s, missed by about 7% |
+| Bulk insert of 20,000 transactions, index included | 0.031 s + 0.026 s index | 0.053 s | 0.038 s, missed |
+| Bulk insert of 15,954 categorizations | 0.028 s | 0.13 s | 0.034 s, missed |
+| Auto-categorize 20,000, decide and apply | 0.952 s | 1.16 s | 22% slower |
+| Memory of 200 undo steps | 1,097 KiB | 791 KiB | met |
+| Save a new project | 0.146 s | 0.33 s | not gated |
+| Incremental save after one edit | 0.006 s | 0.006 s | not gated |
+
+Reading a setting never writes to the file, so a project that can only be read opens with its settings.
+
 ### Phase 4: remodels that keep the facade's shapes
 No migration step is needed: the format is a draft, and the tool converts into the current model.
 
@@ -742,7 +757,8 @@ No migration step is needed; the tool converts into the final model.
 - **The new file must never look like an old one to today's build** (found in phase 2). Today's app opens any
   file with Budgie's application id and a `user_version` up to 7, and would run its SQL migrations on it. The
   new format must therefore use a `user_version` above 7 (`ContainerSpec.version_offset`) or another
-  application id. **Decided 2026-12-21: another application id.**
+  application id. **Decided 2026-12-21: another application id. Done in phase 3** (`BDG2`; checked both ways
+  with the old build).
 - **Loading speed** (phase 2, optimised after phase 2 part 2): opening 20k transactions and 16k categorizations
   took 0.45 s against today's 0.24 s. The owner decided to reduce it, and it is now about 0.27 s (a single open
   of a file, 0.43 s before), inside the phase 3 gate of 0.288 s. What was done is in "Loading speed, after

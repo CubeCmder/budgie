@@ -36,9 +36,14 @@ __all__ = [
 ]
 
 
+#: The one empty read-only mapping every part of a diff starts from. It cannot change, so sharing it is safe, and it
+#: matters: the session keeps a diff for each step of its history, and a diff of nine stores has twenty-seven of them.
+_EMPTY_MAPPING: Mapping[Any, Any] = MappingProxyType({})
+
+
 def _empty() -> Mapping[Any, Any]:
-    """Return a fresh empty read-only mapping (dataclass default factory)."""
-    return MappingProxyType({})
+    """Return the shared empty read-only mapping (dataclass default factory)."""
+    return _EMPTY_MAPPING
 
 
 @dataclass(frozen=True)
@@ -131,15 +136,32 @@ def _map_diff(part: TypeDelta, by_transaction: bool = False) -> MapDiff[Any, Any
         return MapDiff()
     if by_transaction:
         return MapDiff(
-            MappingProxyType({r.transaction_id: r for r in part.added.values()}),  # type: ignore[attr-defined]
-            MappingProxyType({r.transaction_id: r for r in part.removed.values()}),  # type: ignore[attr-defined]
-            MappingProxyType({c.new.transaction_id: (c.old, c.new) for c in part.changed.values()}),  # type: ignore[attr-defined]
+            _view({r.transaction_id: r for r in part.added.values()}),  # type: ignore[attr-defined]
+            _view({r.transaction_id: r for r in part.removed.values()}),  # type: ignore[attr-defined]
+            _view({c.new.transaction_id: (c.old, c.new) for c in part.changed.values()}),  # type: ignore[attr-defined]
         )
     return MapDiff(
-        MappingProxyType(dict(part.added)),
-        MappingProxyType(dict(part.removed)),
-        MappingProxyType({id: (c.old, c.new) for id, c in part.changed.items()}),
+        _view(dict(part.added)),
+        _view(dict(part.removed)),
+        _view({id: (c.old, c.new) for id, c in part.changed.items()}),
     )
+
+
+def _view(made: dict[Any, Any]) -> Mapping[Any, Any]:
+    """A read-only view of a dict just made, or the shared empty mapping when it is empty.
+
+    Parameters
+    ----------
+    made : dict[Any, Any]
+        A dict nobody else holds.
+
+    Returns
+    -------
+    Mapping[Any, Any]
+        ``made`` behind a ``MappingProxyType``, or ``_EMPTY_MAPPING`` (so that a side of a diff that holds nothing costs
+        no memory).
+    """
+    return MappingProxyType(made) if made else _EMPTY_MAPPING
 
 
 def diff(before: LedgerState, after: LedgerState) -> StateDiff:

@@ -42,6 +42,7 @@ decoder agree.
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import json
 import math
 import re
@@ -1000,8 +1001,9 @@ class Codec:
         never has to say what is wrong, and it cannot accept what the strict path refuses: a field that needs any
         real checking (a decimal, a date, an enum, a collection...) is decoded by the very decoder the strict path
         uses; only the ``str``, ``int`` and ``bool`` checks and the memoised references are written out. The record
-        is built by writing the slots directly when its class has no ``__post_init__`` of its own (the base one
-        only checks the id, which is right here), and by its constructor otherwise.
+        is built by writing the slots directly and then, when its class has a ``__post_init__`` of its own, calling it
+        (the base one only settles the id, which is right here); a class the slots cannot be written for is built by
+        its constructor.
 
         Parameters
         ----------
@@ -1078,16 +1080,25 @@ class Codec:
                 body.append(f"        v{position} = D{position}(data[{key}])")
         count = len(tc.fields)
         slots: dict[str, Any] = {name: getattr(cls, name, None) for name in [*decls, "id"]}
-        direct = (cls.__post_init__ is Node.__post_init__  # type: ignore[attr-defined]
-                  and all(type(slot).__name__ == "member_descriptor" for slot in slots.values())
-                  and all(f.init for f in dataclasses.fields(cls)))
+        own_checks = cls.__post_init__ is not Node.__post_init__  # type: ignore[attr-defined]
+        # The slots can be written directly when every field is an ``__init__`` argument of a plain slot and the class
+        # has no init-only variable (its ``__post_init__`` would take it): then the constructor does nothing but set
+        # each field and call ``__post_init__``, which is what the generated function does too.
+        direct = (all(type(slot).__name__ == "member_descriptor" for slot in slots.values())
+                  and all(f.init for f in dataclasses.fields(cls))
+                  and len(inspect.signature(cls.__post_init__).parameters) == 1)  # type: ignore[attr-defined]
         if direct:
             build = ["        made = NEW(cls)"]
             for position, each in enumerate(tc.fields):
                 namespace[f"S{position}"] = slots[each.name].__set__
                 build.append(f"        S{position}(made, v{position})")
             namespace["SID"] = slots["id"].__set__
-            build.append("        SID(made, own)\n        return made")
+            build.append("        SID(made, own)")
+            if own_checks:
+                # The class's own checks, run on the finished record exactly as the constructor would run them. A
+                # refusal is an exception, which makes the function answer ``None``: the strict path then raises it.
+                build.append("        made.__post_init__()")
+            build.append("        return made")
         elif tc.positional:
             args = "".join(f"v{position}, " for position in range(count))
             build = [f"        return cls({args}id=own)"]

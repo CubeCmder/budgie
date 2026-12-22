@@ -10,7 +10,7 @@ limits); a setting left out has its default::
             {"spec": {"kind": "regex", "pattern": "GROCER", "field": "any"}},
             {"spec": {"kind": "keyword", "keyword": "grocery", "threshold": 0.0}, "priority": 1}]}}}}}}
 
-Specs and limits are written as in the project file (``budgie.project.specs``), so every rule survives a write and a read.
+Specs and limits are written by ``budgie.project.specs``, so every rule survives a write and a read.
 """
 from __future__ import annotations
 

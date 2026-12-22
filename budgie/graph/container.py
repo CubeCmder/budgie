@@ -684,6 +684,8 @@ class Container:
             below the plan's minimum version is refused with a message that names the minimum.
         MigrationError
             When the migration failed (the file is unchanged and the message names the backup).
+        ContainerError
+            When SQLite's own check finds the file damaged.
         LoadRefused
             When a row cannot be decoded, or the records fail a kernel check. Every bad row is listed with its
             type, id and field, and nothing is loaded.
@@ -697,6 +699,10 @@ class Container:
             header = read_header(source, spec.application_id, spec.version_offset)
         check_header(header, spec)
         with connect(source) as connection:
+            # Damage outside the rows (an index, an owner's tables, a free page) would not show in reading them, and the
+            # next save would build on it. It costs a few milliseconds for a file of 10 MB.
+            if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ContainerError(f"{source} is damaged (database check failed)")
             rows = connection.execute("SELECT type, id, fields FROM nodes").fetchall()
         with _collection_paused():
             records, problems = codec_of(spec.schema).decode_rows(rows)
@@ -993,7 +999,8 @@ class Owner:
     Its tables are named ``<owner>_<table>``; the kernel never reads them, a migration never touches them, a
     write to them does not change the revision, ``Container.save_as`` copies them, and an export does not. An
     owner can use only its own tables (a SQLite authorizer enforces it). Each call opens its own connection and
-    runs in one ``BEGIN IMMEDIATE`` transaction, as the ledger's saves do.
+    runs in one transaction: ``BEGIN IMMEDIATE`` for a write, as the ledger's saves do, and a plain one for
+    ``query``, which takes no write lock and so works on a file that may only be read.
 
     Parameters
     ----------
@@ -1027,8 +1034,13 @@ class Owner:
         return self._prefix + table
 
     @contextmanager
-    def transaction(self) -> Iterator[OwnerTransaction]:
+    def transaction(self, *, read_only: bool = False) -> Iterator[OwnerTransaction]:
         """Run several statements in one transaction: committed when the block ends, undone when it raises.
+
+        Parameters
+        ----------
+        read_only : bool
+            True for statements that only read: no write lock is asked for. Default false.
 
         Yields
         ------
@@ -1041,7 +1053,7 @@ class Owner:
             When a statement touches a table that is not this owner's.
         """
         with connect(self._path) as connection:
-            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("BEGIN" if read_only else "BEGIN IMMEDIATE")
             refused: list[str] = []
             connection.set_authorizer(_authorizer(self._prefix, refused))
             try:
@@ -1060,8 +1072,8 @@ class Owner:
             return tx.execute(sql, params)
 
     def query(self, sql: str, params: Sequence[Any] = ()) -> list[tuple[Any, ...]]:
-        """Run a ``SELECT`` and return its rows (see ``OwnerTransaction.query``)."""
-        with self.transaction() as tx:
+        """Run a ``SELECT`` and return its rows (see ``OwnerTransaction.query``). Nothing is written or locked."""
+        with self.transaction(read_only=True) as tx:
             return tx.query(sql, params)
 
     def version(self) -> int | None:

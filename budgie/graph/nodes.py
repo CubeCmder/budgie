@@ -258,6 +258,8 @@ class Node:
         if args is None:
             raise TypeError(f"{kind.__qualname__} is not decorated with @node")
         current: Any = self.id
+        if type(current) is Id and current.int and current.kind is kind:
+            return  # settled already: an assigned id of this kind (decoding and ``replace`` hand records one)
         if isinstance(current, UUID) and not isinstance(current, Id):
             current = Id(current, kind)  # a plain UUID (decoding, tests) is given the type's kind
         elif not isinstance(current, Id):

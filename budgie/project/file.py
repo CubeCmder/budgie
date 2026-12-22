@@ -1,62 +1,40 @@
-"""The project file: a ledger state kept in a SQLite database, saved incrementally.
+"""The project file: a ledger state kept in a kernel container (SQLite), saved incrementally.
 
-Why SQLite
-----------
-* **Incremental saves.** States are immutable and ``diff`` says exactly what differs from the last
-  saved one, so a save writes only those rows: a handful of changes cost milliseconds, however big
-  the ledger is.
-* **Atomic.** A save is one SQL transaction. A crash or power cut leaves the previous version.
-* **Versioned.** The schema version is in the file; older files are upgraded on open, after a backup.
+``ProjectFile`` is a thin wrapper over ``budgie.graph.container.Container``. The container does the work (whole-or-nothing
+creation, the header and manifest checks, every kernel check on load, incremental saves in one transaction, the check
+against changes made behind the program's back, ``save_as``); this module gives it the ledger's face: it takes and
+returns ``LedgerState``, turns every expected failure into a ``ProjectError`` with a message a person can act on, and
+keeps the interface's own data (named filters, the last filter, the arrangement of pages) in the tables of the owner
+``ui`` (``budgie.project.format``), outside the ledger.
 
-The file is safe in a synced folder (OneDrive and the like) because no connection stays open and
-SQLite's rollback journal (not WAL, which leaves side files) is used. A revision number detects a file
-changed behind the program's back, which is how a sync conflict would show.
+The file is safe in a synced folder (OneDrive and the like) because no connection stays open and SQLite's rollback
+journal (not WAL, which leaves side files) is used. A revision number detects a file changed behind the program's
+back, which is how a sync conflict would show. A project holds the ledger only: not the undo history, not the index.
 
-A project holds the ledger state only: not the undo history, not the index (it is rebuilt).
+The format is a **draft** (see ``budgie.project.format``): a file of the builds before the kernel is refused with the
+way to convert it, and so is a draft written by another build.
 """
 from __future__ import annotations
 
-import dataclasses
 import sqlite3
-from collections.abc import Iterator
-from contextlib import closing, contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
-from budgie.ledger.diff import StateDiff, diff
-from budgie.ledger.records.categories import CategoryRecord
-from budgie.ledger.records.rules import RuleRecord
-from budgie.project import migrations
-from budgie.project.tables import TABLES
+from budgie.graph.container import (
+    Container, ContainerError, ManifestMismatch, NotAProject, Owner, SaveResult, check_header, connect,
+)
+from budgie.ledger.schema import BUDGIE
 from budgie.ledger.state import LedgerState
+from budgie.project.format import (
+    APPLICATION_ID, LEGACY_APPLICATION_ID, SPEC, STORES, UI_OWNER, UI_TABLES, UI_VERSION,
+)
 
 __all__ = ["ProjectError", "ProjectFile", "ProjectInfo", "SaveResult"]
 
 
 class ProjectError(Exception):
-    """A project file cannot be opened, upgraded or saved. The message says why and what is safe."""
-
-
-@dataclass(frozen=True)
-class SaveResult:
-    """What a save wrote.
-
-    Attributes
-    ----------
-    inserted, updated, deleted : int
-        Rows added, replaced and removed.
-    """
-
-    inserted: int = 0
-    updated: int = 0
-    deleted: int = 0
-
-    @property
-    def written(self) -> int:
-        """Total rows touched."""
-        return self.inserted + self.updated + self.deleted
+    """A project file cannot be opened, saved or copied. The message says why and what is safe."""
 
 
 @dataclass(frozen=True)
@@ -72,7 +50,7 @@ class ProjectInfo:
     revision : int
         How many saves it has had.
     counts : dict[str, int]
-        Rows per store.
+        Rows per store, keyed by the name of the store of ``LedgerState`` (``"persons"``, ``"transactions"``, ...).
     created_at, saved_at : str
         ISO timestamps (UTC).
     """
@@ -85,143 +63,93 @@ class ProjectInfo:
     saved_at: str
 
 
-def _now() -> str:
-    """The current time as an ISO 8601 UTC string."""
-    return datetime.now(timezone.utc).isoformat()
+#: What the name of an interface setting starts with in ``ui_settings``, so one can never be taken for the last filter,
+#: which has a key of its own.
+_VIEW_PREFIX = "view."
+_LAST_FILTER = "last_filter"
 
 
-@contextmanager
-def _connect(path: Path) -> Iterator[sqlite3.Connection]:
-    """Open a connection that is always closed again.
+def _check_application(path: Path) -> None:
+    """Refuse a file that is not a project of this format, before anything of it is read.
+
+    A file of the format before the kernel gets its own message: it carries the old application id, which the kernel
+    would only call "not a project of this application". Nothing is written: the file is opened to read two header
+    numbers and closed again.
 
     Parameters
     ----------
     path : Path
-        The database file.
-
-    Yields
-    ------
-    sqlite3.Connection
-        A connection in autocommit mode (transactions are explicit), with the rollback journal and
-        full synchronisation, so a save is durable when it returns.
+        The file to look at.
 
     Raises
     ------
     ProjectError
-        If the file exists but is not a database.
-    """
-    with closing(sqlite3.connect(path, timeout=5.0, isolation_level=None)) as connection:
-        try:
-            connection.execute("PRAGMA journal_mode=DELETE")
-            connection.execute("PRAGMA synchronous=FULL")
-        except sqlite3.DatabaseError as error:     # e.g. a file that is not a database at all
-            raise ProjectError(f"{path} is not a readable project file: {error}") from error
-        yield connection
-
-
-#: What the name of an interface setting starts with in the ``meta`` table, so one can never be taken for a value of
-#: the file itself (the revision, the dates).
-_VIEW_PREFIX = "view."
-
-
-def _meta(connection: sqlite3.Connection, key: str) -> Optional[str]:
-    """One value of the ``meta`` table, or ``None``."""
-    row = connection.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
-    return None if row is None else str(row[0])
-
-
-def _set_meta(connection: sqlite3.Connection, key: str, value: str) -> None:
-    """Set one value of the ``meta`` table."""
-    connection.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
-
-
-def _check_header(connection: sqlite3.Connection, path: Path) -> int:
-    """Check that a database is a Budgie project this code can read; return its version.
-
-    Raises
-    ------
-    ProjectError
-        If it is not a project, or was written by a newer version of the program.
+        When the file is missing or not a database, is a file of the older format (the message names the conversion
+        tool and says the file is untouched), or has another application id.
     """
     try:
-        application = connection.execute("PRAGMA application_id").fetchone()[0]
-        version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+        with connect(path) as connection:
+            application = int(connection.execute("PRAGMA application_id").fetchone()[0])
+    except NotAProject as error:
+        raise ProjectError(str(error)) from error
     except sqlite3.DatabaseError as error:
         raise ProjectError(f"{path} is not a readable project file: {error}") from error
-    if application != migrations.APPLICATION_ID:
-        raise ProjectError(f"{path} is not a Budgie project file")
-    if version > migrations.SCHEMA_VERSION:
+    if application == LEGACY_APPLICATION_ID:
         raise ProjectError(
-            f"{path} was made by a newer version of the program (file version {version}, this program "
-            f"reads up to {migrations.SCHEMA_VERSION}); update the program to open it"
-        )
-    return version
+            f"{path} is a project file in the old format (made before the graph kernel). It was not opened and is left as it "
+            f"is; convert it to the new format with tools/convert_legacy_project.py")
+    if application != APPLICATION_ID:
+        raise ProjectError(f"{path} is not a Budgie project file")
 
 
-def _backup(source: Path, destination: Path) -> None:
-    """Copy a database with SQLite's backup API (safe even if it changes while copying)."""
-    with closing(sqlite3.connect(source)) as origin, closing(sqlite3.connect(destination)) as target:
-        origin.backup(target)
+def _refusal(error: ContainerError) -> ProjectError:
+    """The ``ProjectError`` for a failure of the container.
 
+    Parameters
+    ----------
+    error : ContainerError
+        What the container raised.
 
-def _backup_path(path: Path, version: int) -> Path:
-    """A name for the backup made before upgrading from ``version``, not yet taken."""
-    candidate = path.with_name(f"{path.name}.v{version}.bak")
-    number = 1
-    while candidate.exists():
-        number += 1
-        candidate = path.with_name(f"{path.name}.v{version}.{number}.bak")
-    return candidate
-
-
-def _read_state(connection: sqlite3.Connection, path: Path) -> LedgerState:
-    """Rebuild the ledger state from the tables, checking every reference.
-
-    The records of every table are loaded together (``LedgerState.load``, which runs every check of a commit once), so a
-    file whose data breaks an invariant is refused instead of loaded half-wrong.
-
-    Raises
-    ------
+    Returns
+    -------
     ProjectError
-        If a row cannot be turned into a record, or the records contradict each other.
+        Its message; for a draft written by another build (a manifest that is not this code's) a message that says what to
+        do first and names, briefly, what differs.
     """
-    records: list[Any] = []
-    for table in TABLES:
-        for row in connection.execute(table.select):
-            try:
-                records.append(table.decode(tuple(row))[1])
-            except (ValueError, KeyError, TypeError, ArithmeticError) as error:
-                raise ProjectError(f"{path}: bad row in {table.name} (id {row[0]}): {error}") from error
-    # SHIM, deleted by step 2 of phase 3 (the conversion tool repairs a legacy file once, outside the app): before the
-    # kernel a rule kept pointing at a deleted category, and a file may hold such a rule. It is detached now.
-    known = {record.id for record in records if isinstance(record, CategoryRecord)}
-    records = [
-        dataclasses.replace(record, category_id=None)
-        if isinstance(record, RuleRecord) and record.category_id is not None and record.category_id not in known
-        else record
-        for record in records
-    ]
-    try:
-        return LedgerState.load(records)
-    except ValueError as error:
-        raise ProjectError(f"{path} is inconsistent: {error}") from error
+    if isinstance(error, ManifestMismatch):
+        names = [change.split(":", 1)[0] for change in error.changes]    # "added enums.x: {long json}" -> "added enums.x"
+        shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+        return ProjectError(
+            f"{str(error).split(' says it is version', 1)[0]} was written by another build of the draft file format, whose data "
+            f"has another shape than this program's. Drafts are not kept compatible between builds, so it was not opened: "
+            f"convert the original project again with tools/convert_legacy_project.py"
+            + (f" (what differs: {shown})" if shown else ""))
+    return ProjectError(str(error))
 
 
 class ProjectFile:
     """A project on disk, tied to the last state saved to or loaded from it.
 
     Make one with ``create`` or ``open``. ``save`` writes only what changed since then.
+
+    Parameters
+    ----------
+    container : Container
+        The open container of the file (its saved graph is the one of ``saved``).
+    saved : LedgerState
+        The state the file holds, as far as this object knows.
     """
 
-    def __init__(self, path: Path, saved: LedgerState, revision: int) -> None:
-        self._path = path
+    def __init__(self, container: Container, saved: LedgerState) -> None:
+        self._container = container
         self._saved = saved
-        self._revision = revision
+        self._ui_found = False      # the tables of ``ui`` are known to be in the file
+        self._ui_ready = False      # ... and have been checked for writing
 
     @property
     def path(self) -> Path:
         """The project file."""
-        return self._path
+        return self._container.path
 
     @property
     def saved_state(self) -> LedgerState:
@@ -262,41 +190,24 @@ class ProjectFile:
         Returns
         -------
         ProjectFile
-            The new project, with ``state`` as its saved state.
+            The new project, with ``state`` as its saved state. The file appears whole or not at all, and an older file
+            under the same name stays as it was when the write fails.
 
         Raises
         ------
         ProjectError
             If the file exists and ``overwrite`` is false, or the folder does not exist.
         """
-        target = Path(path)
-        if target.exists() and not overwrite:
-            raise ProjectError(f"{target} already exists")
-        if not target.parent.is_dir():
-            raise ProjectError(f"the folder {target.parent} does not exist")
-        temporary = target.with_name(target.name + ".new")
-        temporary.unlink(missing_ok=True)
         content = state if state is not None else LedgerState()
         try:
-            with _connect(temporary) as connection:
-                connection.execute(f"PRAGMA application_id = {migrations.APPLICATION_ID}")
-                connection.execute(f"PRAGMA user_version = {migrations.SCHEMA_VERSION}")
-                connection.execute("BEGIN IMMEDIATE")
-                migrations.create_schema(connection)
-                stamp = _now()
-                _set_meta(connection, "created_at", stamp)
-                _set_meta(connection, "saved_at", stamp)
-                _set_meta(connection, "revision", "0")
-                _write(connection, diff(LedgerState(), content))
-                connection.execute("COMMIT")
-            temporary.replace(target)    # the project appears whole or not at all
-        finally:
-            temporary.unlink(missing_ok=True)
-        return cls(target, content, 0)
+            container = Container.create(path, SPEC, content.graph, overwrite=overwrite)
+        except ContainerError as error:
+            raise _refusal(error) from error
+        return cls(container, content)
 
     @classmethod
     def open(cls, path: Path | str) -> tuple[ProjectFile, LedgerState]:
-        """Open a project, upgrading it first if it is from an older version.
+        """Open a project, checking everything in it.
 
         Parameters
         ----------
@@ -311,44 +222,20 @@ class ProjectFile:
         Raises
         ------
         ProjectError
-            If the file is missing, not a project, from a newer program, damaged, inconsistent, or
-            an upgrade fails (the file is then unchanged and the backup is named in the message).
+            If the file is missing, not a project, a file of the old format (it is not touched; the message names the
+            conversion tool), from a newer program, a draft from another build, damaged, or holds records that
+            contradict each other (the message names the records). Nothing is loaded in any of these cases.
         """
         source = Path(path)
-        if not source.is_file():
-            raise ProjectError(f"{source} does not exist")
-        with _connect(source) as connection:
-            version = _check_header(connection, source)
-        if version < migrations.SCHEMA_VERSION:
-            cls._upgrade(source, version)
-        with _connect(source) as connection:
-            try:
-                if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
-                    raise ProjectError(f"{source} is damaged (database check failed)")
-                state = _read_state(connection, source)
-                revision = int(_meta(connection, "revision") or 0)
-            except sqlite3.DatabaseError as error:
-                raise ProjectError(f"{source} cannot be read: {error}") from error
-        return cls(source, state, revision), state
-
-    @staticmethod
-    def _upgrade(path: Path, version: int) -> None:
-        """Bring a project from ``version`` to the current one, with a backup and all-or-nothing."""
-        backup = _backup_path(path, version)
-        _backup(path, backup)
-        with _connect(path) as connection:
-            try:
-                connection.execute("BEGIN IMMEDIATE")
-                migrations.upgrade(connection, version)
-                connection.execute(f"PRAGMA user_version = {migrations.SCHEMA_VERSION}")
-                connection.execute("COMMIT")
-            except Exception as error:
-                if connection.in_transaction:
-                    connection.execute("ROLLBACK")
-                raise ProjectError(
-                    f"{path} could not be upgraded from version {version}: {error}. "
-                    f"The file is unchanged; a copy is in {backup}"
-                ) from error
+        _check_application(source)
+        try:
+            container, graph = Container.open(source, SPEC)
+        except ContainerError as error:
+            raise _refusal(error) from error
+        except sqlite3.DatabaseError as error:       # a page that cannot be read: the file is damaged
+            raise ProjectError(f"{source} cannot be read: {error}") from error
+        state = LedgerState(graph)
+        return cls(container, state), state
 
     @staticmethod
     def info(path: Path | str) -> ProjectInfo:
@@ -367,22 +254,22 @@ class ProjectFile:
         Raises
         ------
         ProjectError
-            If the file is missing or not a project this program can read. A file from an older
-            version is described as it is, not upgraded.
+            If the file is missing or not a project this program can read (the same refusals as ``open`` that need
+            only the header).
         """
         source = Path(path)
-        if not source.is_file():
-            raise ProjectError(f"{source} does not exist")
-        with _connect(source) as connection:
-            version = _check_header(connection, source)
-            counts = {}
-            for table in TABLES:
-                try:
-                    counts[table.store] = int(connection.execute(f"SELECT COUNT(*) FROM {table.name}").fetchone()[0])
-                except sqlite3.OperationalError:
-                    counts[table.store] = 0   # a table an older version did not have yet
-            return ProjectInfo(source, version, int(_meta(connection, "revision") or 0), counts,
-                               _meta(connection, "created_at") or "", _meta(connection, "saved_at") or "")
+        _check_application(source)
+        try:
+            header = Container.info(source, SPEC)
+            check_header(header, SPEC)
+            with connect(source) as connection:
+                found = dict(connection.execute("SELECT type, COUNT(*) FROM nodes GROUP BY type").fetchall())
+        except ContainerError as error:
+            raise _refusal(error) from error
+        except sqlite3.DatabaseError as error:
+            raise ProjectError(f"{source} cannot be read: {error}") from error
+        counts = {store: int(found.get(BUDGIE.name_of(kind), 0)) for kind, store in STORES.items()}
+        return ProjectInfo(source, header.version, header.revision, counts, header.created_at, header.saved_at)
 
     # --- saving ---
 
@@ -398,7 +285,7 @@ class ProjectFile:
         -------
         SaveResult
             Rows inserted, replaced and deleted. Nothing is written, and the file is not even
-            opened, when ``state`` is the state already saved.
+            opened, when ``state`` is the state already saved or holds the same records.
 
         Raises
         ------
@@ -408,38 +295,24 @@ class ProjectFile:
         """
         if state is self._saved:
             return SaveResult()
-        changes = diff(self._saved, state)
         try:
-            with _connect(self._path) as connection:
-                connection.execute("BEGIN IMMEDIATE")
-                try:
-                    found = int(_meta(connection, "revision") or 0)
-                    if found != self._revision:
-                        raise ProjectError(
-                            f"{self._path} was changed by something else since it was opened "
-                            f"(revision {found}, expected {self._revision}); nothing was saved"
-                        )
-                    result = _write(connection, changes)
-                    _set_meta(connection, "revision", str(self._revision + 1))
-                    _set_meta(connection, "saved_at", _now())
-                    connection.execute("COMMIT")
-                except BaseException:
-                    if connection.in_transaction:
-                        connection.execute("ROLLBACK")
-                    raise
-        except sqlite3.DatabaseError as error:
-            raise ProjectError(f"could not save {self._path}: {error}") from error
+            result = self._container.save(state.graph)
+        except ContainerError as error:
+            raise _refusal(error) from error
         self._saved = state
-        self._revision += 1
         return result
 
     def save_as(self, path: Path | str, state: LedgerState, *, overwrite: bool = False) -> ProjectFile:
         """Write ``state`` to a new file and continue working with that one.
 
+        The new file is written from ``state`` in memory, whole or not at all, so this is also the way out when this
+        file was changed behind the program's back. The interface's data (named filters, the last filter, the
+        arrangement of pages) goes along.
+
         Parameters
         ----------
         path : Path or str
-            The new file.
+            The new file; not this one.
         state : LedgerState
             What to put in it.
         overwrite : bool, optional
@@ -449,27 +322,84 @@ class ProjectFile:
         -------
         ProjectFile
             The project for the new file; this one is left as it was.
+
+        Raises
+        ------
+        ProjectError
+            If the new file exists and ``overwrite`` is false, its folder does not exist, or it is this file.
         """
-        other = ProjectFile.create(path, state, overwrite=overwrite)
-        for name, body in self.saved_filters().items():
-            other.save_filter(name, body)
-        last = self.last_filter()
-        if last is not None:
-            other.set_last_filter(last)
-        for name, body in self.view_settings().items():
-            other.set_view_setting(name, body)
-        return other
-
-    # --- views of the ledger (not part of it: no undo, no revision) ---
-
-    @contextmanager
-    def _views(self) -> Iterator[sqlite3.Connection]:
-        """A connection for the parts of the file that are no ledger; a database error becomes a ``ProjectError``."""
         try:
-            with _connect(self._path) as connection:
-                yield connection
-        except sqlite3.Error as error:
-            raise ProjectError(f"could not use {self._path}: {error}") from error
+            made = self._container.save_as(path, state.graph, overwrite=overwrite)
+        except ContainerError as error:
+            raise _refusal(error) from error
+        return ProjectFile(made.container, state)
+
+    # --- the interface's data (not part of the ledger: no undo, no revision) ---
+
+    def _has_ui(self) -> bool:
+        """Whether the file has the tables of ``ui``, found out without writing.
+
+        Reading a setting must not change the file: it may be one that can only be read, or one that a sync service
+        watches. A file without the tables (an export) simply has no settings yet.
+
+        Raises
+        ------
+        ProjectError
+            If the file holds tables of a newer version of the interface.
+        """
+        if not self._ui_found:
+            try:
+                stored = self._container.owner(UI_OWNER).version()
+            except (ContainerError, sqlite3.DatabaseError) as error:
+                raise ProjectError(f"could not use {self.path}: {error}") from error
+            if stored is None:
+                return False
+            if stored > UI_VERSION:
+                raise ProjectError(f"the {UI_OWNER!r} tables in {self.path} are version {stored}; this program reads up to "
+                                   f"version {UI_VERSION}")
+            self._ui_found = True       # tables are never taken away again, so one look is enough
+        return True
+
+    def _ui(self) -> Owner:
+        """The owner ``ui`` of this file, its tables made on first use. For writing; a read asks ``_has_ui`` first.
+
+        Returns
+        -------
+        Owner
+            Where the interface's tables are. A file made by an export has none until now; they are made empty.
+
+        Raises
+        ------
+        ProjectError
+            If the file holds tables of a newer version of the interface.
+        """
+        owner = self._container.owner(UI_OWNER)
+        if not self._ui_ready:
+            try:
+                owner.ensure_tables(UI_VERSION, UI_TABLES)   # a version below UI_VERSION would be migrated here
+            except ContainerError as error:
+                raise ProjectError(str(error)) from error
+            self._ui_ready = True
+        return owner
+
+    def _read(self, sql: str, *parameters: object) -> list[tuple[object, ...]]:
+        """Rows of a ``SELECT`` on the tables of ``ui``, none when the file has no such tables.
+
+        Nothing is written. A failure becomes a ``ProjectError``.
+        """
+        if not self._has_ui():
+            return []
+        try:
+            return self._container.owner(UI_OWNER).query(sql, parameters)
+        except ContainerError as error:
+            raise ProjectError(f"could not use {self.path}: {error}") from error
+
+    def _write(self, sql: str, *parameters: object) -> int:
+        """Run one statement on the tables of ``ui`` in a transaction; returns the rows it changed."""
+        try:
+            return self._ui().execute(sql, parameters)
+        except ContainerError as error:
+            raise ProjectError(f"could not use {self.path}: {error}") from error
 
     def saved_filters(self) -> dict[str, str]:
         """The filters the user named.
@@ -479,8 +409,8 @@ class ProjectFile:
         dict[str, str]
             Name to the text that was stored with it, in the order they were first saved.
         """
-        with self._views() as connection:
-            return {str(n): str(b) for n, b in connection.execute("SELECT name, body FROM saved_filters ORDER BY rowid")}
+        table = self._container.owner(UI_OWNER).table("saved_filters")
+        return {str(n): str(b) for n, b in self._read(f"SELECT name, body FROM {table} ORDER BY rowid")}
 
     def save_filter(self, name: str, body: str) -> None:
         """Keep a filter under a name, replacing the one with that name.
@@ -492,30 +422,26 @@ class ProjectFile:
         body : str
             What to keep, as text.
         """
-        with self._views() as connection:
-            exists = connection.execute("SELECT 1 FROM saved_filters WHERE name = ?", (name,)).fetchone()
-            if exists:     # an update keeps the place of the filter in the list
-                connection.execute("UPDATE saved_filters SET body = ? WHERE name = ?", (body, name))
-            else:
-                connection.execute("INSERT INTO saved_filters (name, body) VALUES (?, ?)", (name, body))
+        table = self._ui().table("saved_filters")
+        try:
+            with self._ui().transaction() as tx:
+                # An update keeps the place of the filter in the list; only a new name is added at the end.
+                if tx.execute(f"UPDATE {table} SET body = ? WHERE name = ?", (body, name)) < 1:
+                    tx.execute(f"INSERT INTO {table} (name, body) VALUES (?, ?)", (name, body))
+        except ContainerError as error:
+            raise ProjectError(f"could not use {self.path}: {error}") from error
 
     def delete_filter(self, name: str) -> None:
         """Forget a named filter (nothing happens when there is none with that name)."""
-        with self._views() as connection:
-            connection.execute("DELETE FROM saved_filters WHERE name = ?", (name,))
+        self._write(f"DELETE FROM {self._ui().table('saved_filters')} WHERE name = ?", name)
 
     def last_filter(self) -> Optional[str]:
         """The filter the user had when the project was last closed, as text, or ``None``."""
-        with self._views() as connection:
-            return _meta(connection, "last_filter")
+        return self._setting(_LAST_FILTER)
 
     def set_last_filter(self, body: Optional[str]) -> None:
         """Keep the filter in use, or forget it (``None``)."""
-        with self._views() as connection:
-            if body is None:
-                connection.execute("DELETE FROM meta WHERE key = 'last_filter'")
-            else:
-                _set_meta(connection, "last_filter", body)
+        self._set_setting(_LAST_FILTER, body)
 
     def view_settings(self) -> dict[str, str]:
         """Everything the interface keeps in this project (see ``view_setting``).
@@ -525,10 +451,9 @@ class ProjectFile:
         dict[str, str]
             Name to text, for every setting that is kept.
         """
-        with self._views() as connection:
-            rows = connection.execute("SELECT key, value FROM meta WHERE substr(key, 1, ?) = ?",
-                                      (len(_VIEW_PREFIX), _VIEW_PREFIX))
-            return {str(key)[len(_VIEW_PREFIX):]: str(value) for key, value in rows}
+        table = self._container.owner(UI_OWNER).table("settings")
+        rows = self._read(f"SELECT key, value FROM {table} WHERE substr(key, 1, ?) = ?", len(_VIEW_PREFIX), _VIEW_PREFIX)
+        return {str(key)[len(_VIEW_PREFIX):]: str(value) for key, value in rows}
 
     def view_setting(self, name: str) -> Optional[str]:
         """A text that the interface keeps with the project, such as how a page is arranged.
@@ -546,8 +471,7 @@ class ProjectFile:
         Optional[str]
             The text kept under that name, or ``None``.
         """
-        with self._views() as connection:
-            return _meta(connection, _VIEW_PREFIX + name)
+        return self._setting(_VIEW_PREFIX + name)
 
     def set_view_setting(self, name: str, body: Optional[str]) -> None:
         """Keep a text of the interface under a name, or forget it.
@@ -559,11 +483,21 @@ class ProjectFile:
         body : Optional[str]
             The text to keep; ``None`` removes the setting from the file.
         """
-        with self._views() as connection:
-            if body is None:
-                connection.execute("DELETE FROM meta WHERE key = ?", (_VIEW_PREFIX + name,))
-            else:
-                _set_meta(connection, _VIEW_PREFIX + name, body)
+        self._set_setting(_VIEW_PREFIX + name, body)
+
+    def _setting(self, key: str) -> Optional[str]:
+        """The text under ``key`` in ``ui_settings``, or ``None``."""
+        table = self._container.owner(UI_OWNER).table("settings")
+        rows = self._read(f"SELECT value FROM {table} WHERE key = ?", key)
+        return str(rows[0][0]) if rows else None
+
+    def _set_setting(self, key: str, body: Optional[str]) -> None:
+        """Keep ``body`` under ``key`` in ``ui_settings``, or remove the key when ``body`` is ``None``."""
+        table = self._ui().table("settings")
+        if body is None:
+            self._write(f"DELETE FROM {table} WHERE key = ?", key)
+        else:
+            self._write(f"INSERT OR REPLACE INTO {table} (key, value) VALUES (?, ?)", key, body)
 
     def backup(self, destination: Path | str) -> Path:
         """Copy the project file as it is on disk (not including unsaved changes).
@@ -578,35 +512,4 @@ class ProjectFile:
         Path
             The copy.
         """
-        target = Path(destination)
-        target.unlink(missing_ok=True)
-        _backup(self._path, target)
-        return target
-
-
-def _write(connection: sqlite3.Connection, changes: StateDiff) -> SaveResult:
-    """Write a diff into an open transaction.
-
-    Parameters
-    ----------
-    connection : sqlite3.Connection
-        A connection inside a transaction.
-    changes : StateDiff
-        What to write.
-
-    Returns
-    -------
-    SaveResult
-        Rows written, by kind.
-    """
-    inserted = updated = deleted = 0
-    for table in TABLES:
-        part = getattr(changes, table.store)
-        if not part:
-            continue
-        rows = [table.encode(key, record) for key, record in part.added.items()]
-        rows += [table.encode(key, new) for key, (_, new) in part.changed.items()]
-        connection.executemany(table.upsert, rows)
-        connection.executemany(table.delete, [(str(key),) for key in part.removed])
-        inserted, updated, deleted = inserted + len(part.added), updated + len(part.changed), deleted + len(part.removed)
-    return SaveResult(inserted, updated, deleted)
+        return self._container.backup(destination)

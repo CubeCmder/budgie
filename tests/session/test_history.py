@@ -210,3 +210,22 @@ class TestLimit(TestCase):
         self.assertEqual(1, len(history.base.persons))                  # what stood before "Add b"
         session.jump_to(0)
         self.assertEqual(1, len(session.state.persons))
+
+
+class TestADiffIsCheapToKeep(TestCase):
+    """The session keeps one diff for each step of its history, so the empty parts of a diff must not cost memory."""
+
+    def test_every_empty_part_of_every_diff_is_the_same_object(self):
+        person = PersonRecord(uuid4(), "Pat", "#112233")
+        first = diff(LedgerState(), LedgerState().with_persons([person]))
+        second = diff(LedgerState().with_persons([person]), LedgerState())
+        empties = [part.added for part in (first.accounts, first.rules, second.accounts, second.goals)]
+        empties += [part.changed for part in (first.persons, first.accounts, second.persons)]
+        empties += [first.accounts.removed, second.categories.changed]
+        self.assertEqual(1, len({id(each) for each in empties}))
+        self.assertEqual({}, dict(empties[0]))
+
+    def test_the_shared_empty_part_cannot_be_changed(self):
+        empty = diff(LedgerState(), LedgerState()).persons.added
+        with self.assertRaises(TypeError):
+            empty["x"] = 1                       # type: ignore[index]

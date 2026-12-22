@@ -5,13 +5,15 @@ case: ``Id.from_int`` and the cached hash, the generated row decoders, the deriv
 checks of references, and ``Map`` built from pairs. A fast path may only be quicker. Here each one is compared with
 the plain path it replaces on many inputs (fixed seeds, so a failure repeats), edge cases and malformed data included.
 """
+import json
 import pickle
 import random
 import re
-from dataclasses import replace
+from dataclasses import InitVar, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from unittest import TestCase
+from unittest.mock import patch
 from uuid import UUID
 
 from graph_kitchen import Owner, Thing
@@ -293,13 +295,17 @@ class Guarded(Node):
 
 
 class TestARecordWithItsOwnPostInit(TestCase):
-    def test_it_is_built_by_its_constructor_so_the_hook_runs(self):
+    def rows(self):
         schema = Schema(nodes={"guarded": Guarded}, values={}, enums={}, namespaces={"guarded": UUID(int=0x6001)})
         codec = codec_of(schema)
         good, bad = Guarded(1, 2, "n"), Guarded(1, 2)
         rows = [("guarded", str(good.id), codec.encode(good)), ("guarded", str(bad.id), codec.encode(bad))]
         broken = canonical_json({"high": 1, "low": 5, "note": None})
         rows.append(("guarded", str(Id.new(Guarded)), broken))
+        return codec, good, bad, rows
+
+    def test_its_hook_runs_on_every_decoded_record_and_refuses_as_the_strict_path_does(self):
+        codec, good, bad, rows = self.rows()
         records, problems = codec.decode_rows(rows)
         self.assertEqual({r.id for r in records}, {good.id, bad.id})
         self.assertEqual([p.kind for p in problems], ["rejected"])
@@ -307,6 +313,71 @@ class TestARecordWithItsOwnPostInit(TestCase):
         with self.assertRaises(EncodingError) as slow:
             codec.decode(*rows[2])
         self.assertEqual(problems[0], slow.exception.problem)
+
+    def test_it_is_built_by_writing_its_slots_and_not_by_its_constructor(self):
+        codec, good, bad, rows = self.rows()
+        with patch.object(Guarded, "__init__", side_effect=AssertionError("the constructor must not run")):
+            records, problems = codec.decode_rows(rows)
+        self.assertEqual({r.id for r in records}, {good.id, bad.id})
+        self.assertEqual(len(problems), 1)
+        fast = codec._fast_decoder(codec._by_name["guarded"])
+        self.assertIsNotNone(fast(rows[0][1], json.loads(rows[0][2])))     # built here, by the generated function
+        self.assertIsNone(fast(rows[2][1], json.loads(rows[2][2])))        # the hook's refusal: left to the strict path
+
+    def test_what_it_builds_equals_what_the_strict_path_builds(self):
+        codec, good, bad, rows = self.rows()
+        records, _ = codec.decode_rows(rows[:2])
+        strict = [codec.decode(*row) for row in rows[:2]]
+        self.assertEqual(sorted(records, key=lambda r: r.id.int), sorted(strict, key=lambda r: r.id.int))
+        for made in records:
+            self.assertIs(type(made.id), Id)
+            self.assertIs(made.id.kind, Guarded)
+
+    def test_a_class_that_changes_a_field_in_its_hook_gives_the_same_value_on_both_paths(self):
+        schema = Schema(nodes={"zoned": Zoned}, values={}, enums={}, namespaces={"zoned": UUID(int=0x6002)})
+        codec = codec_of(schema)
+        made = Zoned(datetime(2026, 1, 1, 3, tzinfo=UTC), "x")
+        row = ("zoned", str(made.id), codec.encode(made))
+        fast, problems = codec.decode_rows([row])
+        self.assertEqual((problems, fast), ([], [codec.decode(*row)]))
+        self.assertEqual(fast[0].moment.hour, 3)
+        self.assertEqual(fast[0].shout, "X")          # the hook ran and its change is in the record
+
+    def test_a_hook_that_takes_an_argument_is_left_to_the_constructor(self):
+        schema = Schema(nodes={"needy": Needy}, values={}, enums={}, namespaces={"needy": UUID(int=0x6003)})
+        codec = codec_of(schema)
+        row = ("needy", str(Needy(1).id), codec.encode(Needy(1)))
+        records, problems = codec.decode_rows([row])
+        self.assertEqual((problems, records), ([], [codec.decode(*row)]))
+        fast = codec._fast_decoder(codec._by_name["needy"])
+        self.assertEqual(records[0], fast(row[1], json.loads(row[2])))     # the generated function itself builds it
+
+
+@node
+class Zoned(Node):
+    """A record whose hook changes a field (as a transaction's date is moved to UTC)."""
+
+    moment: datetime
+    note: str
+
+    @property
+    def shout(self) -> str:
+        return self.note
+
+    def __post_init__(self) -> None:
+        Node.__post_init__(self)
+        object.__setattr__(self, "note", self.note.upper())
+
+
+@node
+class Needy(Node):
+    """A record whose hook asks for an init-only argument: the slots cannot be written for it."""
+
+    value: int
+    extra: InitVar[int] = 0
+
+    def __post_init__(self, extra: int) -> None:
+        Node.__post_init__(self)
 
 
 class TestReferencesAreCheckedLikeACommit(TestCase):
