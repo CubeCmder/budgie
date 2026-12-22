@@ -3,9 +3,8 @@ from __future__ import annotations
 from enum import Enum, Flag, auto
 from typing import Any, Optional
 
-from budgie.graph import Id, Node, node
+from budgie.graph import Id, Node, Ref, node
 from budgie.ledger.records.categories import CategoryRecord
-from budgie.ledger.records.refs import Ref
 from budgie.ledger.records.rules import RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
 

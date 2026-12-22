@@ -8,9 +8,8 @@ from __future__ import annotations
 from enum import Enum
 from typing import Optional
 
-from budgie.graph import Node, node
+from budgie.graph import Node, Ref, node
 from budgie.ledger.ids import GroupId, MembershipId, TransactionId
-from budgie.ledger.records.refs import Ref
 from budgie.ledger.records.transaction import TransactionRecord
 
 
@@ -30,7 +29,7 @@ class GroupRecord(Node):
         Free text.
     """
 
-    id: GroupId  # type: ignore[assignment]  # Node types its id Id[Any]; a caller passes a plain UUID
+    id: GroupId
     name: str
     color: Optional[str] = None
     note: str = ""

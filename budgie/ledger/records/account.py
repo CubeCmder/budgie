@@ -3,10 +3,9 @@ from __future__ import annotations
 from enum import Enum, IntEnum
 from typing import Optional
 
-from budgie.graph import Node, OnDelete, node, norm, ref
+from budgie.graph import Node, OnDelete, Ref, node, norm, ref
 from budgie.ledger.ids import AccountId
 from budgie.ledger.records.person import PersonRecord
-from budgie.ledger.records.refs import Ref
 
 class SignConvention(IntEnum):
     PositiveIsExpense = -1   # credit cards, loans: raw positive = expense
@@ -50,7 +49,7 @@ class AccountRecord(Node, unique=[("owner_id", norm("name", "casefold_strip"))])
     ``owner_id`` keeps its delete policy from before the kernel: deleting the owner deletes the account (and
     everything under it), where the kernel would by default only clear an optional reference.
     """
-    id:                    AccountId  # type: ignore[assignment]  # Node types its id Id[Any]; a caller passes a UUID
+    id:                    AccountId
     name:                  str
     type:                  AccountType
     institution:           str                 = ""

@@ -11,11 +11,10 @@ from decimal import Decimal
 from enum import Enum
 from typing import Optional
 
-from budgie.graph import Node, OnDelete, node, ref
+from budgie.graph import Node, OnDelete, Ref, node, ref
 from budgie.ledger.ids import GoalId
 from budgie.ledger.records.categories import CategoryRecord
 from budgie.ledger.records.groups import GroupRecord
-from budgie.ledger.records.refs import Ref
 
 
 class GoalUnit(str, Enum):
@@ -53,7 +52,7 @@ class GoalRecord(Node):
         a goal on a category has no unit.
     """
 
-    id: GoalId  # type: ignore[assignment]  # Node types its id Id[Any]; a caller passes a plain UUID
+    id: GoalId
     amount: Decimal
     # A goal goes with the category or group it is set on (an undo brings it back), though each is optional.
     category_id: Optional[Ref[CategoryRecord]] = ref(on_delete=OnDelete.CASCADE, default=None)

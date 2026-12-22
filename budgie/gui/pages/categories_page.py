@@ -15,7 +15,6 @@ of the project (saved, undoable), after which the page redraws.
 from __future__ import annotations
 
 from typing import Callable, Optional
-from uuid import uuid4
 
 from PyQt5.QtCore import Qt, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QIcon
@@ -39,8 +38,8 @@ from budgie.gui.widgets.category_rows import TreeRow, color_of_type
 from budgie.gui.logic.category_ops import add_category, assigned_counts, sibling_name_taken
 from budgie.analysis.entries import CategoryGroup, CategoryView, Entry, build_entries
 from budgie.gui.style import painted_icon
-from budgie.ledger.ids import CategoryId
-from budgie.ledger.records.categories import CategoryLevel, CategoryType
+from budgie.ledger.ids import CategoryId, Id
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
 from budgie.ledger.state import LedgerState
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.layouts import clear_layout, keep_scroll
@@ -491,7 +490,7 @@ class CategoriesPage(ReloadingPage):
             QMessageBox.warning(self, "Cannot create category",
                                 f"A {cat_type.value} category named “{name}” already exists.")
             return
-        new_id = uuid4()
+        new_id = Id.new(CategoryRecord)
         self._selection = ("cat", new_id)
         self._edit(add_category(cat_type, name, new_id), f"Add category {name}")
 

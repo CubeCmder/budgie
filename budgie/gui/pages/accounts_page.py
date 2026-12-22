@@ -14,7 +14,6 @@ from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Callable, Optional
-from uuid import uuid4
 
 from PyQt5.QtWidgets import (
     QWidget,
@@ -38,7 +37,7 @@ from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.gui.style import painted_icon
 from budgie.ledger.accounts import account_name_taken
-from budgie.ledger.ids import AccountId, PersonId
+from budgie.ledger.ids import AccountId, Id, PersonId
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.state import LedgerState
@@ -731,7 +730,7 @@ class AccountsPage(ReloadingPage):
             QMessageBox.warning(self, "Cannot add person", f"A person named “{name}” already exists.")
             return
         colors = _person_palette()
-        person = PersonRecord(uuid4(), name, colors[len(self._persons()) % len(colors)])
+        person = PersonRecord(Id.new(PersonRecord), name, colors[len(self._persons()) % len(colors)])
         self._edit(lambda s: s.with_persons([person]), f"Add person {name}")
 
     def _rename_person(self, person: PersonRecord) -> None:
@@ -778,7 +777,7 @@ class AccountsPage(ReloadingPage):
             QMessageBox.warning(self, "Cannot create account", self._taken_message(v["name"], v["owner_id"]))
             return
         account = AccountRecord(
-            uuid4(), v["name"], v["type"], institution=v["institution"],
+            Id.new(AccountRecord), v["name"], v["type"], institution=v["institution"],
             owner_id=v["owner_id"], sign_convention=v["sign"],
         )
         self._edit(lambda s: s.with_accounts([account]), f"Add account {v['name']}")

@@ -19,9 +19,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from decimal import Decimal
 from typing import Optional
-from uuid import uuid4
 
-from budgie.ledger.ids import CategoryId, GoalId, GroupId
+from budgie.ledger.ids import CategoryId, GoalId, GroupId, Id
 from budgie.ledger.records.goals import GoalRecord, GoalUnit
 from budgie.ledger.state import LedgerState
 
@@ -131,11 +130,11 @@ def set_category_goal(category_id: CategoryId, amount: Decimal, per: GoalUnit) -
     ValueError
         When the change runs, if the category does not exist; at once, if the amount is not positive.
     """
-    GoalRecord(uuid4(), amount, category_id=category_id, per=per)          # fail at once, not when the change runs
+    GoalRecord(Id.new(GoalRecord), amount, category_id=category_id, per=per)          # fail at once, not when the change runs
 
     def change(state: LedgerState) -> LedgerState:
         mine = goals_on_category(state, category_id)
-        goal = replace(mine[0], amount=amount, per=per) if mine else GoalRecord(uuid4(), amount, category_id=category_id, per=per)
+        goal = replace(mine[0], amount=amount, per=per) if mine else GoalRecord(Id.new(GoalRecord), amount, category_id=category_id, per=per)
         return state.without_goals([g.id for g in mine[1:]]).with_goals([goal])
 
     return change
@@ -163,11 +162,11 @@ def set_group_goal(group_id: GroupId, amount: Decimal, per: Optional[GoalUnit] =
     ValueError
         When the change runs, if the group does not exist; at once, if the amount is not positive.
     """
-    GoalRecord(uuid4(), amount, group_id=group_id, per=per)
+    GoalRecord(Id.new(GoalRecord), amount, group_id=group_id, per=per)
 
     def change(state: LedgerState) -> LedgerState:
         existing = next((g for g in goals_on_group(state, group_id) if g.per is per), None)
-        goal = replace(existing, amount=amount) if existing else GoalRecord(uuid4(), amount, group_id=group_id, per=per)
+        goal = replace(existing, amount=amount) if existing else GoalRecord(Id.new(GoalRecord), amount, group_id=group_id, per=per)
         return state.with_goals([goal])
 
     return change

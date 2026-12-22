@@ -22,10 +22,9 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional, Union
-from uuid import uuid4
 
 from budgie.utils.errors import StalePlanError
-from budgie.ledger.ids import RuleId
+from budgie.ledger.ids import Id, RuleId
 from budgie.interchange.core import Problem
 from budgie.interchange.formats.json_format import JsonCategoryFormat
 from budgie.interchange.subjects.categories import CategoryEntry, CategoryItem, CategoryPath, CategorySubject, keyed_paths, merge_repeats, path_key
@@ -205,8 +204,19 @@ def _rule_key(rule: Union[RuleRecord, RuleBody]) -> str:
     return describe_rule(rule)
 
 
+def _new_rule_id() -> RuleId:
+    """A fresh id for a rule that a sync adds.
+
+    Returns
+    -------
+    RuleId
+        A random id of kind ``RuleRecord``.
+    """
+    return Id.new(RuleRecord)
+
+
 def diff_category(
-    entry: CategoryEntry, item: CategoryItem, *, remove_missing: bool, make_id: Callable[[], RuleId] = uuid4,
+    entry: CategoryEntry, item: CategoryItem, *, remove_missing: bool, make_id: Callable[[], RuleId] = _new_rule_id,
 ) -> CategoryDiff:
     """Compare one stored category with the file's node for the same path.
 

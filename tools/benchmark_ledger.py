@@ -32,13 +32,14 @@ from datetime import datetime, timedelta  # noqa: E402
 from decimal import Decimal  # noqa: E402
 from pathlib import Path  # noqa: E402
 from typing import Any  # noqa: E402
-from uuid import UUID, uuid4  # noqa: E402
+from uuid import UUID  # noqa: E402
 
 from budgie.interchange import Import  # noqa: E402
 from budgie.interchange.formats.csv_format import CsvFormat  # noqa: E402
 from budgie.interchange.formats.json_format import JsonCategoryFormat  # noqa: E402
 from budgie.interchange.subjects.categories import CategorySubject  # noqa: E402
 from budgie.interchange.subjects.transactions import TransactionSubject  # noqa: E402
+from budgie.ledger.ids import Id, TransactionId  # noqa: E402
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention  # noqa: E402
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord  # noqa: E402
 from budgie.ledger.records.categorization import Categorization, CategorizationSource  # noqa: E402
@@ -68,23 +69,25 @@ UNDO_STEPS = 200
 Seconds = float
 
 
-def _uid(rng: random.Random) -> UUID:
-    """A reproducible UUID (``uuid4`` would differ on every run).
+def _uid[T](rng: random.Random, kind: type[T]) -> Id[T]:
+    """A reproducible id of a record kind (``Id.new`` would differ on every run).
 
     Parameters
     ----------
     rng : random.Random
         The seeded generator.
+    kind : type[T]
+        The record type the id names.
 
     Returns
     -------
-    UUID
-        A version 4 UUID built from 128 random bits of ``rng``.
+    Id[T]
+        A version 4 UUID built from 128 random bits of ``rng``, that knows its kind.
     """
-    return UUID(int=rng.getrandbits(128), version=4)
+    return Id(UUID(int=rng.getrandbits(128), version=4), kind)
 
 
-def build_synthetic(seed: int = SEED, n_transactions: int = N_TRANSACTIONS) -> tuple[LedgerState, dict[UUID, Categorization]]:
+def build_synthetic(seed: int = SEED, n_transactions: int = N_TRANSACTIONS) -> tuple[LedgerState, dict[TransactionId, Categorization]]:
     """Build the synthetic ledger and, apart, the categorizations to bulk-insert.
 
     Parameters
@@ -96,15 +99,15 @@ def build_synthetic(seed: int = SEED, n_transactions: int = N_TRANSACTIONS) -> t
 
     Returns
     -------
-    tuple[LedgerState, dict[UUID, Categorization]]
+    tuple[LedgerState, dict[TransactionId, Categorization]]
         The ledger with persons, accounts, categories (4 roots, 6 categories under each, 4 subcategories
         under each of those), rules, groups with memberships, goals and transactions, but no categorization;
         and a categorization for about 80 percent of the transactions, to be inserted as a bulk step.
     """
     rng = random.Random(seed)
-    persons = [PersonRecord(_uid(rng), f"Person {i}", "#1D9E75") for i in range(N_PERSONS)]
+    persons = [PersonRecord(_uid(rng, PersonRecord), f"Person {i}", "#1D9E75") for i in range(N_PERSONS)]
     accounts = [
-        AccountRecord(_uid(rng), f"Account {p}-{a}", AccountType.CREDIT_CARD if a else AccountType.CHECKING,
+        AccountRecord(_uid(rng, AccountRecord), f"Account {p}-{a}", AccountType.CREDIT_CARD if a else AccountType.CHECKING,
                       owner_id=persons[p].id)
         for p in range(N_PERSONS) for a in range(ACCOUNTS_PER_PERSON)
     ]
@@ -112,19 +115,19 @@ def build_synthetic(seed: int = SEED, n_transactions: int = N_TRANSACTIONS) -> t
     categories: list[CategoryRecord] = []
     leaves: list[CategoryRecord] = []
     for kind in ("Income", "Savings", "Expense", "Transfer"):
-        root = CategoryRecord(_uid(rng), kind, CategoryLevel.One)
+        root = CategoryRecord(_uid(rng, CategoryRecord), kind, CategoryLevel.One)
         categories.append(root)
         for c in range(6):
-            mid = CategoryRecord(_uid(rng), f"{kind} {c}", CategoryLevel.Two, root.id)
+            mid = CategoryRecord(_uid(rng, CategoryRecord), f"{kind} {c}", CategoryLevel.Two, root.id)
             categories.append(mid)
             for s in range(4):
-                leaf = CategoryRecord(_uid(rng), f"{kind} {c}.{s}", CategoryLevel.Three, mid.id)
+                leaf = CategoryRecord(_uid(rng, CategoryRecord), f"{kind} {c}.{s}", CategoryLevel.Three, mid.id)
                 categories.append(leaf)
                 leaves.append(leaf)
 
     merchants = [f"MERCHANT{m:03d}" for m in range(N_MERCHANTS)]
     merchant_leaf = {name: leaves[i % len(leaves)] for i, name in enumerate(merchants)}
-    rules = [RuleRecord(_uid(rng), merchant_leaf[name].id, RegexSpec(name)) for name in merchants]
+    rules = [RuleRecord(_uid(rng, RuleRecord), merchant_leaf[name].id, RegexSpec(name)) for name in merchants]
 
     start = datetime(2020, 1, 1, tzinfo=UTC)
     transactions: list[TransactionRecord] = []
@@ -133,14 +136,14 @@ def build_synthetic(seed: int = SEED, n_transactions: int = N_TRANSACTIONS) -> t
         cents = rng.randint(100, 30000)
         sign = 1 if merchant_leaf[name].name.startswith("Income") else -1
         transactions.append(TransactionRecord(
-            _uid(rng), rng.choice(accounts).id, start + timedelta(days=rng.randint(0, 2000)),
+            _uid(rng, TransactionRecord), rng.choice(accounts).id, start + timedelta(days=rng.randint(0, 2000)),
             Decimal(sign * cents) / 100, f"{name} #{rng.randint(1, 9999)}", merchant=name.title()))
 
-    groups = [GroupRecord(_uid(rng), "Condo"), GroupRecord(_uid(rng), "Trip")]
+    groups = [GroupRecord(_uid(rng, GroupRecord), "Condo"), GroupRecord(_uid(rng, GroupRecord), "Trip")]
     memberships = [MembershipRecord(groups[i % 2].id, t.id) for i, t in enumerate(transactions[:600])]
     expense_mids = [c for c in categories if c.level is CategoryLevel.Two and c.name.startswith("Expense")]
-    goals = [GoalRecord(_uid(rng), Decimal(300 + 50 * i), category_id=expense_mids[i].id, per=GoalUnit.MONTH)
-             for i in range(3)] + [GoalRecord(_uid(rng), Decimal(5000), group_id=groups[0].id)]
+    goals = [GoalRecord(_uid(rng, GoalRecord), Decimal(300 + 50 * i), category_id=expense_mids[i].id, per=GoalUnit.MONTH)
+             for i in range(3)] + [GoalRecord(_uid(rng, GoalRecord), Decimal(5000), group_id=groups[0].id)]
 
     state = (LedgerState().with_persons(persons).with_accounts(accounts).with_categories(categories)
              .with_rules(rules).with_groups(groups).with_transactions(transactions)
@@ -163,11 +166,11 @@ def load_samples() -> LedgerState:
     manifest = json.loads((SAMPLES / "manifest.json").read_text(encoding="utf-8"))
     state = LedgerState()
     state = Import(CategorySubject(), JsonCategoryFormat()).prepare(state, SAMPLES / manifest["categories"]).verdict()(state)
-    people = {p["name"]: PersonRecord(uuid4(), p["name"], p["color"]) for p in manifest["people"]}
+    people = {p["name"]: PersonRecord(Id.new(PersonRecord), p["name"], p["color"]) for p in manifest["people"]}
     state = state.with_persons(people.values())
     for entry in manifest["accounts"]:
         convention = SignConvention[entry["sign"]] if entry["sign"] else None
-        account = AccountRecord(uuid4(), entry["name"], AccountType[entry["type"]], institution=entry["institution"],
+        account = AccountRecord(Id.new(AccountRecord), entry["name"], AccountType[entry["type"]], institution=entry["institution"],
                                 owner_id=people[entry["person"]].id, sign_convention=convention)
         state = state.with_accounts([account])
         skip = [s.upper() for s in entry["skip"]]

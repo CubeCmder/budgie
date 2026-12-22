@@ -3,10 +3,9 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 from typing import Optional, Iterator, Iterable, TYPE_CHECKING
-from uuid import uuid4
 
 
-from budgie.ledger.ids import AccountId, TransactionId
+from budgie.ledger.ids import AccountId, Id, TransactionId
 from budgie.ledger.graph.node import Node, LabeledChange, CreateChange
 from budgie.ledger.graph.person_node import PersonNode
 from budgie.ledger.records.account import AccountRecord, AccountType
@@ -99,7 +98,7 @@ class AccountNode(Node[AccountId, AccountRecord]):
 
         ``date`` must be timezone-aware (see ``budgie.utils.timeutil.as_utc``); it is stored in UTC.
         """
-        account_id, new_id = self._id, uuid4()
+        account_id, new_id = self._id, Id.new(TransactionRecord)
         txn = TransactionRecord(new_id, account_id, date, amount, description, merchant, notes, transfer_id)
         return CreateChange(
             lambda state: state.with_transactions([txn]),

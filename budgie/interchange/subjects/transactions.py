@@ -6,9 +6,8 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Optional
-from uuid import uuid4
 
-from budgie.ledger.ids import AccountId, TransactionId
+from budgie.ledger.ids import AccountId, Id, TransactionId
 from budgie.readers.parsed import ParsedTransaction
 from budgie.ledger.records.account import SignConvention
 from budgie.ledger.records.transaction import TransactionRecord
@@ -73,7 +72,7 @@ class TransactionSubject:
         raw = item.amount
         # Negate rather than multiply: -Decimal("0") is 0, whereas 0 * -1 would give "-0".
         amount = -raw if self._convention(state) == SignConvention.PositiveIsExpense else raw
-        new_id: TransactionId = uuid4()
+        new_id: TransactionId = Id.new(TransactionRecord)
         return TransactionRecord(
             id=new_id,
             account_id=self.account_id,

@@ -17,10 +17,9 @@ from decimal import Decimal
 from enum import Enum
 from typing import Optional, Union
 
-from budgie.graph import Node, node
+from budgie.graph import Node, Ref, node
 from budgie.ledger.ids import CategoryId, RuleId
 from budgie.ledger.records.categories import CategoryRecord
-from budgie.ledger.records.refs import Ref
 
 
 class MatchField(str, Enum):
@@ -229,7 +228,7 @@ class RuleRecord(Node):
         Amount and date limits that must all pass, beside a match of the spec. Empty: no limit.
     """
 
-    id: RuleId  # type: ignore[assignment]  # Node types its id Id[Any]; a caller passes a plain UUID
+    id: RuleId
     category_id: Optional[Ref[CategoryRecord]]
     spec: RuleSpec
     confidence: float = 100.0

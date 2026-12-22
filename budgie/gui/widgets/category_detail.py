@@ -11,7 +11,6 @@ from __future__ import annotations
 from dataclasses import replace
 from decimal import Decimal
 from typing import Callable, Optional
-from uuid import uuid4
 
 from PyQt5.QtCore import QSize, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QCursor
@@ -37,7 +36,7 @@ from budgie.gui.logic.category_ops import assigned_counts, rule_matches, rule_ta
 from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.analysis.entries import CategoryView, Entry
 from budgie.gui.style import painted_icon
-from budgie.ledger.ids import CategoryId
+from budgie.ledger.ids import CategoryId, Id
 from budgie.matching.matcher import describe, describe_rule, errors
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.rules import KeywordSpec, RegexSpec, RuleRecord
@@ -402,7 +401,7 @@ class CategoryDetail(QScrollArea):
             return
         built = dialog.built_rule()
         if built is not None:
-            rule = built.to_record(uuid4(), category.id)
+            rule = built.to_record(Id.new(RuleRecord), category.id)
             self._edit(lambda s: s.with_rules([rule]), f"Add rule {describe_rule(rule)} to {category.name}")
 
     def _build_add_pattern_editor(self, category: CategoryRecord) -> QWidget:
@@ -432,7 +431,7 @@ class CategoryDetail(QScrollArea):
             if problems:
                 QMessageBox.warning(self, "Invalid rule", problems[0])
                 return
-            rule = RuleRecord(uuid4(), category.id, spec)
+            rule = RuleRecord(Id.new(RuleRecord), category.id, spec)
             self._edit(lambda s: s.with_rules([rule]), f"Add rule {describe(spec)} to {category.name}")
 
         def _cancel() -> None:
@@ -521,7 +520,7 @@ class CategoryDetail(QScrollArea):
                 QMessageBox.warning(self, "Cannot create subcategory",
                                     f"“{category.name}” already has a subcategory named “{text}”.")
                 return
-            sub = CategoryRecord(uuid4(), text, CategoryLevel.Three, category.id)
+            sub = CategoryRecord(Id.new(CategoryRecord), text, CategoryLevel.Three, category.id)
             self.willSelect.emit(("sub", sub.id))   # jump straight into pattern editing
             self._edit(lambda s: s.with_categories([sub]), f"Add subcategory {text}")
 

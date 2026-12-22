@@ -8,9 +8,8 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Optional
-from uuid import uuid4
 
-from budgie.ledger.ids import CategoryId, RuleId
+from budgie.ledger.ids import CategoryId, Id, RuleId
 from budgie.matching.matcher import describe
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, canonical_kind, name_key, refuse_root_name
 from budgie.ledger.records.rules import RuleBody, RuleRecord
@@ -238,12 +237,12 @@ class CategorySubject:
                 if parent_id is None:
                     raise ValueError(f"category {' > '.join(item.path)!r} comes before its parent")
             if key not in ids:
-                new_id: CategoryId = uuid4()
+                new_id: CategoryId = Id.new(CategoryRecord)
                 ids[key] = new_id
             category_id = ids[key]
             rules = []
             for body in item.rules:
-                rule_id: RuleId = uuid4()
+                rule_id: RuleId = Id.new(RuleRecord)
                 rules.append(body.to_record(rule_id, category_id))
             entries.append(CategoryEntry(
                 item.path,

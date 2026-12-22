@@ -1,22 +1,42 @@
-"""Distinct id types for every entity kind.
+"""Typed ids for every entity kind: the kernel's ``Id`` of the record the id names.
 
-All of them are UUIDs at runtime (``NewType`` is free: the constructor is the identity
-function and values stay plain ``UUID`` objects, so pydantic and JSON see ordinary UUIDs).
-For a type checker they are different types, so passing an ``AccountId`` where a ``PersonId``
+``AccountId`` is ``Id[AccountRecord]``, ``PersonId`` is ``Id[PersonRecord]`` and so on. At run time an ``Id`` is a
+``UUID`` that also knows its kind (equality and hashing are the UUID's, so a plain ``UUID`` of the same value is the
+same key in any map). For a type checker they are different types, so passing an ``AccountId`` where a ``PersonId``
 is expected, or looking a transaction up in the accounts Map, is an error instead of a silent bug.
 
-Create one by wrapping a fresh UUID: ``AccountId(uuid4())``.
+Make one with ``Id.new(AccountRecord)`` (a fresh id) or, to say a value that is already known, ``Id(uuid, AccountRecord)``.
+``Id`` and ``Ref`` are re-exported here, so the layers above ``ledger`` import them from this module and only ``ledger``
+and ``project`` depend on ``budgie.graph`` itself.
+
+The records import this module, so the record classes are imported for the type checker only (``TYPE_CHECKING``).
+Each alias is a lazy ``type`` statement: nothing evaluates it at run time, so the cycle never closes. Read it with
+``typing.get_type_hints`` or ``__value__`` only after ``budgie.ledger.records`` is loaded and with the record in the
+namespace you evaluate it in; the kernel does neither (it skips the record's own ``id`` annotation).
 """
-from typing import NewType, Annotated
-from uuid import UUID
+from __future__ import annotations
 
-PersonId = Annotated[UUID, "PersonId"]
-AccountId = Annotated[UUID, "AccountId"]
-TransactionId = Annotated[UUID, "TransactionId"]
-CategoryId = Annotated[UUID, "CategoryId"]
-RuleId = Annotated[UUID, "RuleId"]
-GroupId = Annotated[UUID, "GroupId"]
-MembershipId = Annotated[UUID, "MembershipId"]
-GoalId = Annotated[UUID, "GoalId"]
+from typing import TYPE_CHECKING
 
-__all__ = ["PersonId", "AccountId", "TransactionId", "CategoryId", "RuleId", "GroupId", "MembershipId", "GoalId"]
+from budgie.graph import Id, Ref
+
+if TYPE_CHECKING:
+    from budgie.ledger.records.account import AccountRecord
+    from budgie.ledger.records.categories import CategoryRecord
+    from budgie.ledger.records.goals import GoalRecord
+    from budgie.ledger.records.groups import GroupRecord, MembershipRecord
+    from budgie.ledger.records.person import PersonRecord
+    from budgie.ledger.records.rules import RuleRecord
+    from budgie.ledger.records.transaction import TransactionRecord
+
+type PersonId = Id[PersonRecord]
+type AccountId = Id[AccountRecord]
+type TransactionId = Id[TransactionRecord]
+type CategoryId = Id[CategoryRecord]
+type RuleId = Id[RuleRecord]
+type GroupId = Id[GroupRecord]
+type MembershipId = Id[MembershipRecord]
+type GoalId = Id[GoalRecord]
+
+__all__ = ["Id", "Ref", "PersonId", "AccountId", "TransactionId", "CategoryId", "RuleId", "GroupId", "MembershipId",
+           "GoalId"]

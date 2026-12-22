@@ -27,7 +27,7 @@ from uuid import UUID
 
 from budgie.analysis.entries import CategoryKey, CategoryView, build_entries
 from budgie.analysis.scope import InCategories, Scope, UnderCategory
-from budgie.ledger.ids import CategoryId, GoalId, GroupId, RuleId, TransactionId
+from budgie.ledger.ids import CategoryId, GoalId, GroupId, Id, RuleId, TransactionId
 from budgie.ledger.records.categories import CategoryRecord
 from budgie.ledger.records.categorization import Categorization
 from budgie.ledger.records.goals import GoalRecord
@@ -386,9 +386,10 @@ def _records_of(state: LedgerState, view: CategoryView, keys: Collection[Categor
             continue                                    # "uncat": the transactions with no category name no record
         kind, ref = key
         if kind in ("cat", "sub") and isinstance(ref, UUID) and ref in state.categories:
-            found.add(ref)
+            category_id: CategoryId = Id(ref, CategoryRecord)   # a key decoded from text holds a plain UUID
+            found.add(category_id)
             if below and kind == "cat":
-                found.update(c.id for c in state.categories.values() if c.parent_id == ref)
+                found.update(c.id for c in state.categories.values() if c.parent_id == category_id)
         elif kind == "type":
             for record in state.categories.values():
                 if record.parent_id is None and _type_name(view, record) == ref:

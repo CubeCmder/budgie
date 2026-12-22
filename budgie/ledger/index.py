@@ -11,9 +11,9 @@ A categorization is stored under an id derived from its transaction, so the two 
 from __future__ import annotations
 
 from collections.abc import Collection
-from typing import Optional
+from typing import Optional, cast
 
-from budgie.graph import Graph
+from budgie.graph import Graph, Id
 from budgie.ledger.ids import AccountId, CategoryId, GoalId, GroupId, MembershipId, PersonId, RuleId, TransactionId
 from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.records.categories import CategoryRecord
@@ -40,49 +40,70 @@ class LedgerIndex:
     def __init__(self, graph: Graph) -> None:
         self._graph = graph
 
+    def _referrers[T](self, node_type: type[T], field: str, value: object) -> Collection[Id[T]]:
+        """The ids of the records of one type that hold ``value`` in an indexed field, typed by the record.
+
+        Parameters
+        ----------
+        node_type : type[T]
+            The record type (``AccountRecord`` ...).
+        field : str
+            An indexed field of that type.
+        value : object
+            The referenced id, ``None`` included.
+
+        Returns
+        -------
+        Collection[Id[T]]
+            The ids of the matching records, in no particular order.
+        """
+        # The kernel's index is untyped (it holds ids of every kind): what it returns for a record type are the ids of
+        # records of that type, and every record's id is an ``Id`` of its own type (the base class settles it).
+        return cast(Collection[Id[T]], self._graph.index.lookup(node_type, field, value))
+
     def accounts_for_person(self, person_id: Optional[PersonId]) -> Collection[AccountId]:
         """Ids of accounts owned by ``person_id`` (``None`` selects shared accounts)."""
-        return self._graph.index.lookup(AccountRecord, "owner_id", person_id)
+        return self._referrers(AccountRecord, "owner_id", person_id)
 
     def txns_for_account(self, account_id: AccountId) -> Collection[TransactionId]:
         """Ids of the transactions of an account."""
-        return self._graph.index.lookup(TransactionRecord, "account_id", account_id)
+        return self._referrers(TransactionRecord, "account_id", account_id)
 
     def sub_categories_of(self, category_id: Optional[CategoryId]) -> Collection[CategoryId]:
         """Ids of the direct children of a category (``None`` selects the level-One roots)."""
-        return self._graph.index.lookup(CategoryRecord, "parent_id", category_id)
+        return self._referrers(CategoryRecord, "parent_id", category_id)
 
     def txns_for_category(self, category_id: CategoryId) -> tuple[TransactionId, ...]:
         """Ids of transactions assigned *directly* to a category (descendants not included)."""
-        found = self._graph.index.lookup(Categorization, "target_id", category_id)
+        found = self._referrers(Categorization, "target_id", category_id)
         store = self._graph.all(Categorization)
         return tuple(store[each].transaction_id for each in found)
 
     def rules_for_category(self, category_id: CategoryId) -> Collection[RuleId]:
         """Ids of the rules that target a category (a detached rule targets none)."""
-        return self._graph.index.lookup(RuleRecord, "category_id", category_id)
+        return self._referrers(RuleRecord, "category_id", category_id)
 
     def categorizations_for_rule(self, rule_id: RuleId) -> tuple[TransactionId, ...]:
         """Ids of the transactions whose categorization was made by a rule."""
-        found = self._graph.index.lookup(Categorization, "matched_rule_id", rule_id)
+        found = self._referrers(Categorization, "matched_rule_id", rule_id)
         store = self._graph.all(Categorization)
         return tuple(store[each].transaction_id for each in found)
 
     def memberships_for_group(self, group_id: GroupId) -> Collection[MembershipId]:
         """Ids of the memberships of a group (one per transaction in it)."""
-        return self._graph.index.lookup(MembershipRecord, "group_id", group_id)
+        return self._referrers(MembershipRecord, "group_id", group_id)
 
     def memberships_for_txn(self, transaction_id: TransactionId) -> Collection[MembershipId]:
         """Ids of the memberships of a transaction (one per group it is in)."""
-        return self._graph.index.lookup(MembershipRecord, "transaction_id", transaction_id)
+        return self._referrers(MembershipRecord, "transaction_id", transaction_id)
 
     def goals_for_category(self, category_id: CategoryId) -> Collection[GoalId]:
         """Ids of the goals set on a category."""
-        return self._graph.index.lookup(GoalRecord, "category_id", category_id)
+        return self._referrers(GoalRecord, "category_id", category_id)
 
     def goals_for_group(self, group_id: GroupId) -> Collection[GoalId]:
         """Ids of the goals set on a group."""
-        return self._graph.index.lookup(GoalRecord, "group_id", group_id)
+        return self._referrers(GoalRecord, "group_id", group_id)
 
     def verify(self) -> None:
         """Assert the carried-forward index equals one rebuilt from the records (for tests).

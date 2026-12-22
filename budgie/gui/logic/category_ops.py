@@ -9,11 +9,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Optional
-from uuid import uuid4
 
 from budgie.analysis.entries import Entry
 from budgie.matching.categorizer import DEFAULT_MINIMUM_CONFIDENCE
-from budgie.ledger.ids import CategoryId, TransactionId
+from budgie.ledger.ids import CategoryId, Id, TransactionId
 from budgie.matching.matcher import Probe, compile_rule, describe_rule, errors
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
 from budgie.ledger.records.rules import AllOf, AnyOf, KeywordSpec, Not, RegexSpec, RuleRecord, RuleSpec
@@ -126,7 +125,7 @@ def add_category(cat_type: CategoryType, name: str, new_id: CategoryId) -> Chang
         root = next((c for c in state.categories.values()
                      if c.level == CategoryLevel.One and c.name == cat_type.value), None)
         if root is None:
-            root = CategoryRecord(uuid4(), cat_type.value, CategoryLevel.One)
+            root = CategoryRecord(Id.new(CategoryRecord), cat_type.value, CategoryLevel.One)
             state = state.with_categories([root])
         return state.with_categories([CategoryRecord(new_id, name, CategoryLevel.Two, root.id)])
     return change

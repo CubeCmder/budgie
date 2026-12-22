@@ -3,9 +3,8 @@ from __future__ import annotations
 from enum import Enum, IntEnum
 from typing import Optional
 
-from budgie.graph import Node, OnDelete, get_normalizer, node, norm, ref
+from budgie.graph import Node, OnDelete, Ref, get_normalizer, node, norm, ref
 from budgie.ledger.ids import CategoryId
-from budgie.ledger.records.refs import Ref
 
 
 class CategoryLevel(IntEnum):
@@ -73,7 +72,7 @@ class CategoryRecord(Node, unique=[("parent_id", norm("name", "casefold_strip"))
     schema checks it). ``parent_id`` keeps its delete policy from before the kernel: deleting a category
     deletes its whole subtree.
     """
-    id: CategoryId  # type: ignore[assignment]  # Node types its id Id[Any]; a caller passes a plain UUID
+    id: CategoryId
     name: str
     level: CategoryLevel
     parent_id: Optional[Ref[CategoryRecord]] = ref(on_delete=OnDelete.CASCADE, default=None)

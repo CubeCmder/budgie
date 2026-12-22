@@ -14,7 +14,6 @@ from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from typing import Callable, Optional
-from uuid import uuid4
 
 from PyQt5.QtWidgets import (
     QWidget,
@@ -43,7 +42,7 @@ from budgie.ledger.records.groups import GroupRecord
 from budgie.analysis.entries import CategoryView, Entry, Precision, build_entries
 from budgie.gui.style import painted_icon
 from budgie.ledger.accounts import account_labels
-from budgie.ledger.ids import CategoryId, TransactionId
+from budgie.ledger.ids import CategoryId, Id, TransactionId
 from budgie.ledger.records.account import AccountRecord
 from budgie.gui.logic.filter_state import scope_of
 from budgie.ledger.records.transaction import TransactionRecord
@@ -458,7 +457,7 @@ class TransactionsPage(ReloadingPage):
         if name_taken(name, existing):
             QMessageBox.warning(self, "Cannot add group", f"A group named “{name}” already exists.")
             return
-        group = GroupRecord(uuid4(), name, next_group_color(len(existing)), note)
+        group = GroupRecord(Id.new(GroupRecord), name, next_group_color(len(existing)), note)
         self._edit(create_group_with(group, transaction_ids), f"New group {name} with {len(transaction_ids)} transaction(s)")
 
     def _select_solo(self, card: TransactionCard) -> None:
@@ -491,7 +490,7 @@ class TransactionsPage(ReloadingPage):
             return
         account, date, amount, description, merchant, notes = dialog.values()
         record = TransactionRecord(
-            uuid4(), account.id, as_utc(date), Decimal(str(amount)), description, merchant, notes,
+            Id.new(TransactionRecord), account.id, as_utc(date), Decimal(str(amount)), description, merchant, notes,
         )
         self._edit(lambda s: s.with_transactions([record]), f"Add transaction {description}")
 

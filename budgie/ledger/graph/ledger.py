@@ -3,11 +3,10 @@ from __future__ import annotations
 from datetime import datetime
 from functools import cached_property
 from typing import Mapping, Generic, ClassVar, Any, Iterable, Iterator, Callable, Optional, Union
-from uuid import uuid4
 
 from immutables import Map
 
-from budgie.ledger.ids import PersonId, AccountId, TransactionId, CategoryId
+from budgie.ledger.ids import PersonId, AccountId, TransactionId, CategoryId, Id
 from budgie.ledger.graph.node import I, V, R, PATH_SEP, CreateChange, _as_id
 from budgie.ledger.graph.person_node import PersonNode
 from budgie.ledger.graph.account_node import AccountNode
@@ -115,7 +114,7 @@ class PersonCollection(NodeCollection[PersonId, PersonRecord, PersonNode]):
 
     def add(self, name: str, color: str = "#888888") -> CreateChange[PersonId]:
         """Build a change creating a person (``.new_id`` holds the id)."""
-        new_id: PersonId = uuid4()
+        new_id: PersonId = Id.new(PersonRecord)
         return CreateChange(
             lambda state: state.with_persons([PersonRecord(new_id, name, color)]),
             f"Add person {name!r}", (new_id,),
@@ -163,7 +162,7 @@ class AccountCollection(NodeCollection[AccountId, AccountRecord, AccountNode]):
         **fields : Any
             Other ``AccountRecord`` fields (``institution``, ``description``, ...).
         """
-        new_id: AccountId = uuid4()
+        new_id: AccountId = Id.new(AccountRecord)
         owner_id = None if owner is None else _as_id(owner)
         return CreateChange(
             lambda state: state.with_accounts([AccountRecord(new_id, name, type, owner_id=owner_id, **fields)]),

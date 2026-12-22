@@ -4,10 +4,9 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from budgie.graph import Node, node
+from budgie.graph import Node, Ref, node
 from budgie.ledger.ids import TransactionId
 from budgie.ledger.records.account import AccountRecord
-from budgie.ledger.records.refs import Ref
 from budgie.utils.timeutil import UTC
 
 _UTC_OFFSET = UTC.utcoffset(None)   # zero: the offset of the one canonical zone
@@ -18,7 +17,7 @@ class TransactionRecord(Node):
     """Objective, immutable record of a transaction. Owned by a single account.
 
     ``date`` is aware and always UTC (see ``budgie.utils.timeutil``)."""
-    id:             TransactionId  # type: ignore[assignment]  # Node types its id Id[Any]; a caller passes a UUID
+    id:             TransactionId
     account_id:     Ref[AccountRecord]
     date:           datetime
     amount:         Decimal

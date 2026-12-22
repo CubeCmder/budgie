@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 from typing import Callable, Optional
-from uuid import uuid4
 
 from PyQt5.QtCore import Qt, pyqtSignal, pyqtSlot
 from PyQt5.QtWidgets import (
@@ -37,7 +36,7 @@ from budgie.gui.widgets.master_detail import SelectableRow, hint_label, master_d
 from budgie.gui.logic.text import plural
 from budgie.gui.widgets.edits import apply_or_warn
 from budgie.ledger.grouping import add_to_group, members_of, remove_from_group
-from budgie.ledger.ids import GroupId
+from budgie.ledger.ids import GroupId, Id
 from budgie.ledger.records.groups import GroupRecord
 from budgie.ledger.state import LedgerState
 
@@ -252,7 +251,7 @@ class GroupsPage(ReloadingPage):
         if name_taken(name, groups):
             QMessageBox.warning(self, "Cannot add group", f"A group named “{name}” already exists.")
             return
-        group = GroupRecord(uuid4(), name, next_group_color(len(groups)), note)
+        group = GroupRecord(Id.new(GroupRecord), name, next_group_color(len(groups)), note)
         self._selected = group.id
         self._edit(lambda s: s.with_groups([group]), f"New group {name}")
 

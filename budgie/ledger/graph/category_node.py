@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 from typing import Optional, Iterator
-from uuid import uuid4
 
-from budgie.ledger.ids import CategoryId
+from budgie.ledger.ids import CategoryId, Id
 from budgie.ledger.graph.node import Node, PATH_SEP, LabeledChange, CreateChange
 from budgie.ledger.graph.transaction_node import TransactionNode
 from budgie.ledger.records.categories import CategoryRecord, CategoryLevel, CategoryType
@@ -104,7 +103,7 @@ class CategoryNode(Node[CategoryId, CategoryRecord]):
 
 def _add_category(name: str, level: CategoryLevel, parent_id: Optional[CategoryId]) -> CreateChange[CategoryId]:
     """Build a change creating a category node with a pre-generated id."""
-    new_id: CategoryId = uuid4()
+    new_id: CategoryId = Id.new(CategoryRecord)
     return CreateChange(
         lambda state: state.with_categories([CategoryRecord(new_id, name, level, parent_id)]),
         f"Add category {name!r}", (new_id,),
