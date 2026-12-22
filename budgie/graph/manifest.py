@@ -56,7 +56,7 @@ from budgie.graph.schema import Schema
 
 __all__ = [
     "Manifest", "ManifestChange", "ManifestError", "build_manifest", "check_data", "diff_manifests",
-    "hash_projection", "load_manifest", "manifest_hash", "manifest_text", "validate_manifest",
+    "hash_projection", "load_manifest", "manifest_hash", "manifest_text", "scalar_kind", "validate_manifest",
 ]
 
 type Manifest = dict[str, Any]
@@ -76,8 +76,36 @@ _SCALAR_NOTATION: Final[dict[str, Any]] = {
     "uuid": {"type": "string", "logicalType": "uuid"},
 }
 
+#: The scalar kind of each plain notation (``"string"``) and of each logical type (``"decimal"``).
+_PLAIN_KIND: Final[dict[str, str]] = {n: k for k, n in _SCALAR_NOTATION.items() if isinstance(n, str)}
+_LOGICAL_KIND: Final[dict[str, str]] = {n["logicalType"]: k for k, n in _SCALAR_NOTATION.items()
+                                        if isinstance(n, dict)}
+
 #: The inverse of ``_SCALAR_NOTATION``: the scalar kind of a notation, keyed by the notation's JSON text.
 _NOTATION_KIND: Final[dict[str, str]] = {canonical_json(note): kind for kind, note in _SCALAR_NOTATION.items()}
+
+
+def scalar_kind(note: Any) -> str | None:
+    """The scalar kind a notation stands for.
+
+    Parameters
+    ----------
+    note : Any
+        A field type notation of a manifest (a string or a ``dict``).
+
+    Returns
+    -------
+    str | None
+        ``"str"``, ``"int"``, ``"float"``, ``"bool"``, ``"none"``, ``"decimal"``, ``"datetime"``, ``"date"`` or
+        ``"uuid"``; ``None`` for any other notation (an enum, a reference, a record, a union or a collection).
+    """
+    # The check of a record asks this for every value, so the common shapes skip the JSON text: a plain scalar is
+    # a string, a logical one an object with a ``logicalType``.
+    if isinstance(note, str):
+        return _PLAIN_KIND.get(note)
+    if isinstance(note, dict) and "logicalType" in note:
+        return _LOGICAL_KIND.get(note["logicalType"])
+    return None
 
 
 def type_notation(ftype: ft.FieldType, schema: Schema) -> Any:
@@ -598,7 +626,7 @@ class _Checker:
 
     def notation(self, note: Any, value: Any, path: str) -> None:
         manifest = self.manifest
-        kind = _NOTATION_KIND.get(canonical_json(note))
+        kind = scalar_kind(note)
         if kind is not None:
             self.scalar(check_scalar(kind, value), path)
             return

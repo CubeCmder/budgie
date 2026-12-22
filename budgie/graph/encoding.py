@@ -62,7 +62,7 @@ from budgie.graph.schema import Schema
 
 __all__ = [
     "Codec", "DataProblem", "EncodingError", "FORMAT", "KindOf", "TAG", "canonical_json", "check_scalar",
-    "check_uuid_text", "codec_of", "describe_problem", "from_json", "join_path",
+    "check_uuid_text", "codec_of", "decode_scalar", "describe_problem", "from_json", "join_path",
 ]
 
 #: The version of this encoding and of the manifest notation (the ``format`` of a manifest and of a file). A new
@@ -414,6 +414,33 @@ def check_scalar(kind: str, value: Any) -> tuple[str, str] | None:
     except _Bad as bad:
         return bad.kind, bad.detail
     return None
+
+
+def decode_scalar(kind: str, value: Any) -> Any:
+    """The Python value of a data value of a scalar kind (the migration engine runs constraints on it).
+
+    Parameters
+    ----------
+    kind : str
+        A scalar kind of ``fieldtypes.ScalarType``.
+    value : Any
+        The data value (a JSON value).
+
+    Returns
+    -------
+    Any
+        ``Decimal`` for ``"decimal"``, an aware UTC ``datetime``, a ``date``, a ``UUID``; the value itself for
+        the JSON scalars.
+
+    Raises
+    ------
+    ValueError
+        With the decoder's own sentence, when the value is not valid for the kind.
+    """
+    try:
+        return _SCALARS[kind][1](value)
+    except _Bad as bad:
+        raise ValueError(bad.detail) from None
 
 
 def check_uuid_text(value: Any) -> tuple[str, str] | None:

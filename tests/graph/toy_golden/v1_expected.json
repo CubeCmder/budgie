@@ -1,0 +1,126 @@
+{
+ "book": {
+  "00000000-0000-0000-0000-00000000a004": {
+   "binding": {
+    "jacket": "blue cloth",
+    "type": "hardback"
+   },
+   "genre": "FICTION",
+   "isbn": null,
+   "name": "The Quiet Harbour",
+   "notes": [
+    {
+     "private": false,
+     "stars": 5,
+     "text": "loved the ending"
+    },
+    {
+     "private": false,
+     "stars": 1,
+     "text": "slow start"
+    }
+   ],
+   "pages": 320,
+   "shelf": "00000000-0000-0000-0000-00000000a001"
+  },
+  "00000000-0000-0000-0000-00000000a005": {
+   "binding": {
+    "glue": "perfect bound",
+    "type": "softback"
+   },
+   "genre": "NONFICTION",
+   "isbn": null,
+   "name": "A Field Guide to Moss",
+   "notes": [],
+   "pages": 1,
+   "shelf": "00000000-0000-0000-0000-00000000a002"
+  },
+  "00000000-0000-0000-0000-00000000a006": {
+   "binding": {
+    "glue": "hot melt",
+    "type": "softback"
+   },
+   "genre": "FICTION",
+   "isbn": null,
+   "name": "Salt and Ink",
+   "notes": [
+    {
+     "private": false,
+     "stars": 4,
+     "text": "short"
+    }
+   ],
+   "pages": 210,
+   "shelf": "00000000-0000-0000-0000-00000000a001"
+  }
+ },
+ "guest": {
+  "00000000-0000-0000-0000-00000000a008": {
+   "name": "Guy"
+  }
+ },
+ "loan": {
+  "493dbd72-6f38-5a5e-9a8d-b6f7f96afa65": {
+   "book": "00000000-0000-0000-0000-00000000a004",
+   "days": 7,
+   "mode": "BRIEF",
+   "who": {
+    "id": "00000000-0000-0000-0000-00000000a007",
+    "kind": "reader"
+   }
+  },
+  "650cd8f5-492b-51ff-a5d5-4aeb9188f64e": {
+   "book": "00000000-0000-0000-0000-00000000a004",
+   "days": 3,
+   "mode": "BRIEF",
+   "who": {
+    "id": "00000000-0000-0000-0000-00000000a008",
+    "kind": "guest"
+   }
+  },
+  "d3bf0c91-f0cf-5710-b986-03a2deb0812e": {
+   "book": "00000000-0000-0000-0000-00000000a005",
+   "days": 21,
+   "mode": "LONG",
+   "who": {
+    "id": "00000000-0000-0000-0000-00000000a008",
+    "kind": "guest"
+   }
+  }
+ },
+ "reader": {
+  "00000000-0000-0000-0000-00000000a007": {
+   "name": "Ann"
+  }
+ },
+ "renewal": {
+  "07c88461-4054-5631-991a-2f7c26fd92a3": {
+   "extra_days": 3,
+   "loan": "650cd8f5-492b-51ff-a5d5-4aeb9188f64e"
+  },
+  "cae6520e-9c48-589b-966d-131c04c55132": {
+   "extra_days": 7,
+   "loan": "493dbd72-6f38-5a5e-9a8d-b6f7f96afa65"
+  }
+ },
+ "shelf": {
+  "00000000-0000-0000-0000-00000000a001": {
+   "name": "Fiction wall",
+   "room": "main"
+  },
+  "00000000-0000-0000-0000-00000000a002": {
+   "name": "Reference",
+   "room": "main"
+  }
+ },
+ "summary": {
+  "b79d9e6e-56cc-57b5-91b9-493fa00fd9f9": {
+   "books": 1,
+   "shelf": "00000000-0000-0000-0000-00000000a002"
+  },
+  "f7ef2ac4-faf6-53cf-9df0-8fce5cc78a8d": {
+   "books": 2,
+   "shelf": "00000000-0000-0000-0000-00000000a001"
+  }
+ }
+}

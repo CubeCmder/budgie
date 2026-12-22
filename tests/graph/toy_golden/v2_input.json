@@ -1,0 +1,88 @@
+{
+ "book": {
+  "00000000-0000-0000-0000-00000000a004": {
+   "binding": {
+    "cover": "blue cloth",
+    "type": "hardback"
+   },
+   "genre": "FICTION",
+   "isbn": "978-0-00-000001-1",
+   "name": "The Quiet Harbour",
+   "notes": [
+    {
+     "private": false,
+     "stars": 5,
+     "text": "loved the ending"
+    },
+    {
+     "private": true,
+     "stars": 1,
+     "text": "slow start"
+    }
+   ],
+   "pages": 320,
+   "shelf": "00000000-0000-0000-0000-00000000a001",
+   "tags": [
+    "family",
+    "sea"
+   ]
+  },
+  "00000000-0000-0000-0000-00000000a005": {
+   "binding": {
+    "glue": "perfect bound",
+    "type": "paperback"
+   },
+   "genre": "FACT",
+   "isbn": null,
+   "name": "A Field Guide to Moss",
+   "notes": [],
+   "pages": 12,
+   "shelf": "00000000-0000-0000-0000-00000000a002",
+   "tags": []
+  }
+ },
+ "borrower": {
+  "00000000-0000-0000-0000-00000000a007": {
+   "name": "Ann"
+  }
+ },
+ "guest": {
+  "00000000-0000-0000-0000-00000000a008": {
+   "name": "Guy"
+  }
+ },
+ "loan": {
+  "a760c600-c76b-5fee-b147-cbb06c401686": {
+   "book": "00000000-0000-0000-0000-00000000a004",
+   "days": 7,
+   "mode": "SHORT",
+   "who": {
+    "id": "00000000-0000-0000-0000-00000000a007",
+    "kind": "borrower"
+   }
+  },
+  "d3bf0c91-f0cf-5710-b986-03a2deb0812e": {
+   "book": "00000000-0000-0000-0000-00000000a005",
+   "days": 21,
+   "mode": "LONG",
+   "who": {
+    "id": "00000000-0000-0000-0000-00000000a008",
+    "kind": "guest"
+   }
+  }
+ },
+ "renewal": {
+  "7eec11ff-f340-5ebe-ae2e-78c8c8f5063d": {
+   "extra_days": 7,
+   "loan": "a760c600-c76b-5fee-b147-cbb06c401686"
+  }
+ },
+ "shelf": {
+  "00000000-0000-0000-0000-00000000a001": {
+   "name": "Fiction wall"
+  },
+  "00000000-0000-0000-0000-00000000a002": {
+   "name": "Reference"
+  }
+ }
+}

@@ -1,0 +1,123 @@
+{
+ "book": {
+  "00000000-0000-0000-0000-00000000a004": {
+   "binding": {
+    "cover": "blue cloth",
+    "type": "hardback"
+   },
+   "genre": "NOVEL",
+   "notes": [
+    {
+     "stars": 9,
+     "text": "loved the ending"
+    },
+    {
+     "stars": 0,
+     "text": "slow start"
+    }
+   ],
+   "pages": 320,
+   "shelf": "00000000-0000-0000-0000-00000000a001",
+   "tags": [
+    "family",
+    "sea"
+   ],
+   "title": "The Quiet Harbour"
+  },
+  "00000000-0000-0000-0000-00000000a005": {
+   "binding": {
+    "glue": "perfect bound",
+    "type": "paperback"
+   },
+   "genre": "FACT",
+   "notes": [],
+   "pages": 0,
+   "shelf": "00000000-0000-0000-0000-00000000a002",
+   "tags": [],
+   "title": "A Field Guide to Moss"
+  },
+  "00000000-0000-0000-0000-00000000a006": {
+   "binding": {
+    "glue": "hot melt",
+    "type": "paperback"
+   },
+   "genre": "NOVEL",
+   "notes": [
+    {
+     "stars": 4,
+     "text": "short"
+    }
+   ],
+   "pages": 210,
+   "shelf": "00000000-0000-0000-0000-00000000a001",
+   "tags": [],
+   "title": "Salt and Ink"
+  }
+ },
+ "borrower": {
+  "00000000-0000-0000-0000-00000000a007": {
+   "name": "Ann"
+  }
+ },
+ "guest": {
+  "00000000-0000-0000-0000-00000000a008": {
+   "name": "Guy"
+  }
+ },
+ "loan": {
+  "a760c600-c76b-5fee-b147-cbb06c401686": {
+   "book": "00000000-0000-0000-0000-00000000a004",
+   "days": 7,
+   "mode": "SHORT",
+   "who": {
+    "id": "00000000-0000-0000-0000-00000000a007",
+    "kind": "borrower"
+   }
+  },
+  "c0ecd7b4-4607-5738-b76f-a7d03cf6c777": {
+   "book": "00000000-0000-0000-0000-00000000a004",
+   "days": 3,
+   "mode": "SHORT",
+   "who": {
+    "id": "00000000-0000-0000-0000-00000000a008",
+    "kind": "guest"
+   }
+  },
+  "d3bf0c91-f0cf-5710-b986-03a2deb0812e": {
+   "book": "00000000-0000-0000-0000-00000000a005",
+   "days": 21,
+   "mode": "LONG",
+   "who": {
+    "id": "00000000-0000-0000-0000-00000000a008",
+    "kind": "guest"
+   }
+  }
+ },
+ "renewal": {
+  "7eec11ff-f340-5ebe-ae2e-78c8c8f5063d": {
+   "extra_days": 7,
+   "loan": "a760c600-c76b-5fee-b147-cbb06c401686"
+  },
+  "933ead36-d789-507f-9bc6-79db31d48829": {
+   "extra_days": 3,
+   "loan": "c0ecd7b4-4607-5738-b76f-a7d03cf6c777"
+  },
+  "b701e0cf-3825-5d11-97d4-66b8f0338a7a": {
+   "extra_days": 0,
+   "loan": "d3bf0c91-f0cf-5710-b986-03a2deb0812e"
+  }
+ },
+ "scrap": {
+  "00000000-0000-0000-0000-00000000a003": {
+   "text": "buy more shelves"
+  }
+ },
+ "shelf": {
+  "00000000-0000-0000-0000-00000000a001": {
+   "name": "Fiction wall"
+  },
+  "00000000-0000-0000-0000-00000000a002": {
+   "name": "Reference"
+  }
+ }
+}

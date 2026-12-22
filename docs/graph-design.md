@@ -770,6 +770,9 @@ Same data (20,000 transactions, 16,000 categorizations; 36,129 rows, a 9.3 MB fi
 | of which read the rows / decode / `Graph.load` | 0.018 s / 0.21 s / 0.20 s | — |
 | An ordinary commit of the same records (for comparison with `Graph.load`) | 0.28 s | — |
 | `save` after one edit (diff, one row written) | 8.5 ms | — |
+| Migrate the same graph from one older version (rename a field, derive 16,000 ids again), data in memory, every check (P2, P3, P4) | 1.5 s | — |
+| of which: P2 on the old data / the two operations / P2 on the result / P4 `Graph.load` | 0.50 s / 0.10 s / 0.46 s / 0.51 s | — |
+| Migrate a file of the older version in place (backup, steps, write, read-back, report) and open it | 2.8 s (10 MB) | — |
 
 `open` is about 1.9 times today's load, above the phase 3 gate of 1.2 times (0.288 s). It uses a bulk path,
 `Graph.load`, that runs the same shape and derived-id resolution and the same reference, constraint, unique and

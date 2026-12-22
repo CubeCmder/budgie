@@ -1,0 +1,95 @@
+{
+ "book": {
+  "00000000-0000-0000-0000-00000000a004": {
+   "binding": {
+    "jacket": "blue cloth",
+    "type": "hardback"
+   },
+   "genre": "FICTION",
+   "isbn": "978-0-00-000001-1",
+   "name": "The Quiet Harbour",
+   "notes": [
+    {
+     "private": false,
+     "stars": 5,
+     "text": "loved the ending"
+    },
+    {
+     "private": true,
+     "stars": 1,
+     "text": "slow start"
+    }
+   ],
+   "pages": 320,
+   "shelf": "00000000-0000-0000-0000-00000000a001"
+  },
+  "00000000-0000-0000-0000-00000000a005": {
+   "binding": {
+    "glue": "perfect bound",
+    "type": "softback"
+   },
+   "genre": "NONFICTION",
+   "isbn": null,
+   "name": "A Field Guide to Moss",
+   "notes": [],
+   "pages": 12,
+   "shelf": "00000000-0000-0000-0000-00000000a002"
+  }
+ },
+ "guest": {
+  "00000000-0000-0000-0000-00000000a008": {
+   "name": "Guy"
+  }
+ },
+ "loan": {
+  "493dbd72-6f38-5a5e-9a8d-b6f7f96afa65": {
+   "book": "00000000-0000-0000-0000-00000000a004",
+   "days": 7,
+   "mode": "BRIEF",
+   "who": {
+    "id": "00000000-0000-0000-0000-00000000a007",
+    "kind": "reader"
+   }
+  },
+  "d3bf0c91-f0cf-5710-b986-03a2deb0812e": {
+   "book": "00000000-0000-0000-0000-00000000a005",
+   "days": 21,
+   "mode": "LONG",
+   "who": {
+    "id": "00000000-0000-0000-0000-00000000a008",
+    "kind": "guest"
+   }
+  }
+ },
+ "reader": {
+  "00000000-0000-0000-0000-00000000a007": {
+   "name": "Ann"
+  }
+ },
+ "renewal": {
+  "cae6520e-9c48-589b-966d-131c04c55132": {
+   "extra_days": 7,
+   "loan": "493dbd72-6f38-5a5e-9a8d-b6f7f96afa65"
+  }
+ },
+ "shelf": {
+  "00000000-0000-0000-0000-00000000a001": {
+   "name": "Fiction wall",
+   "room": "main"
+  },
+  "00000000-0000-0000-0000-00000000a002": {
+   "name": "Reference",
+   "room": "main"
+  }
+ },
+ "summary": {
+  "b79d9e6e-56cc-57b5-91b9-493fa00fd9f9": {
+   "books": 1,
+   "shelf": "00000000-0000-0000-0000-00000000a002"
+  },
+  "f7ef2ac4-faf6-53cf-9df0-8fce5cc78a8d": {
+   "books": 1,
+   "shelf": "00000000-0000-0000-0000-00000000a001"
+  }
+ }
+}

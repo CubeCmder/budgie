@@ -1,0 +1,198 @@
+{
+  "format": 1,
+  "version": 2,
+  "nodes": {
+    "book": {
+      "namespace": "00000000-0000-0000-0000-000000009002",
+      "constraints": [],
+      "fields": [
+        {"name": "name", "type": "string", "constraints": [], "has_default": false, "optional": false},
+        {
+          "name": "shelf",
+          "type": {"type": "ref", "enums": [], "to": ["shelf"]},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "genre",
+          "type": {"name": "genre", "type": "enum"},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "binding",
+          "type": {"type": "union", "of": ["hardback", "paperback"]},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "pages",
+          "type": "int",
+          "constraints": [{"name": "positive", "params": {}, "version": 1}],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "notes",
+          "type": {"type": "array", "items": {"name": "note", "type": "record"}},
+          "constraints": [],
+          "default": [],
+          "has_default": true,
+          "optional": false
+        },
+        {
+          "name": "tags",
+          "type": {"type": "set", "items": "string"},
+          "constraints": [],
+          "default": [],
+          "has_default": true,
+          "optional": false
+        },
+        {
+          "name": "isbn",
+          "type": "string",
+          "constraints": [],
+          "default": null,
+          "has_default": true,
+          "optional": true
+        }
+      ],
+      "identity": [],
+      "indexes": [],
+      "unique": []
+    },
+    "borrower": {
+      "namespace": "00000000-0000-0000-0000-000000009003",
+      "constraints": [],
+      "fields": [{"name": "name", "type": "string", "constraints": [], "has_default": false, "optional": false}],
+      "identity": [],
+      "indexes": [],
+      "unique": []
+    },
+    "guest": {
+      "namespace": "00000000-0000-0000-0000-000000009004",
+      "constraints": [],
+      "fields": [{"name": "name", "type": "string", "constraints": [], "has_default": false, "optional": false}],
+      "identity": [],
+      "indexes": [],
+      "unique": []
+    },
+    "loan": {
+      "namespace": "00000000-0000-0000-0000-000000009005",
+      "constraints": [],
+      "fields": [
+        {
+          "name": "book",
+          "type": {"type": "ref", "enums": [], "to": ["book"]},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "who",
+          "type": {"type": "ref", "enums": [], "to": ["borrower", "guest"]},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "mode",
+          "type": {"name": "mode", "type": "enum"},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "days",
+          "type": "int",
+          "constraints": [{"name": "positive", "params": {}, "version": 1}],
+          "has_default": false,
+          "optional": false
+        }
+      ],
+      "identity": ["book", "who", "mode"],
+      "indexes": [],
+      "unique": []
+    },
+    "renewal": {
+      "namespace": "00000000-0000-0000-0000-000000009006",
+      "constraints": [],
+      "fields": [
+        {
+          "name": "loan",
+          "type": {"type": "ref", "enums": [], "to": ["loan"]},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "extra_days",
+          "type": "int",
+          "constraints": [{"name": "positive", "params": {}, "version": 1}],
+          "has_default": false,
+          "optional": false
+        }
+      ],
+      "identity": ["loan"],
+      "indexes": [],
+      "unique": []
+    },
+    "shelf": {
+      "namespace": "00000000-0000-0000-0000-000000009000",
+      "constraints": [],
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "constraints": [{"name": "non_blank", "params": {}, "version": 1}],
+          "has_default": false,
+          "optional": false
+        }
+      ],
+      "identity": [],
+      "indexes": [],
+      "unique": []
+    }
+  },
+  "values": {
+    "hardback": {
+      "fields": [{"name": "cover", "type": "string", "constraints": [], "has_default": false, "optional": false}]
+    },
+    "note": {
+      "fields": [
+        {"name": "text", "type": "string", "constraints": [], "has_default": false, "optional": false},
+        {
+          "name": "stars",
+          "type": "int",
+          "constraints": [{"name": "range", "params": {"hi": 5, "lo": 1}, "version": 1}],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "private",
+          "type": "boolean",
+          "constraints": [],
+          "default": false,
+          "has_default": true,
+          "optional": false
+        }
+      ]
+    },
+    "paperback": {
+      "fields": [{"name": "glue", "type": "string", "constraints": [], "has_default": false, "optional": false}]
+    }
+  },
+  "enums": {
+    "genre": {
+      "namespace": "00000000-0000-0000-0000-000000009007",
+      "members": [{"name": "FICTION", "value": "novel"}, {"name": "FACT", "value": "fact"}]
+    },
+    "mode": {
+      "namespace": "00000000-0000-0000-0000-000000009008",
+      "members": [{"name": "SHORT", "value": "short"}, {"name": "LONG", "value": "long"}]
+    }
+  }
+}

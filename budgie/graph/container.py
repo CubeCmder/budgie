@@ -15,6 +15,11 @@ hash that is not the code's), decodes every row through the dict level into reco
 with a single kernel commit, so *every* kernel check runs on loaded data (references, identity, uniqueness,
 constraints, acyclicity, rules): one validator at every boundary (P2). A refused file names the bad records.
 
+A file of an older supported version is **migrated** first when ``Container.open`` is given a ``MigrationPlan``
+(``migrate.migrate_file``): a backup, then one transaction in place that runs the steps with every check, writes the
+result, reads it back and records the version, the manifest, the revision and a report (design 6.3). Without a
+plan an older file is refused.
+
 **Saving** compares the graph with the last saved one by ``diff`` and writes only the changed rows, in one
 ``BEGIN IMMEDIATE`` transaction that first checks the revision (a change made behind the program's back) and the
 version (a migration made by another copy of the program). It stays correct across undo, redo and jumps, because
@@ -34,7 +39,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from budgie.graph.diff import diff
 from budgie.graph.encoding import FORMAT, DataProblem, KindOf, codec_of, from_json
@@ -45,6 +50,9 @@ from budgie.graph.manifest import (
 )
 from budgie.graph.schema import Schema
 from budgie.graph.violations import Violation
+
+if TYPE_CHECKING:
+    from budgie.graph.migrate import MigrationPlan, MigrationReport
 
 __all__ = [
     "Container", "ContainerError", "ContainerSpec", "Header", "LoadRefused", "ManifestMismatch", "NotAProject",
@@ -558,13 +566,17 @@ class Container:
         The graph the file holds, as far as this object knows.
     revision : int
         The revision the file had when this object last read or wrote it.
+    migration : MigrationReport | None
+        The report of the migration that ``Container.open`` ran to open the file, when it ran one.
     """
 
-    def __init__(self, path: Path, spec: ContainerSpec, saved: Graph, revision: int) -> None:
+    def __init__(self, path: Path, spec: ContainerSpec, saved: Graph, revision: int,
+                 migration: MigrationReport | None = None) -> None:
         self._path = path
         self._spec = spec
         self._saved = saved
         self._revision = revision
+        self._migration = migration
 
     # ---- properties -------------------------------------------------------------------------------
 
@@ -582,6 +594,11 @@ class Container:
     def revision(self) -> int:
         """How many saves have changed the ledger (owner tables never count)."""
         return self._revision
+
+    @property
+    def migration(self) -> MigrationReport | None:
+        """What the migration that opened this file did (P6), or ``None`` when the file needed none."""
+        return self._migration
 
     @property
     def saved_graph(self) -> Graph:
@@ -637,8 +654,12 @@ class Container:
         return cls(target, spec, content, 0)
 
     @classmethod
-    def open(cls, path: Path | str, spec: ContainerSpec) -> tuple[Container, Graph]:
+    def open(cls, path: Path | str, spec: ContainerSpec, migrations: MigrationPlan | None = None
+             ) -> tuple[Container, Graph]:
         """Open a project: check the header, decode every row, and build the graph with every kernel check.
+
+        A file of an older supported version is migrated first when a plan is given (``migrate.migrate_file``:
+        a backup, then one transaction; see design 6.3), and the report is ``container.migration``.
 
         Parameters
         ----------
@@ -646,6 +667,8 @@ class Container:
             The project file.
         spec : ContainerSpec
             What this code reads.
+        migrations : MigrationPlan | None
+            The supported older versions and their steps; without it a file of an older version is refused.
 
         Returns
         -------
@@ -657,13 +680,21 @@ class Container:
         NotAProject
             When it is not a project file of this application.
         VersionTooNew, VersionTooOld, ManifestMismatch
-            When the header says this code cannot read it as it is (see ``check_header``).
+            When the header says this code cannot read it as it is (see ``check_header``); with a plan, a file
+            below the plan's minimum version is refused with a message that names the minimum.
+        MigrationError
+            When the migration failed (the file is unchanged and the message names the backup).
         LoadRefused
             When a row cannot be decoded, or the records fail a kernel check. Every bad row is listed with its
             type, id and field, and nothing is loaded.
         """
         source = Path(path)
         header = read_header(source, spec.application_id, spec.version_offset)
+        report: MigrationReport | None = None
+        if migrations is not None and header.version < spec.version:
+            from budgie.graph.migrate import migrate_file  # here, not at the top: migrate imports this module
+            report = migrate_file(source, spec, migrations)
+            header = read_header(source, spec.application_id, spec.version_offset)
         check_header(header, spec)
         with connect(source) as connection:
             rows = connection.execute("SELECT type, id, fields FROM nodes").fetchall()
@@ -675,7 +706,7 @@ class Container:
                 graph = Graph.load(spec.schema, records)
             except CommitRejected as error:
                 raise LoadRefused(source, violations=error.violations) from error
-        return cls(source, spec, graph, header.revision), graph
+        return cls(source, spec, graph, header.revision, report), graph
 
     @staticmethod
     def info(path: Path | str, spec: ContainerSpec) -> Header:

@@ -24,6 +24,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "hypothesis>=6.100",
     "ofxparse>=0.21",
     "pyqtdarktheme>=2.1.0",
     "pytest>=9.1.1",
