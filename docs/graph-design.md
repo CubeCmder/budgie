@@ -708,7 +708,24 @@ separate comparison of the two files. Its speed figures are those of step 2. **F
 duplicate account names of one owner or duplicate sibling categories, since the model does not refuse them yet; it
 must when `unique=` arrives. **For phase 7:** the goal checks are in place already.
 
-Phase 3 is complete except for its speed gate: loading and bulk inserts are over (step 2's table). The owner decides.
+Phase 3 is complete except for its speed gate: loading and bulk inserts are over (step 2's table). **The owner accepts
+these speeds for now (2026-12-22).**
+
+### How it scales (2026-12-22, old code `823b2d6` against phase 3, one synthetic ledger, 80% categorized)
+
+| Operation (old, new) | 5,000 | 20,000 | 80,000 | 320,000 |
+|---|---|---|---|---|
+| Open | 52, 74 ms | 225, 318 ms | 1.1, 1.4 s | 5.9, 6.3 s |
+| Save a new file | 30, 70 ms | 129, 313 ms | 0.6, 1.5 s | 3.0, 6.8 s |
+| Categorize 80% at once | 10, 33 ms | 42, 153 ms | 0.2, 0.7 s | 1.1, 3.8 s |
+| One edit through `Session` | 1.5, 1.2 ms | 7.4, 5.9 ms | 46, 36 ms | 186, 159 ms |
+| Its save | 1.7, 1.5 ms | 6.8, 7.2 ms | 30, 39 ms | 118, 164 ms |
+| Memory of the ledger | 5.3, 5.8 MiB | 21, 24 MiB | 82, 93 MiB | 326, 365 MiB |
+
+Everything is linear and no ratio to the old code grows. The kernel's own commit does not depend on the size (one edit
+0.02 to 0.08 ms; 500 rows with their categories 6 to 10 ms). What grows for an everyday edit is the structural `diff`,
+run twice (for `Session` and for the save). Phase 6 replaces the first by the commit's delta; **do the same for the
+save there**, by composing deltas since the last save, with the structural diff kept for undo and `jump_to`.
 
 ### Phase 4: remodels that keep the facade's shapes
 No migration step is needed: the format is a draft, and the tool converts into the current model.
