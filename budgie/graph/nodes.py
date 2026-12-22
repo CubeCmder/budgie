@@ -212,6 +212,10 @@ class Node:
     If a subclass defines ``__post_init__`` it must call ``Node.__post_init__(self)`` first (the id is
     settled there). Zero-argument ``super()`` does not work in a slotted dataclass.
 
+    ``id`` is keyword-only by default. A class may instead restate it as its **first** field, required and
+    positional (``id: UUID`` before the other fields), so that ``Account(account_id, "Chequing")`` builds; this
+    is how a model that always took its id first keeps its constructors when it moves onto the kernel.
+
     Attributes
     ----------
     id : Id[Any]
@@ -285,7 +289,11 @@ def node[C: type[Node]](cls: C) -> C:
         raise TypeError("@node decorates a subclass of Node")
     own = annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF)
     if ID_FIELD in own:
-        raise TypeError(f"{cls.__qualname__}: 'id' is reserved for the record's identifier")
+        # A class may restate ``id`` as its first, required, positional field, so that ``Account(account_id, name)``
+        # builds as it always did. Anything else with that name would hide the record's identifier.
+        if next(iter(own)) != ID_FIELD or ID_FIELD in cls.__dict__:
+            raise TypeError(f"{cls.__qualname__}: 'id' is reserved for the record's identifier; a class may declare "
+                            f"it only as its first field, without a default")
     return dataclasses.dataclass(frozen=True, slots=True)(cls)  # type: ignore[return-value]
 
 

@@ -63,9 +63,15 @@ def check_references(graph: Graph, records: Iterable[Node], plans: Plans, found:
             targets = edge.targets
             optional = edge.optional
             for record, value in zip(held, map(attrgetter(edge.field), held)):
-                if type(value) is Id:
+                kind = type(value)
+                if kind is Id:
                     actual = kind_of(value)
                     if actual is value.kind and actual in targets:
+                        continue
+                elif kind is UUID:
+                    # A plain UUID (a caller that passes one, or a decoder) names no kind: the target's own kind is
+                    # the only thing to test, as in ``_check_reference``.
+                    if kind_of(value) in targets:
                         continue
                 elif value is None and optional:
                     continue

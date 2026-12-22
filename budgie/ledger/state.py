@@ -1,165 +1,162 @@
-from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
-from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field, replace
-from functools import cached_property
-from typing import TYPE_CHECKING, Any, Generic, NamedTuple, Optional, Protocol, TypeVar
+"""``LedgerState``: the whole ledger as one immutable snapshot, a facade over a kernel ``Graph``.
+
+The records live in a ``budgie.graph.Graph`` bound to ``budgie.ledger.schema.BUDGIE``; the state gives the rest of the
+application the shape it has always had: the stores as attributes, one ``with_*`` / ``without_*`` method for each change
+(each is one kernel commit, so every integrity check of the schema runs and a refused change raises ``ValueError``
+with the state untouched), the reverse ``index`` and the ``ledger`` node API. Callers that want the kernel itself read
+``state.graph``.
+
+Invariants that callers rely on:
+
+* a change that alters nothing returns the **same state** (``is``), and a store that a change did not touch is the
+  **same ``Map`` object** in the new state, so ``before.persons is after.persons`` says "nobody touched persons";
+* states compare and hash by **identity**: "is it saved?" is ``state is saved_state``;
+* a refused change raises ``ValueError`` and ``self`` is as it was.
+"""
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Any, NoReturn, Optional
 
 from immutables import Map
 
-from budgie.ledger.records.categorization import Categorization
+from budgie.graph import CommitRejected, Graph, Node
+from budgie.ledger.categorization_map import Categorizations
 from budgie.ledger.ids import AccountId, CategoryId, GoalId, GroupId, MembershipId, PersonId, RuleId, TransactionId
-from budgie.ledger.index import Delta, StateIndex, Stores
-from budgie.ledger.links import LINKS, OnDelete
+from budgie.ledger.index import LedgerIndex
 from budgie.ledger.records.account import AccountRecord
-from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.categories import CategoryRecord
+from budgie.ledger.records.categorization import Categorization
 from budgie.ledger.records.goals import GoalRecord
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
+from budgie.ledger.refusals import refusal
+from budgie.ledger.schema import BUDGIE
 
 if TYPE_CHECKING:
     from budgie.ledger.graph.ledger import Ledger
 
-K = TypeVar("K")  # a Map key (an id type)
-V = TypeVar("V")  # a Map value (a record type)
+#: The slot of the kernel's index that finds the categorization of a transaction.
+_BY_TRANSACTION = (Categorization, "transaction_id")
 
 
-class _HasId(Protocol):
-    """Anything exposing an ``id``. Typed ``Any`` because the key type is fixed by the target Map."""
+class LedgerState:
+    """One immutable version of the ledger.
 
-    @property
-    def id(self) -> Any: ...
-
-
-R = TypeVar("R", bound=_HasId)
-
-
-class Edit(NamedTuple, Generic[K, V]):
-    """Result of a Map helper: the new Map plus the deltas that produced it.
+    ``LedgerState()`` is an empty ledger. Every other state is made by a ``with_*`` or ``without_*`` method of an
+    earlier one; the constructor's ``graph`` is for the kernel-aware code that already holds one (loading a file).
 
     Attributes
     ----------
-    value : Map[K, V]
-        The updated Map, or the original object when nothing changed.
-    deltas : tuple[Delta[K, V], ...]
-        ``(id, old_record | None, new_record | None)``, collapsed to one entry per id,
-        consumed by ``StateIndex.apply``.
-    """
-    value: Map[K, V]
-    deltas: tuple[Delta[K, V], ...]
-
-
-def _upsert_pairs(m: Map[K, V], pairs: Iterable[tuple[K, V]]) -> Edit[K, V]:
-    """Insert or replace ``(key, value)`` pairs in a Map, preserving identity when nothing changes.
+    persons, accounts, transactions, categories, rules, groups, memberships, goals : Map
+        The stores: each is the kernel's own persistent map of that type, keyed by the record's id.
+    categorizations : Categorizations
+        A read-only mapping from a transaction id to its ``Categorization``. A transaction is uncategorized exactly
+        when it is not in it.
 
     Parameters
     ----------
-    m : Map[K, V]
-        The map to start from. It is never modified. Stored values must never be ``None``.
-    pairs : Iterable[tuple[K, V]]
-        Entries to insert; an existing entry with the same key is replaced.
-
-    Returns
-    -------
-    Edit[K, V]
-        ``value`` is ``m`` itself if every pair was already present and equal (so
-        ``diff`` can skip it instantly). ``deltas`` holds one collapsed
-        ``(key, first_old, last_new)`` per changed key.
+    graph : Graph, optional
+        The kernel graph to wrap; it must be bound to ``budgie.ledger.schema.BUDGIE``. Default: an empty one.
     """
-    changes: dict[K, list[Optional[V]]] = {}  # key -> [value before the batch, latest value]
-    with m.mutate() as mm:
-        for k, v in pairs:
-            old = mm.get(k)
-            if old == v:
-                continue
-            mm[k] = v
-            if k in changes:
-                changes[k][1] = v
-            else:
-                changes[k] = [old, v]
-        result = mm.finish()
 
-    if not changes:
-        return Edit(m, ())
-    return Edit(result, tuple((k, old, new) for k, (old, new) in changes.items() if old != new))
+    __slots__ = ("__weakref__", "_graph", "_index", "_ledger", "persons", "accounts", "transactions", "categories",
+                 "categorizations", "rules", "groups", "memberships", "goals")
 
+    _graph: Graph
+    _index: Optional[LedgerIndex]
+    _ledger: Optional[Ledger]
+    persons: Map[PersonId, PersonRecord]
+    accounts: Map[AccountId, AccountRecord]
+    transactions: Map[TransactionId, TransactionRecord]
+    categories: Map[CategoryId, CategoryRecord]
+    categorizations: Categorizations
+    rules: Map[RuleId, RuleRecord]
+    groups: Map[GroupId, GroupRecord]
+    memberships: Map[MembershipId, MembershipRecord]
+    goals: Map[GoalId, GoalRecord]
 
-def _upsert(m: Map[K, R], items: Iterable[R]) -> Edit[K, R]:
-    """Insert or replace objects keyed by their ``id`` attribute.
+    def __init__(self, graph: Optional[Graph] = None) -> None:
+        self._set(graph if graph is not None else Graph.empty(BUDGIE), None)
 
-    Parameters
-    ----------
-    m : Map[K, R]
-        The map to start from. It is never modified.
-    items : Iterable[R]
-        Objects exposing an ``id``; an existing entry with the same id is replaced.
+    def _set(self, graph: Graph, previous: Optional[LedgerState]) -> None:
+        """Fill in the stores of a new state (``object.__setattr__``: the state is frozen).
 
-    Returns
-    -------
-    Edit[K, R]
-        See ``_upsert_pairs``.
-    """
-    return _upsert_pairs(m, ((item.id, item) for item in items))
+        Parameters
+        ----------
+        graph : Graph
+            The graph the state wraps.
+        previous : LedgerState or None
+            The state this one follows. The categorization mapping is taken over from it while the store is the same
+            map, so an untouched store is the same object in both states.
+        """
+        put = object.__setattr__
+        put(self, "_graph", graph)
+        put(self, "_index", None)
+        put(self, "_ledger", None)
+        put(self, "persons", graph.all(PersonRecord))
+        put(self, "accounts", graph.all(AccountRecord))
+        put(self, "transactions", graph.all(TransactionRecord))
+        put(self, "categories", graph.all(CategoryRecord))
+        records = graph.all(Categorization)
+        kept = previous.categorizations if previous is not None else None
+        put(self, "categorizations",
+            kept if kept is not None and kept.records is records
+            else Categorizations(records, graph.index.slots[_BY_TRANSACTION]))
+        put(self, "rules", graph.all(RuleRecord))
+        put(self, "groups", graph.all(GroupRecord))
+        put(self, "memberships", graph.all(MembershipRecord))
+        put(self, "goals", graph.all(GoalRecord))
 
+    def __setattr__(self, name: str, value: Any) -> NoReturn:
+        raise dataclasses.FrozenInstanceError(f"cannot assign to field {name!r}: a LedgerState is immutable")
 
-def _remove(m: Map[K, V], keys: Iterable[K]) -> Edit[K, V]:
-    """Remove keys from a Map, ignoring absent ones.
+    def __delattr__(self, name: str) -> NoReturn:
+        raise dataclasses.FrozenInstanceError(f"cannot delete field {name!r}: a LedgerState is immutable")
 
-    Parameters
-    ----------
-    m : Map[K, V]
-        The map to start from. It is never modified. Stored values must never be ``None``.
-    keys : Iterable[K]
-        Keys to remove. Keys not present in ``m`` are skipped.
+    def __repr__(self) -> str:
+        return f"LedgerState({self._graph!r})"
 
-    Returns
-    -------
-    Edit[K, V]
-        ``value`` is ``m`` itself if no key was present; ``deltas`` holds
-        ``(key, old_record, None)`` per removed key.
-    """
-    removed: dict[K, V] = {}
-    with m.mutate() as mm:
-        for k in keys:
-            old = mm.pop(k, None)
-            if old is not None:
-                removed[k] = old
-        result = mm.finish()
+    # States compare and hash by identity (the default): deep value equality over every transaction is O(N) and rarely
+    # wanted; diff the states explicitly (``budgie.ledger.diff.diff``).
 
-    if not removed:
-        return Edit(m, ())
-    return Edit(result, tuple((k, old, None) for k, old in removed.items()))
+    @classmethod
+    def load(cls, records: Iterable[Node]) -> LedgerState:
+        """The state that holds exactly these records, made fast (the path for reading a file).
 
+        It runs every check of a commit, once, over all the records together, so the order does not matter.
 
-@dataclass(frozen=True, eq=False)
-class LedgerState:
-    # eq=False: states compare and hash by identity. Deep value equality over every
-    # transaction is O(N) and rarely wanted; diff the Maps explicitly instead.
-    persons:          Map[PersonId,      PersonRecord]      = field(default_factory=Map)
-    accounts:         Map[AccountId,     AccountRecord]     = field(default_factory=Map)
-    transactions:     Map[TransactionId, TransactionRecord] = field(default_factory=Map)  # carries account_id
-    categories:       Map[CategoryId,    CategoryRecord]    = field(default_factory=Map)
-    categorizations:  Map[TransactionId, Categorization]    = field(default_factory=Map)  # category, source, confidence
-    rules:            Map[RuleId,        RuleRecord]        = field(default_factory=Map)
-    groups:           Map[GroupId,       GroupRecord]       = field(default_factory=Map)  # named sets of transactions
-    memberships:      Map[MembershipId,  MembershipRecord]  = field(default_factory=Map)  # transaction in group
-    goals:            Map[GoalId,        GoalRecord]        = field(default_factory=Map)  # amounts held to a category or group
-    # Lazily built, then carried forward incrementally by _replace. init=False so that a
-    # stray dataclasses.replace() can never smuggle a stale index into a new state.
-    _index: Optional[StateIndex] = field(default=None, init=False, repr=False, compare=False)
+        Parameters
+        ----------
+        records : Iterable[Node]
+            Every record of the ledger, of any type, in any order. A ``Categorization`` must name its
+            transaction.
 
-    def __post_init__(self) -> None:
-        for attr in ('persons', 'accounts', 'transactions', 'categories', 'categorizations', 'rules', 'groups',
-                     'memberships', 'goals'):
-            val = getattr(self, attr)
-            if isinstance(val, Mapping) and not isinstance(val, Map):
-                object.__setattr__(self, attr, Map(val))
+        Returns
+        -------
+        LedgerState
+            The state.
 
+        Raises
+        ------
+        ValueError
+            With the same sentences as the ``with_*`` methods, if the records contradict each other.
+        """
+        try:
+            return cls(Graph.load(BUDGIE, records))
+        except CommitRejected as error:
+            raise refusal(error) from None
 
-    @cached_property
-    def ledger(self) -> "Ledger":
+    @property
+    def graph(self) -> Graph:
+        """The kernel graph this state wraps, for code that reads the kernel directly."""
+        return self._graph
+
+    @property
+    def ledger(self) -> Ledger:
         """The root of the node API over this state (one per state).
 
         Returns
@@ -167,8 +164,12 @@ class LedgerState:
         Ledger
             Entry point to the node API; see ``budgie.ledger.graph``.
         """
-        from budgie.ledger.graph.ledger import Ledger  # local import: nodes depend on this module
-        return Ledger(self)
+        found = self._ledger
+        if found is None:
+            from budgie.ledger.graph.ledger import Ledger  # local import: nodes depend on this module
+            found = Ledger(self)
+            object.__setattr__(self, "_ledger", found)
+        return found
 
     def has_person(self, person: PersonRecord) -> bool:
         return self.persons.get(person.id, None) == person
@@ -180,173 +181,75 @@ class LedgerState:
         return self.transactions.get(transaction.id, None) == transaction
 
     # --- Index ---
-    def _stores(self) -> Stores:
-        """The record Maps the index is derived from, keyed by store name."""
-        return Stores(
-            accounts=self.accounts,
-            transactions=self.transactions,
-            categories=self.categories,
-            categorizations=self.categorizations,
-            rules=self.rules,
-            memberships=self.memberships,
-            goals=self.goals,
-        )
 
     @property
-    def index(self) -> StateIndex:
-        """Reverse-relationship index, built on first access and then maintained incrementally.
+    def index(self) -> LedgerIndex:
+        """Reverse-relationship queries (which children point at this parent), read from the kernel's index.
 
         Returns
         -------
-        StateIndex
-            Always consistent with this state's Maps. Queries return child ids.
+        LedgerIndex
+            Always consistent with this state. Queries return child ids.
         """
-        idx = self._index
-        if idx is None:
-            idx = StateIndex.build(self._stores())
-            # Benign race: two threads may both build, producing equal indexes.
-            object.__setattr__(self, "_index", idx)
-        return idx
+        found = self._index
+        if found is None:
+            found = LedgerIndex(self._graph)
+            object.__setattr__(self, "_index", found)
+        return found
 
     def verify_index(self) -> None:
-        """Assert the carried-forward index equals one rebuilt from the Maps (for tests).
+        """Assert the carried-forward index equals one rebuilt from the records (for tests).
 
         Raises
         ------
         AssertionError
-            If incremental maintenance has drifted. A no-op when the index was never built.
+            If incremental maintenance has drifted.
         """
-        if self._index is not None:
-            self._index.verify(self._stores())
+        self.index.verify()
 
     #########################
     #       MUTATIONS       #
     #########################
-    # All mutations are pure: they return a NEW LedgerState and leave ``self`` untouched.
-    # They are bulk-first (one Map.mutate() batch per call), idempotent (re-applying the
-    # same change returns ``self``), and enforce referential integrity so an orphaned
-    # reference can never be represented. Removals cascade downwards; use
-    # ``budgie.ledger.diff.diff`` to preview exactly what a cascade will take.
+    # All mutations are pure: they return a NEW LedgerState and leave ``self`` untouched. Each is one commit of the
+    # graph, so it is bulk-first, idempotent (re-applying the same change returns ``self``) and refused as a whole when
+    # a reference would dangle or the schema's rules fail. Removals cascade along the delete policies of the
+    # schema; use ``budgie.ledger.diff.diff`` to preview exactly what a cascade will take.
 
-    def _replace(self, **edits: Edit[Any, Any]) -> "LedgerState":
-        """Return a copy with some Maps swapped, or ``self`` if none actually changed.
+    def _apply(self, put: Iterable[Node] = (), delete: Iterable[tuple[type, Any]] = ()) -> LedgerState:
+        """Commit records to the graph and wrap the result.
 
         Parameters
         ----------
-        **edits : Edit[Any, Any]
-            Replacement Maps (with their deltas) keyed by field name.
+        put : Iterable[Node]
+            Records to add or replace.
+        delete : Iterable[tuple[type, UUID]]
+            ``(node type, id)`` of the records to delete.
 
         Returns
         -------
         LedgerState
-            ``self`` when every given Map is identical to the current one. Otherwise a new
-            state whose index, if this state had built one, is the old index updated by
-            the deltas (so it is never rebuilt).
-        """
-        changed = {name: e for name, e in edits.items() if e.value is not getattr(self, name)}
-        if not changed:
-            return self
-
-        values: dict[str, Any] = {name: e.value for name, e in changed.items()}
-        new = replace(self, **values)
-        if self._index is not None:
-            object.__setattr__(new, "_index", self._index.apply({name: e.deltas for name, e in changed.items()}))
-        return new
-
-    @staticmethod
-    def _require(missing: AbstractSet[object], what: str) -> None:
-        """Raise ``ValueError`` listing ids that failed an integrity check.
-
-        Parameters
-        ----------
-        missing : AbstractSet[object]
-            Offending ids; the check passes when empty.
-        what : str
-            Description of the violated reference, used in the message.
-        """
-        if missing:
-            raise ValueError(f"{what}: {sorted(map(str, missing))}")
-
-    def _enforce(self, store: str, records: Sequence[Any]) -> None:
-        """Check that every enforced reference of the records being written resolves.
-
-        Parameters
-        ----------
-        store : str
-            Name of the store the records are written to.
-        records : Sequence[Any]
-            The records, each exposing an ``id`` (a same-key store is checked through ``_enforce_pairs``).
+            ``self`` when nothing changed, else the new state.
 
         Raises
         ------
         ValueError
-            If a record names a parent that does not exist, in the state or in the same batch.
+            When the kernel refuses the commit (see ``budgie.ledger.refusals``).
         """
-        self._enforce_pairs(store, [(record.id, record) for record in records])
+        try:
+            graph, _ = self._graph.commit(put, delete)
+        except CommitRejected as error:
+            raise refusal(error) from None
+        if graph is self._graph:
+            return self
+        made = object.__new__(LedgerState)
+        made._set(graph, self)
+        return made
 
-    def _enforce_pairs(self, store: str, pairs: Sequence[tuple[Any, Any]]) -> None:
-        """Check the enforced links of ``(key, record)`` pairs about to be written to ``store``."""
-        batch_keys = {key for key, _ in pairs}
-        for link in LINKS:
-            if link.child_store != store or not link.enforce:
-                continue
-            parents = getattr(self, link.parent)
-            references = {link.reference(key, record) for key, record in pairs}
-            references.discard(None)
-            # A parent may be written in the same batch as its child (a category and its subcategory).
-            self._require(
-                {ref for ref in references if ref not in parents and not (link.parent == store and ref in batch_keys)},
-                link.message,
-            )
+    def _removing(self, cls: type, ids: Iterable[Any]) -> LedgerState:
+        """Delete the records of one type whose ids are given (an id of no record of that type is ignored)."""
+        return self._apply(delete=[(cls, each) for each in ids])
 
-    def _children(self, link_index: int, parent_id: Any) -> list[Any]:
-        """Keys of the children that point at ``parent_id`` through ``LINKS[link_index]``."""
-        link = LINKS[link_index]
-        if link.same_key:
-            return [parent_id] if parent_id in getattr(self, link.child_store) else []
-        return list(getattr(self.index, link.relation or "").children(parent_id))
-
-    def _delete(self, store: str, keys: Iterable[Any]) -> "LedgerState":
-        """Delete records and follow every link: cascade, clear or keep their children.
-
-        Parameters
-        ----------
-        store : str
-            Name of the store the records are deleted from.
-        keys : Iterable[Any]
-            Keys to delete; unknown ones are ignored.
-
-        Returns
-        -------
-        LedgerState
-            The updated state (``self`` if nothing changed).
-        """
-        doomed: dict[str, set[Any]] = defaultdict(set)
-        cleared: dict[str, dict[Any, Any]] = defaultdict(dict)
-        pending = [(store, key) for key in keys if key in getattr(self, store)]
-        while pending:
-            current, key = pending.pop()
-            if key in doomed[current]:
-                continue
-            doomed[current].add(key)
-            for position, link in enumerate(LINKS):
-                if link.parent != current or link.on_delete is OnDelete.KEEP:
-                    continue
-                for child_key in self._children(position, key):
-                    if link.on_delete is OnDelete.CASCADE:
-                        pending.append((link.child_store, child_key))
-                    elif link.clear is not None:
-                        cleared[link.child_store][child_key] = link.clear(getattr(self, link.child_store)[child_key])
-
-        edits: dict[str, Edit[Any, Any]] = {}
-        for name in doomed.keys() | cleared.keys():
-            removal = _remove(getattr(self, name), doomed[name])
-            # A child that is itself being deleted needs no clearing.
-            update = _upsert_pairs(removal.value, [(k, v) for k, v in cleared[name].items() if k not in doomed[name]])
-            edits[name] = Edit(update.value, removal.deltas + update.deltas)
-        return self._replace(**edits)
-
-    def with_persons(self, persons: Iterable[PersonRecord]) -> "LedgerState":
+    def with_persons(self, persons: Iterable[PersonRecord]) -> LedgerState:
         """Insert or replace persons.
 
         Parameters
@@ -359,9 +262,9 @@ class LedgerState:
         LedgerState
             The updated state (``self`` if nothing changed).
         """
-        return self._replace(persons=_upsert(self.persons, persons))
+        return self._apply(persons)
 
-    def with_accounts(self, accounts: Iterable[AccountRecord]) -> "LedgerState":
+    def with_accounts(self, accounts: Iterable[AccountRecord]) -> LedgerState:
         """Insert or replace accounts.
 
         Parameters
@@ -380,11 +283,9 @@ class LedgerState:
         ValueError
             If an account references an unknown owner.
         """
-        accounts = tuple(accounts)
-        self._enforce("accounts", accounts)
-        return self._replace(accounts=_upsert(self.accounts, accounts))
+        return self._apply(accounts)
 
-    def with_transactions(self, transactions: Iterable[TransactionRecord]) -> "LedgerState":
+    def with_transactions(self, transactions: Iterable[TransactionRecord]) -> LedgerState:
         """Insert or replace transactions (the bulk import path).
 
         Parameters
@@ -403,18 +304,17 @@ class LedgerState:
         ValueError
             If a transaction references an unknown account.
         """
-        transactions = tuple(transactions)
-        self._enforce("transactions", transactions)
-        return self._replace(transactions=_upsert(self.transactions, transactions))
+        return self._apply(transactions)
 
-    def with_categories(self, categories: Iterable[CategoryRecord]) -> "LedgerState":
+    def with_categories(self, categories: Iterable[CategoryRecord]) -> LedgerState:
         """Insert or replace categories.
 
         Parameters
         ----------
         categories : Iterable[CategoryRecord]
             Categories to upsert, matched by ``id``. A parent may be in the
-            same batch. Level One nodes have no parent; every other node's
+            same batch. Level One nodes have no parent and are named after one of the four kinds
+            (``CategoryType``), no two after the same; every other node's
             level must be exactly its parent's level plus one (which also
             makes cycles impossible).
 
@@ -426,37 +326,25 @@ class LedgerState:
         Raises
         ------
         ValueError
-            If a parent is unknown or a level is inconsistent with its parent.
+            If a parent is unknown, a level is inconsistent with its parent, or a level-One category is not
+            named after one of the four kinds or repeats one.
 
         Notes
         -----
-        Sibling-name uniqueness and the type-root bootstrap are not enforced yet.
+        Sibling-name uniqueness is not enforced yet.
         """
-        categories = tuple(categories)
-        self._enforce("categories", categories)  # every parent exists, in the state or in this batch
-        batch = {c.id: c for c in categories}
+        return self._apply(categories)
 
-        bad_levels: set[CategoryId] = set()
-        for cat in categories:
-            if cat.parent_id is None:
-                if cat.level != CategoryLevel.One:
-                    bad_levels.add(cat.id)
-                continue
-            parent = batch.get(cat.parent_id) or self.categories[cat.parent_id]
-            if cat.level != parent.level + 1:
-                bad_levels.add(cat.id)
-
-        self._require(bad_levels, "Categories have a level inconsistent with their parent")
-        return self._replace(categories=_upsert(self.categories, categories))
-
-    def with_categorizations(self, categorizations: Mapping[TransactionId, Categorization]) -> "LedgerState":
+    def with_categorizations(self, categorizations: Mapping[TransactionId, Categorization]) -> LedgerState:
         """Insert or replace categorizations.
 
         Parameters
         ----------
         categorizations : Mapping[TransactionId, Categorization]
             Categorization per transaction id. Every id must be an existing
-            transaction, and every ``target_id`` an existing category.
+            transaction, and every ``target_id`` an existing category (and ``matched_rule_id``, when set, an
+            existing rule). A record built without a transaction (``Categorization(target_id)``) is given the id
+            it is written under.
 
         Returns
         -------
@@ -468,27 +356,36 @@ class LedgerState:
         ValueError
             If a key is not an existing transaction or a target is unknown.
         """
-        self._enforce_pairs("categorizations", list(categorizations.items()))
-        return self._replace(categorizations=_upsert_pairs(self.categorizations, categorizations.items()))
+        placed = []
+        for transaction_id, categorization in categorizations.items():
+            if categorization.transaction_id.int != transaction_id.int:
+                categorization = categorization.for_transaction(transaction_id)
+            placed.append(categorization)
+        return self._apply(placed)
 
-    def with_rules(self, rules: Iterable[RuleRecord]) -> "LedgerState":
+    def with_rules(self, rules: Iterable[RuleRecord]) -> LedgerState:
         """Insert or replace rules.
 
         Parameters
         ----------
         rules : Iterable[RuleRecord]
-            Rules to upsert, matched by ``id``. The target category is not required to exist: a rule
-            whose category was deleted stays, and writing it again with another ``category_id``
-            re-targets it.
+            Rules to upsert, matched by ``id``. The target category must exist, or be ``None`` for a detached
+            rule: when its category is deleted the rule stays, detached, and writing it again with another
+            ``category_id`` re-targets it.
 
         Returns
         -------
         LedgerState
             The updated state (``self`` if nothing changed).
-        """
-        return self._replace(rules=_upsert(self.rules, rules))
 
-    def with_groups(self, groups: Iterable[GroupRecord]) -> "LedgerState":
+        Raises
+        ------
+        ValueError
+            If a rule names a category that does not exist.
+        """
+        return self._apply(rules)
+
+    def with_groups(self, groups: Iterable[GroupRecord]) -> LedgerState:
         """Insert or replace groups.
 
         Parameters
@@ -501,9 +398,9 @@ class LedgerState:
         LedgerState
             The updated state (``self`` if nothing changed).
         """
-        return self._replace(groups=_upsert(self.groups, groups))
+        return self._apply(groups)
 
-    def with_goals(self, goals: Iterable[GoalRecord]) -> "LedgerState":
+    def with_goals(self, goals: Iterable[GoalRecord]) -> LedgerState:
         """Insert or replace goals.
 
         Parameters
@@ -522,11 +419,9 @@ class LedgerState:
         ValueError
             If a goal names a category or a group that does not exist.
         """
-        goals = tuple(goals)
-        self._enforce("goals", goals)
-        return self._replace(goals=_upsert(self.goals, goals))
+        return self._apply(goals)
 
-    def without_goals(self, goal_ids: Iterable[GoalId]) -> "LedgerState":
+    def without_goals(self, goal_ids: Iterable[GoalId]) -> LedgerState:
         """Delete goals. Nothing else changes.
 
         Parameters
@@ -539,9 +434,9 @@ class LedgerState:
         LedgerState
             The updated state (``self`` if nothing changed).
         """
-        return self._delete("goals", goal_ids)
+        return self._removing(GoalRecord, goal_ids)
 
-    def with_memberships(self, memberships: Iterable[MembershipRecord]) -> "LedgerState":
+    def with_memberships(self, memberships: Iterable[MembershipRecord]) -> LedgerState:
         """Put transactions into groups.
 
         Parameters
@@ -559,11 +454,9 @@ class LedgerState:
         ValueError
             If a membership names a group or a transaction that does not exist.
         """
-        memberships = tuple(memberships)
-        self._enforce("memberships", memberships)
-        return self._replace(memberships=_upsert(self.memberships, memberships))
+        return self._apply(memberships)
 
-    def without_memberships(self, membership_ids: Iterable[MembershipId]) -> "LedgerState":
+    def without_memberships(self, membership_ids: Iterable[MembershipId]) -> LedgerState:
         """Take transactions out of groups.
 
         Parameters
@@ -576,9 +469,9 @@ class LedgerState:
         LedgerState
             The updated state (``self`` if nothing changed). The transactions and groups stay.
         """
-        return self._delete("memberships", membership_ids)
+        return self._removing(MembershipRecord, membership_ids)
 
-    def without_groups(self, group_ids: Iterable[GroupId]) -> "LedgerState":
+    def without_groups(self, group_ids: Iterable[GroupId]) -> LedgerState:
         """Delete groups and their memberships. The transactions stay as they are.
 
         Parameters
@@ -591,9 +484,9 @@ class LedgerState:
         LedgerState
             The updated state (``self`` if nothing changed).
         """
-        return self._delete("groups", group_ids)
+        return self._removing(GroupRecord, group_ids)
 
-    def without_rules(self, rule_ids: Iterable[RuleId]) -> "LedgerState":
+    def without_rules(self, rule_ids: Iterable[RuleId]) -> LedgerState:
         """Delete rules. Categorizations they made stay, with their link to the rule cleared.
 
         Parameters
@@ -607,9 +500,9 @@ class LedgerState:
             The updated state (``self`` if nothing changed). The text that says why a categorization
             was made (``matched_pattern``) is kept.
         """
-        return self._delete("rules", rule_ids)
+        return self._removing(RuleRecord, rule_ids)
 
-    def without_categorizations(self, txn_ids: Iterable[TransactionId]) -> "LedgerState":
+    def without_categorizations(self, txn_ids: Iterable[TransactionId]) -> LedgerState:
         """Clear the categorization of the given transactions.
 
         Parameters
@@ -622,9 +515,10 @@ class LedgerState:
         LedgerState
             The updated state (``self`` if nothing changed).
         """
-        return self._delete("categorizations", txn_ids)
+        found = (self.categorizations.get(each) for each in txn_ids)
+        return self._apply(delete=[(Categorization, each.id) for each in found if each is not None])
 
-    def without_transactions(self, txn_ids: Iterable[TransactionId]) -> "LedgerState":
+    def without_transactions(self, txn_ids: Iterable[TransactionId]) -> LedgerState:
         """Delete transactions, cascading to their categorizations and their memberships in groups.
 
         Parameters
@@ -637,9 +531,9 @@ class LedgerState:
         LedgerState
             The updated state (``self`` if nothing changed).
         """
-        return self._delete("transactions", txn_ids)
+        return self._removing(TransactionRecord, txn_ids)
 
-    def without_accounts(self, account_ids: Iterable[AccountId]) -> "LedgerState":
+    def without_accounts(self, account_ids: Iterable[AccountId]) -> LedgerState:
         """Delete accounts, cascading to their transactions and categorizations.
 
         Parameters
@@ -652,9 +546,9 @@ class LedgerState:
         LedgerState
             The updated state (``self`` if nothing changed).
         """
-        return self._delete("accounts", account_ids)
+        return self._removing(AccountRecord, account_ids)
 
-    def without_persons(self, person_ids: Iterable[PersonId]) -> "LedgerState":
+    def without_persons(self, person_ids: Iterable[PersonId]) -> LedgerState:
         """Delete persons, cascading to their accounts and everything under them.
 
         Parameters
@@ -668,9 +562,9 @@ class LedgerState:
         LedgerState
             The updated state (``self`` if nothing changed).
         """
-        return self._delete("persons", person_ids)
+        return self._removing(PersonRecord, person_ids)
 
-    def without_categories(self, category_ids: Iterable[CategoryId]) -> "LedgerState":
+    def without_categories(self, category_ids: Iterable[CategoryId]) -> LedgerState:
         """Delete categories, cascading to their whole subtrees and categorizations.
 
         Parameters
@@ -686,10 +580,9 @@ class LedgerState:
         Notes
         -----
         Every descendant is deleted too (an orphaned child is unrepresentable),
-        and every categorization pointing at a deleted node is cleared,
-        manual ones included. Rules that target a deleted node are kept (see ``budgie.ledger.links``); goals
-        set on one go with it (a goal on nothing means nothing, and an undo brings it back).
-        Preview the diff before committing.
+        and every categorization pointing at a deleted node is deleted, manual ones included. Rules that
+        target a deleted node stay, detached (``category_id`` becomes ``None``); goals set on one go with it (a goal
+        on nothing means nothing, and an undo brings it back). Preview the diff before committing.
         """
-        return self._delete("categories", category_ids)
+        return self._removing(CategoryRecord, category_ids)
 

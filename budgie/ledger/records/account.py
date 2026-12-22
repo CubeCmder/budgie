@@ -1,8 +1,12 @@
-from dataclasses import dataclass
-from typing import Optional
-from enum import Enum, IntEnum
+from __future__ import annotations
 
-from budgie.ledger.ids import AccountId, PersonId  # runtime import: pydantic/dataclass introspection
+from enum import Enum, IntEnum
+from typing import Optional
+
+from budgie.graph import Node, OnDelete, node, ref
+from budgie.ledger.ids import AccountId
+from budgie.ledger.records.person import PersonRecord
+from budgie.ledger.records.refs import Ref
 
 class SignConvention(IntEnum):
     PositiveIsExpense = -1   # credit cards, loans: raw positive = expense
@@ -36,16 +40,21 @@ class AccountType(Enum):
         except ValueError:
             raise ValueError(f"Unknown account type: {value}")
 
-@dataclass(frozen=True)
-class AccountRecord:
-    id:                    AccountId
+@node
+class AccountRecord(Node):
+    """One account of the ledger. An account with no owner is shared by the household.
+
+    ``owner_id`` keeps its delete policy from before the kernel: deleting the owner deletes the account (and
+    everything under it), where the kernel would by default only clear an optional reference.
+    """
+    id:                    AccountId  # type: ignore[assignment]  # Node types its id Id[Any]; a caller passes a UUID
     name:                  str
     type:                  AccountType
     institution:           str                 = ""
     account_number_last4:  str                 = ""
     description:           str                 = ""
     is_active:             bool                = True
-    owner_id:              Optional[PersonId]  = None  # Person owning this account
+    owner_id:              Optional[Ref[PersonRecord]] = ref(on_delete=OnDelete.CASCADE, default=None)  # the owner
     # How this account's files write expenses; None follows the account type (see ``AccountType``).
     sign_convention:       Optional[SignConvention] = None
 

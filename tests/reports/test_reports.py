@@ -1,5 +1,4 @@
 """The Excel report: what the rows say, and how the workbook is built."""
-import dataclasses
 import tempfile
 from datetime import date, datetime
 from decimal import Decimal
@@ -33,6 +32,18 @@ SALARY = cat("Salary", CategoryLevel.Three, EMPLOYMENT)
 
 CHECKING = AccountRecord(uuid4(), "Checking", AccountType.CHECKING)
 CARD = AccountRecord(uuid4(), "Card", AccountType.CREDIT_CARD)
+
+
+class Dangling:
+    """A stand-in for a state whose categorization points at no category (a ``LedgerState`` cannot hold one):
+    ``categorizations`` is the given mapping, and everything else is read from the real state."""
+
+    def __init__(self, state, categorizations):
+        self._state = state
+        self.categorizations = categorizations
+
+    def __getattr__(self, name):
+        return getattr(self._state, name)
 
 
 def txn(account, day, amount, description="X", **kw):
@@ -71,8 +82,9 @@ class TestRows(TestCase):
     def test_a_categorization_whose_category_is_gone_reads_as_uncategorized(self):
         a = txn(CHECKING, 1, "-1")
         state = ledger(a)
-        # The ledger never lets this happen (deleting a category deletes its categorizations); build it by hand.
-        dangling = dataclasses.replace(state, categorizations=state.categorizations.set(a.id, Categorization(uuid4())))
+        # The ledger never lets this happen (it refuses the write, and deleting a category deletes its
+        # categorizations); a stand-in state that answers ``categorizations`` with one is the only way to build it.
+        dangling = Dangling(state, {a.id: Categorization(uuid4())})
         (row,) = build_rows(dangling)
         self.assertEqual((None, "", ""), (row.type_name, row.category, row.subcategory))
 

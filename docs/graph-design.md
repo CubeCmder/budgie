@@ -672,6 +672,20 @@ Times vary by a few percent from run to run; compare runs of one machine only. T
   samples convert with a clean report. The benchmark is within budget: loading and bulk import no more than
   20% slower than phase 0, and undo memory no higher.
 
+### Phase 3 measurements, step 1 (2026-12-22, `tools/benchmark_ledger.py`, same machine)
+`LedgerState` runs on the kernel; the file is still the old SQLite format (step 2 replaces it).
+
+| Operation | Phase 0 | Step 1 | Gate |
+|---|---|---|---|
+| Load a project | 0.240 s | 0.40 s | 0.288 s, missed (judged after step 2) |
+| Bulk insert of 20,000 transactions, index included | 0.031 s + index | 0.056 s | 0.038 s, missed |
+| Bulk insert of 15,954 categorizations | 0.028 s | 0.17 s | 0.034 s, missed |
+| Auto-categorize 20,000, decide and apply | 0.952 s | 1.11 s | 17% slower |
+| Memory of 200 undo steps | 1,097 KiB | 1,314 KiB | not higher, missed by 20% |
+
+The old index was built on first use, so the old insert figures leave it out (0.026 s to build). About 40% of the
+categorization write is deriving ids. The gate is judged at the end of the phase, on the owner's decision.
+
 ### Phase 4: remodels that keep the facade's shapes
 No migration step is needed: the format is a draft, and the tool converts into the current model.
 

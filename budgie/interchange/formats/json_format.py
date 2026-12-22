@@ -24,6 +24,7 @@ from budgie.interchange.core import Batch, Location, Problem
 from budgie.interchange.subjects.categories import CategoryItem, CategoryPath
 from budgie.matching.matcher import describe, errors
 from budgie.project import specs
+from budgie.ledger.records.categories import canonical_kind, refuse_root_name
 from budgie.ledger.records.rules import RuleBody
 
 _FIELDS = ("description", "rules", "subs")  # also the order they are written in
@@ -162,7 +163,8 @@ class JsonCategoryFormat:
     ) -> None:
         """Read the nodes of one level, then their children, appending to the result lists."""
         for name, body in level.items():
-            path = (*prefix, name)
+            kind = canonical_kind(name) if not prefix else name
+            path = (*prefix, kind if kind is not None else name)
             where: Location = " > ".join(path)
 
             def reject(message: str, field: Optional[str] = None) -> None:
@@ -170,6 +172,8 @@ class JsonCategoryFormat:
 
             if not name.strip():
                 reject("the name is blank")
+            elif kind is None:
+                reject(refuse_root_name(name))
             elif len(path) > _MAX_DEPTH:
                 reject(f"the tree is more than {_MAX_DEPTH} levels deep")
             elif not isinstance(body, dict):

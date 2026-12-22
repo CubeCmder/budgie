@@ -257,7 +257,7 @@ def _eligible(state: LedgerState, minimum: float, scores: Optional[KeywordScores
     """
     result = []
     for rule in state.rules.values():
-        category = state.categories.get(rule.category_id)
+        category = state.categories.get(rule.category_id) if rule.category_id is not None else None  # None: detached
         matcher = compile_rule_text(rule, minimum, scores) if category is not None else None
         if matcher is not None and category is not None:
             result.append((matcher, rule, category, is_exact(rule.spec)))
@@ -422,7 +422,7 @@ def categorize(
 
     problems = []
     for rule in state.rules.values():
-        category = state.categories.get(rule.category_id)
+        category = state.categories.get(rule.category_id) if rule.category_id is not None else None  # None: detached
         if rule.enabled and category is not None:
             for message in errors(rule.spec):
                 problems.append(f"{_category_path(state, category)}: {describe_rule(rule)} - {message}")

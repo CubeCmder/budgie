@@ -406,7 +406,7 @@ class TestExportRoundTrip(TestCase):
         self.format = JsonCategoryFormat()
 
     def round_trip(self, *bodies):
-        self.format.write(self.sink, [CategoryItem(("A",), "", tuple(bodies))])
+        self.format.write(self.sink, [CategoryItem(("Expense",), "", tuple(bodies))])
         return self.format.read(self.sink)
 
     def test_rules_with_limits_come_back_equal(self):
@@ -422,12 +422,12 @@ class TestExportRoundTrip(TestCase):
         self.assertEqual(bodies, batch.items[0].rules)
 
     def test_nothing_is_left_out(self):
-        self.assertEqual((), self.format.write(self.sink, [CategoryItem(("A",), "", (
+        self.assertEqual((), self.format.write(self.sink, [CategoryItem(("Expense",), "", (
             RuleBody(RegexSpec("big"), constraints=(amount("100"),)),))]))
 
     def test_settings_at_their_default_are_left_out(self):
         self.round_trip(RuleBody(RegexSpec("plain")))
-        written = json.loads(self.sink.read_text(encoding="utf-8"))["A"]
+        written = json.loads(self.sink.read_text(encoding="utf-8"))["Expense"]
         self.assertEqual(["spec"], list(written["rules"][0]))
 
     def test_amounts_keep_their_digits(self):
@@ -435,8 +435,8 @@ class TestExportRoundTrip(TestCase):
         self.assertEqual((body,), self.round_trip(body).items[0].rules)
 
     def test_a_whole_ledger_survives_export_then_import(self):
-        state = import_items(LedgerState(), [item(("A",), "", (), ("PLAIN",))])
-        target = next(c.id for c in state.categories.values() if c.name == "A")
+        state = import_items(LedgerState(), [item(("Expense",), "", (), ("PLAIN",))])
+        target = next(c.id for c in state.categories.values() if c.name == "Expense")
         limited = RuleBody(RegexSpec("big"), constraints=(amount("100"),)).to_record(uuid4(), target)
         Export(CategorySubject(), self.format).run(state.with_rules([limited]), self.sink)
         empty = LedgerState()
@@ -462,14 +462,14 @@ class TestExportRoundTrip(TestCase):
         }
         for label, entry in cases.items():
             with self.subTest(label):
-                self.sink.write_text(json.dumps({"A": {"rules": [entry]}, "B": {}}), encoding="utf-8")
+                self.sink.write_text(json.dumps({"Expense": {"rules": [entry]}, "Income": {}}), encoding="utf-8")
                 batch = self.format.read(self.sink)
-                self.assertEqual([("B",)], [i.path for i in batch.items])
-                self.assertEqual([("A", "rules")], [(p.where, p.field) for p in batch.problems])
+                self.assertEqual([("Income",)], [i.path for i in batch.items])
+                self.assertEqual([("Expense", "rules")], [(p.where, p.field) for p in batch.problems])
 
     def test_rules_must_be_a_list(self):
-        self.sink.write_text(json.dumps({"A": {"rules": {}}}), encoding="utf-8")
-        self.assertEqual([("A", "rules")], [(p.where, p.field) for p in self.format.read(self.sink).problems])
+        self.sink.write_text(json.dumps({"Expense": {"rules": {}}}), encoding="utf-8")
+        self.assertEqual([("Expense", "rules")], [(p.where, p.field) for p in self.format.read(self.sink).problems])
 
 
 class TestSyncKeepsLimitedRulesApart(SyncCase):

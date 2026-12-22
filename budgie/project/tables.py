@@ -115,13 +115,19 @@ def _category_back(r: Row) -> tuple[Any, Any]:
     return record.id, record
 
 
+#: SHIM, deleted by step 2 of phase 3 (the file moves to the kernel container). A rule whose category was deleted is
+#: detached (``category_id`` is ``None``), but this format's column is ``NOT NULL``, so it keeps the nil id there, which
+#: no category has, and reading turns it back into ``None``.
+_DETACHED = str(UUID(int=0))
+
+
 def _rule(key: Any, rule: RuleRecord) -> Row:
-    return (str(rule.id), str(rule.category_id), specs.dumps(rule.spec), rule.confidence, rule.priority, int(rule.enabled),
+    return (str(rule.id), _DETACHED if rule.category_id is None else str(rule.category_id), specs.dumps(rule.spec), rule.confidence, rule.priority, int(rule.enabled),
             specs.dumps_constraints(rule.constraints))
 
 
 def _rule_back(r: Row) -> tuple[Any, Any]:
-    record = RuleRecord(UUID(r[0]), UUID(r[1]), specs.loads(r[2]), float(r[3]), int(r[4]), bool(r[5]),
+    record = RuleRecord(UUID(r[0]), None if r[1] == _DETACHED else UUID(r[1]), specs.loads(r[2]), float(r[3]), int(r[4]), bool(r[5]),
                         specs.loads_constraints(r[6]))
     return record.id, record
 
@@ -142,7 +148,7 @@ def _categorization(key: Any, z: Categorization) -> Row:
 
 
 def _categorization_back(r: Row) -> tuple[Any, Any]:
-    record = Categorization(UUID(r[1]), CategorizationSource(r[2]), float(r[3]), r[4], _uuid(r[5]))
+    record = Categorization(UUID(r[1]), CategorizationSource(r[2]), float(r[3]), r[4], _uuid(r[5]), UUID(r[0]))
     return UUID(r[0]), record
 
 

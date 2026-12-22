@@ -50,6 +50,15 @@ class TestCascade(TestCase):
         self.assertFalse(new.has(Membership, w.member.id))
         self.assertTrue(new.has(Transaction, w.t1.id))
 
+    def test_a_delete_that_names_another_type_does_nothing_as_the_plan_says(self):
+        w = make_world()
+        for name, new in (("commit", w.graph.commit(delete=[(Person, w.account.id)])[0]),
+                          ("transaction", w.graph.begin().delete(Person, w.account.id).commit()[0])):
+            with self.subTest(way=name):
+                self.assertIs(new, w.graph)
+        self.assertEqual(w.graph.plan_delete(Person, w.account.id).deleted, ())
+        self.assertEqual(w.graph.begin().delete(Person, w.account.id).get(Account, w.account.id), w.account)
+
 
 class TestUnlink(TestCase):
     def test_an_optional_reference_is_set_to_none(self):

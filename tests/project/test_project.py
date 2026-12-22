@@ -45,7 +45,7 @@ def rich_state() -> LedgerState:
     food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, expense.id, "Eating")
     groceries = CategoryRecord(uuid4(), "Groceries", CategoryLevel.Three, food.id, "Café & épicerie")
     income = CategoryRecord(uuid4(), "Income", CategoryLevel.One)
-    detached = RuleRecord(uuid4(), uuid4(), RegexSpec("orphan"))                      # its category does not exist
+    detached = RuleRecord(uuid4(), None, RegexSpec("orphan"))                      # its category is gone: detached
     r_regex = RuleRecord(uuid4(), groceries.id, RegexSpec("DÉPÔT", MatchField.MERCHANT), 90.5, 3, False)
     r_nested = RuleRecord(uuid4(), food.id, AllOf((RegexSpec("a"), Not(KeywordSpec("b", 55.5)), AnyOf((RegexSpec("c"), KeywordSpec("d"))))))
     r_limited = RuleRecord(uuid4(), groceries.id, KeywordSpec("iga", 60.0), 80.0, 2, True, (
@@ -657,7 +657,7 @@ class TestVersionThreeToFour(ProjectCase):
             connection.commit()
 
     def old_rule(self):
-        return RuleRecord(uuid4(), uuid4(), KeywordSpec("iga", 70.0), 90.0, 4, False)
+        return RuleRecord(uuid4(), None, KeywordSpec("iga", 70.0), 90.0, 4, False)
 
     def test_a_version_three_file_opens_with_its_rules_unchanged_and_without_limits(self):
         rule = self.old_rule()

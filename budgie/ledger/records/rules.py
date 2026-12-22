@@ -17,7 +17,10 @@ from decimal import Decimal
 from enum import Enum
 from typing import Optional, Union
 
+from budgie.graph import Node, node
 from budgie.ledger.ids import CategoryId, RuleId
+from budgie.ledger.records.categories import CategoryRecord
+from budgie.ledger.records.refs import Ref
 
 
 class MatchField(str, Enum):
@@ -203,18 +206,17 @@ class RuleBody:
         return RuleRecord(rule_id, category_id, self.spec, self.confidence, self.priority, self.enabled, self.constraints)
 
 
-@dataclass(frozen=True)
-class RuleRecord:
+@node
+class RuleRecord(Node):
     """One rule of the ledger.
 
     Attributes
     ----------
     id : RuleId
         Identity of the rule.
-    category_id : CategoryId
-        The category a match assigns. The state does not require it to exist: when its category
-        is deleted the rule stays, detached, and can be pointed at another category later. The
-        engine ignores a detached rule.
+    category_id : CategoryId or None
+        The category a match assigns, which must exist. When that category is deleted the rule stays, detached
+        (``None``), and can be pointed at another category later. The engine ignores a detached rule.
     spec : RuleSpec
         The criterion.
     confidence : float
@@ -227,8 +229,8 @@ class RuleRecord:
         Amount and date limits that must all pass, beside a match of the spec. Empty: no limit.
     """
 
-    id: RuleId
-    category_id: CategoryId
+    id: RuleId  # type: ignore[assignment]  # Node types its id Id[Any]; a caller passes a plain UUID
+    category_id: Optional[Ref[CategoryRecord]]
     spec: RuleSpec
     confidence: float = 100.0
     priority: int = 0
@@ -236,6 +238,7 @@ class RuleRecord:
     constraints: tuple[Constraint, ...] = ()
 
     def __post_init__(self) -> None:
+        Node.__post_init__(self)   # settles the id (zero-argument super() does not work in a slotted dataclass)
         _check_confidence(self.confidence)
 
     @property

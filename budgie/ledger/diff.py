@@ -1,41 +1,38 @@
+"""What separates two ledger states, in the shape the history and the project file read.
+
+The comparison itself is the kernel's structural ``diff`` of the two graphs (a store whose map is the same object in
+both states costs nothing); this module only gives its answer the names the ledger has always used: one ``MapDiff`` per
+store, with the categorizations keyed by transaction id.
+"""
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from enum import Enum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
-from immutables import Map
+from budgie.graph import TypeDelta
+from budgie.graph import diff as graph_diff
+from budgie.ledger.ids import AccountId, CategoryId, GoalId, GroupId, MembershipId, PersonId, RuleId, TransactionId
+from budgie.ledger.records.account import AccountRecord
+from budgie.ledger.records.categories import CategoryRecord
+from budgie.ledger.records.categorization import Categorization
+from budgie.ledger.records.goals import GoalRecord
+from budgie.ledger.records.groups import GroupRecord, MembershipRecord
+from budgie.ledger.records.person import PersonRecord
+from budgie.ledger.records.rules import RuleRecord
+from budgie.ledger.records.transaction import TransactionRecord
 
 if TYPE_CHECKING:
-    from budgie.ledger.records.categorization import Categorization
-    from budgie.ledger.ids import (
-        AccountId, CategoryId, GoalId, GroupId, MembershipId, PersonId, RuleId, TransactionId,
-    )
-    from budgie.ledger.records.account import AccountRecord
-    from budgie.ledger.records.categories import CategoryRecord
-    from budgie.ledger.records.goals import GoalRecord
-    from budgie.ledger.records.groups import GroupRecord, MembershipRecord
-    from budgie.ledger.records.person import PersonRecord
-    from budgie.ledger.records.rules import RuleRecord
-    from budgie.ledger.records.transaction import TransactionRecord
     from budgie.ledger.state import LedgerState
 
 K = TypeVar("K")  # entry key (an id type)
 V = TypeVar("V")  # entry value (a record type)
 
-
-class _Missing(Enum):
-    """Typed sentinel: an enum member can be narrowed with ``is``, unlike a bare ``object()``."""
-    MISSING = 0
-
-
-MISSING = _Missing.MISSING
-
 __all__ = [
     "diff",
-    "StateDiff"
+    "MapDiff",
+    "StateDiff",
 ]
 
 
@@ -46,7 +43,7 @@ def _empty() -> Mapping[Any, Any]:
 
 @dataclass(frozen=True)
 class MapDiff(Generic[K, V]):
-    """Differences between two versions of one ``Map``.
+    """Differences between two versions of one store.
 
     Attributes
     ----------
@@ -64,39 +61,6 @@ class MapDiff(Generic[K, V]):
     def __bool__(self) -> bool:
         """True when anything was added, removed or changed."""
         return bool(self.added or self.removed or self.changed)
-
-
-def diff_maps(before: Map[K, V], after: Map[K, V]) -> MapDiff[K, V]:
-    """Compare two Maps by key.
-
-    Parameters
-    ----------
-    before : Map[K, V]
-        The old version.
-    after : Map[K, V]
-        The new version.
-
-    Returns
-    -------
-    MapDiff[K, V]
-        Added, removed and changed entries. Returns immediately when
-        ``before is after`` (the common case for untouched collections);
-        otherwise cost is O(len(before) + len(after)).
-    """
-    if before is after:
-        return MapDiff()
-
-    added: dict[K, V] = {}
-    changed: dict[K, tuple[V, V]] = {}
-    for key, new in after.items():
-        old = before.get(key, MISSING)
-        if old is MISSING:
-            added[key] = new
-        elif old is not new and old != new:
-            changed[key] = (old, new)
-    removed = {key: old for key, old in before.items() if key not in after}
-
-    return MapDiff(MappingProxyType(added), MappingProxyType(removed), MappingProxyType(changed))
 
 
 @dataclass(frozen=True)
@@ -147,6 +111,37 @@ class StateDiff:
         return "; ".join(parts) or "no changes"
 
 
+def _map_diff(part: TypeDelta, by_transaction: bool = False) -> MapDiff[Any, Any]:
+    """One store's part of the kernel's diff, as a ``MapDiff``.
+
+    Parameters
+    ----------
+    part : TypeDelta
+        The records of one type that were added, removed and changed.
+    by_transaction : bool
+        Key each entry by the transaction it belongs to instead of by its id (the categorizations, whose own id is
+        derived from it).
+
+    Returns
+    -------
+    MapDiff[Any, Any]
+        Empty when nothing differs; otherwise read-only mappings.
+    """
+    if not part:
+        return MapDiff()
+    if by_transaction:
+        return MapDiff(
+            MappingProxyType({r.transaction_id: r for r in part.added.values()}),  # type: ignore[attr-defined]
+            MappingProxyType({r.transaction_id: r for r in part.removed.values()}),  # type: ignore[attr-defined]
+            MappingProxyType({c.new.transaction_id: (c.old, c.new) for c in part.changed.values()}),  # type: ignore[attr-defined]
+        )
+    return MapDiff(
+        MappingProxyType(dict(part.added)),
+        MappingProxyType(dict(part.removed)),
+        MappingProxyType({id: (c.old, c.new) for id, c in part.changed.items()}),
+    )
+
+
 def diff(before: LedgerState, after: LedgerState) -> StateDiff:
     """Compare two ledger states.
 
@@ -161,16 +156,21 @@ def diff(before: LedgerState, after: LedgerState) -> StateDiff:
     -------
     StateDiff
         Per-collection added, removed and changed entries. Cascades appear
-        explicitly, e.g. deleting an account also lists its transactions.
+        explicitly, e.g. deleting an account also lists its transactions. The cost is that of the kernel's
+        structural diff: nothing for a collection whose map is the same object in both states, and one pass
+        over the collection when it changed.
     """
+    if before is after:
+        return StateDiff()
+    delta = graph_diff(before.graph, after.graph)
     return StateDiff(
-        persons=diff_maps(before.persons, after.persons),
-        accounts=diff_maps(before.accounts, after.accounts),
-        transactions=diff_maps(before.transactions, after.transactions),
-        categories=diff_maps(before.categories, after.categories),
-        categorizations=diff_maps(before.categorizations, after.categorizations),
-        rules=diff_maps(before.rules, after.rules),
-        groups=diff_maps(before.groups, after.groups),
-        memberships=diff_maps(before.memberships, after.memberships),
-        goals=diff_maps(before.goals, after.goals),
+        persons=_map_diff(delta.of(PersonRecord)),
+        accounts=_map_diff(delta.of(AccountRecord)),
+        transactions=_map_diff(delta.of(TransactionRecord)),
+        categories=_map_diff(delta.of(CategoryRecord)),
+        categorizations=_map_diff(delta.of(Categorization), by_transaction=True),
+        rules=_map_diff(delta.of(RuleRecord)),
+        groups=_map_diff(delta.of(GroupRecord)),
+        memberships=_map_diff(delta.of(MembershipRecord)),
+        goals=_map_diff(delta.of(GoalRecord)),
     )

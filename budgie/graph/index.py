@@ -14,7 +14,9 @@ forward by the changes of one commit.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
+from itertools import repeat
+from operator import attrgetter
 from typing import Any
 from uuid import UUID
 
@@ -114,6 +116,8 @@ class IndexBuilder:
         # slot -> value -> (ids to add, ids to remove). An id added then removed (or removed then added) in
         # one commit cancels, so the two sets never hold the same id.
         self._pending: dict[Slot, dict[Any, tuple[set[UUID], set[UUID]]]] = {}
+        # slot -> tables of value -> new ids, from ``add_many``; applied before the pending changes in ``finish``.
+        self._grouped: dict[Slot, list[dict[Any, list[UUID]]]] = {}
 
     def replace(self, old: Node | None, new: Node | None) -> None:
         """Record that a record changed: ``None`` for ``old`` is an add, ``None`` for ``new`` a removal.
@@ -140,6 +144,42 @@ class IndexBuilder:
             del self._ids[old.id]
         self._fields(plan, old, new)
         self._keys(plan, old, new)
+
+    def add_many(self, node_type: type, records: Sequence[Node]) -> None:
+        """Record that many **new** records of one type were added: the same index as one ``replace`` each, grouped.
+
+        Grouping by value costs one dictionary step for each record instead of one pending entry (two sets) for
+        each record and index entry, which is what a bulk write of tens of thousands of records pays for.
+
+        Parameters
+        ----------
+        node_type : type
+            The node type of every record.
+        records : Sequence[Node]
+            Records whose ids are in neither the base index nor this builder. They must not be changed or
+            removed through this builder afterwards (a second builder does that for a later phase).
+        """
+        if not records:
+            return
+        plan = self._plans.by_type[node_type]
+        id_list = [record.id for record in records]
+        if self._ids is None:
+            self._ids = self._base.ids.mutate()
+        self._ids.update(zip(id_list, repeat(node_type)))
+        for spec in plan.indexed:
+            if spec.many:
+                table: dict[Any, list[UUID]] = {}
+                for record in records:
+                    held = getattr(record, spec.name)
+                    for item in (dict.fromkeys(held) if held is not None else (None,)):
+                        table.setdefault(item, []).append(record.id)
+            else:
+                table = buckets.group(list(map(attrgetter(spec.name), records)), id_list)
+            self._grouped.setdefault((node_type, spec.name), []).append(table)
+        for position, key in enumerate(plan.keys):
+            of = key.of
+            self._grouped.setdefault(key_slot(node_type, position), []).append(
+                buckets.group([of(record) for record in records], id_list))
 
     def _fields(self, plan: TypePlan, old: Node | None, new: Node | None) -> None:
         """The value indexes: the values of the old record that the new one lacks go out, the others come in."""
@@ -215,10 +255,15 @@ class IndexBuilder:
             The new index; the one given to the builder is unchanged. Slots with no change are shared.
         """
         slots = dict(self._base.slots)
-        for slot, table in self._pending.items():
+        for slot in self._grouped.keys() | self._pending.keys():
             mutation = slots[slot].mutate()
             changed = False
-            for value, (adds, removes) in table.items():
+            for table in self._grouped.get(slot, ()):
+                for value, found in table.items():
+                    held = mutation.get(value)
+                    mutation[value] = buckets.new_bucket(found) if held is None else buckets.apply(held, set(found), set())
+                    changed = True
+            for value, (adds, removes) in self._pending.get(slot, {}).items():
                 if not adds and not removes:
                     continue
                 changed = True

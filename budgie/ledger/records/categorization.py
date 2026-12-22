@@ -1,8 +1,13 @@
-from dataclasses import dataclass
-from enum import Enum, Flag, auto
-from typing import Optional
+from __future__ import annotations
 
-from budgie.ledger.ids import CategoryId, RuleId
+from enum import Enum, Flag, auto
+from typing import Any, Optional
+
+from budgie.graph import Id, Node, node
+from budgie.ledger.records.categories import CategoryRecord
+from budgie.ledger.records.refs import Ref
+from budgie.ledger.records.rules import RuleRecord
+from budgie.ledger.records.transaction import TransactionRecord
 
 
 class CategorizationSource(Enum):
@@ -27,8 +32,17 @@ class CategorizationSource(Enum):
         return not self.is_auto
 
 
-@dataclass(frozen=True)
-class Categorization:
+#: The ``transaction_id`` of a categorization that does not say which transaction it is for yet: ``LedgerState`` fills it
+#: in from the key it is written under, and the kernel refuses a categorization that still holds it (no transaction has
+#: the nil id).
+NO_TRANSACTION: Id[TransactionRecord] = Id.unassigned(TransactionRecord)
+
+
+_NO_ID: Id[Any] = Id.unassigned(object)  # shared: the placeholder of a record whose derived id is not known yet
+
+
+@node
+class Categorization(Node, identity=("transaction_id",)):
     """Categorization metadata for one transaction (stored in ``LedgerState.categorizations``).
 
     A transaction is uncategorized exactly when it has no entry in the map, so
@@ -36,13 +50,59 @@ class Categorization:
     node at any level, which is what makes type-only or category-only
     categorization possible.
 
+    A categorization is built without saying which transaction it is for (``Categorization(target_id)``): the state
+    that stores it fills ``transaction_id`` in from the key. The id of the record is derived from the transaction, so
+    a transaction has at most one. Two categorizations are equal when they say the same thing, and the transaction
+    counts only when both name one, so the one a caller built equals the one the state kept.
+
     Prototype shape
     """
-    target_id:       CategoryId
+    target_id:       Ref[CategoryRecord]
     source:          CategorizationSource = CategorizationSource.MANUAL
     confidence:      float                = 100.0
     matched_pattern: Optional[str]        = None
-    matched_rule_id: Optional[RuleId]     = None
+    matched_rule_id: Optional[Ref[RuleRecord]] = None
+    transaction_id:  Ref[TransactionRecord] = NO_TRANSACTION
+
+    def for_transaction(self, transaction_id: Ref[TransactionRecord]) -> Categorization:
+        """The same categorization, said of another transaction (its id is derived again by the kernel).
+
+        Parameters
+        ----------
+        transaction_id : TransactionId
+            The transaction it is for.
+
+        Returns
+        -------
+        Categorization
+            A copy with ``transaction_id`` set. It skips ``__init__``: only the transaction differs, and the record
+            was checked when it was built (a state fills this in for every categorization it is given).
+        """
+        made = object.__new__(Categorization)
+        put = object.__setattr__
+        put(made, "target_id", self.target_id)
+        put(made, "source", self.source)
+        put(made, "confidence", self.confidence)
+        put(made, "matched_pattern", self.matched_pattern)
+        put(made, "matched_rule_id", self.matched_rule_id)
+        put(made, "transaction_id", transaction_id)
+        put(made, "id", _NO_ID)
+        return made
+
+    def _content(self) -> tuple[Any, ...]:
+        """What the categorization says, apart from the transaction it is for."""
+        return self.target_id, self.source, self.confidence, self.matched_pattern, self.matched_rule_id
+
+    def __eq__(self, other: object) -> bool:
+        if other.__class__ is not self.__class__:
+            return NotImplemented
+        assert isinstance(other, Categorization)
+        if self._content() != other._content():
+            return False
+        return not self.transaction_id.int or not other.transaction_id.int or self.transaction_id == other.transaction_id
+
+    def __hash__(self) -> int:
+        return hash(self._content())
 
 
 class OverridePolicy(Flag):

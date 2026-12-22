@@ -95,7 +95,7 @@ class TestWriteChecks(StateTestCase):
             self.w.state.with_categories([CategoryRecord(uuid4(), "Root", CategoryLevel.Two)])
 
     def test_a_parent_may_arrive_in_the_same_batch(self):
-        parent = category("New")
+        parent = category("New", self.w.expense)
         child = category("Child", parent)
         state = self.w.state.with_categories([child, parent])
         self.assertIn(child.id, state.categories)
@@ -223,7 +223,9 @@ class TestIndexAfterMutations(StateTestCase):
         self.assertNotIn(self.w.t1.id, set(after.index.txns_for_category(self.w.groceries.id)))
         self.assertConsistent(after)
 
-    def test_an_index_built_late_agrees_with_one_carried_forward(self):
+    def test_an_index_built_by_a_load_agrees_with_one_carried_forward(self):
         carried = self.w.state.without_accounts([self.w.pat_acct.id]).with_transactions([txn(self.w.sam_acct)])
-        fresh = LedgerState(carried.persons, carried.accounts, carried.transactions, carried.categories, carried.categorizations)
-        self.assertEqual(fresh.index.snapshot(), carried.index.snapshot())
+        records = [*carried.persons.values(), *carried.accounts.values(), *carried.transactions.values(),
+                   *carried.categories.values(), *carried.categorizations.values()]
+        fresh = LedgerState.load(records)
+        self.assertEqual(fresh.graph.index.snapshot(), carried.graph.index.snapshot())

@@ -16,6 +16,7 @@ A project holds the ledger state only: not the undo history, not the index (it i
 """
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -25,8 +26,10 @@ from pathlib import Path
 from typing import Any, Optional
 
 from budgie.ledger.diff import StateDiff, diff
+from budgie.ledger.records.categories import CategoryRecord
+from budgie.ledger.records.rules import RuleRecord
 from budgie.project import migrations
-from budgie.project.tables import TABLES, Table
+from budgie.project.tables import TABLES
 from budgie.ledger.state import LedgerState
 
 __all__ = ["ProjectError", "ProjectFile", "ProjectInfo", "SaveResult"]
@@ -174,35 +177,34 @@ def _backup_path(path: Path, version: int) -> Path:
 def _read_state(connection: sqlite3.Connection, path: Path) -> LedgerState:
     """Rebuild the ledger state from the tables, checking every reference.
 
-    Records go in through the state's own ``with_*`` methods in dependency order, so a file whose
-    data breaks an invariant is refused instead of loaded half-wrong.
+    The records of every table are loaded together (``LedgerState.load``, which runs every check of a commit once), so a
+    file whose data breaks an invariant is refused instead of loaded half-wrong.
 
     Raises
     ------
     ProjectError
         If a row cannot be turned into a record, or the records contradict each other.
     """
-    state = LedgerState()
+    records: list[Any] = []
     for table in TABLES:
-        records = []
         for row in connection.execute(table.select):
             try:
-                records.append(table.decode(tuple(row)))
+                records.append(table.decode(tuple(row))[1])
             except (ValueError, KeyError, TypeError, ArithmeticError) as error:
                 raise ProjectError(f"{path}: bad row in {table.name} (id {row[0]}): {error}") from error
-        try:
-            state = _install(state, table, records)
-        except ValueError as error:
-            raise ProjectError(f"{path} is inconsistent: {error}") from error
-    return state
-
-
-def _install(state: LedgerState, table: Table, records: list[tuple[Any, Any]]) -> LedgerState:
-    """Add the decoded records of one table to a state."""
-    if table.store == "categorizations":
-        return state.with_categorizations(dict(records))
-    updated: LedgerState = getattr(state, f"with_{table.store}")([record for _, record in records])
-    return updated
+    # SHIM, deleted by step 2 of phase 3 (the conversion tool repairs a legacy file once, outside the app): before the
+    # kernel a rule kept pointing at a deleted category, and a file may hold such a rule. It is detached now.
+    known = {record.id for record in records if isinstance(record, CategoryRecord)}
+    records = [
+        dataclasses.replace(record, category_id=None)
+        if isinstance(record, RuleRecord) and record.category_id is not None and record.category_id not in known
+        else record
+        for record in records
+    ]
+    try:
+        return LedgerState.load(records)
+    except ValueError as error:
+        raise ProjectError(f"{path} is inconsistent: {error}") from error
 
 
 class ProjectFile:

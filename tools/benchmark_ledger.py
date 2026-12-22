@@ -326,11 +326,18 @@ def main() -> None:
         f"median of {REPEATS}; {len(categorizations)} categorizations, index not yet built")
 
     def fresh_index() -> None:
-        # A new state shares the Maps but not the lazily built index.
-        _ = dataclasses.replace(full_state_for_index).index
+        # The kernel keeps the reverse index with the records, so it is built with them: this times a whole state
+        # (records, index and checks) made from its records in one pass (the old row timed the lazy index alone).
+        LedgerState.load(records_for_index)
 
     full_state_for_index = state.with_categorizations(categorizations)
-    add("build the reverse index (state.index) on a fresh state", sec(median_of(fresh_index)), f"median of {REPEATS}")
+    records_for_index = [record for store in (
+        full_state_for_index.persons, full_state_for_index.accounts, full_state_for_index.transactions,
+        full_state_for_index.categories, full_state_for_index.categorizations, full_state_for_index.rules,
+        full_state_for_index.groups, full_state_for_index.memberships, full_state_for_index.goals)
+        for record in store.values()]
+    add("build a state and its index from records (LedgerState.load)", sec(median_of(fresh_index)),
+        f"median of {REPEATS}")
 
     def run_categorize() -> int:
         run = categorize(state)

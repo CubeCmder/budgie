@@ -56,6 +56,41 @@ class TestCategoryItem(TestCase):
                     CategoryItem(path)
 
 
+class TestFixedKinds(TestCase):
+    """A level-One category is one of the four kinds: the importer matches the name loosely and stores it canonical."""
+
+    def test_an_item_names_its_root_by_the_canonical_kind(self):
+        self.assertEqual(("Expense", "Food"), CategoryItem((" expense ", "Food")).path)
+        self.assertEqual(("Income",), CategoryItem(("INCOME",)).path)
+
+    def test_an_item_with_another_root_is_refused_with_a_clear_message(self):
+        with self.assertRaisesRegex(ValueError, "Income, Savings, Expense, Transfer"):
+            CategoryItem(("Hobbies", "Models"))
+
+    def test_the_file_may_spell_the_kind_loosely(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "loose.json"
+        path.write_text(json.dumps({" expense": {"subs": {"Food": {}}}}), encoding="utf-8")
+        batch = JsonCategoryFormat().read(path)
+        self.assertEqual([("Expense",), ("Expense", "Food")], [i.path for i in batch.items])
+        self.assertEqual((), batch.problems)
+
+    def test_an_imported_root_is_stored_under_the_canonical_name(self):
+        state = import_items(LedgerState(), [item(("expense",)), item(("expense", "Food"))])
+        self.assertEqual({("Expense",), ("Expense", "Food")}, paths_in(state))
+
+    def test_a_file_with_a_root_that_is_not_a_kind_reports_it_and_imports_the_rest(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "odd.json"
+        path.write_text(json.dumps({"Hobbies": {}, "Income": {}}), encoding="utf-8")
+        batch = JsonCategoryFormat().read(path)
+        self.assertEqual([("Income",)], [i.path for i in batch.items])
+        self.assertEqual(["Hobbies"], [p.where for p in batch.problems])
+        self.assertIn("Income, Savings, Expense, Transfer", str(batch.problems[0]))
+
+
 class TestBuild(TestCase):
     def test_levels_and_parents_follow_the_paths(self):
         entries = CategorySubject().build_all(LedgerState(), SMALL)
@@ -195,22 +230,23 @@ class TestJsonRead(TestCase):
         self.assertEqual(((), ()), (batch.problems, batch.notes))
 
     def test_origins_are_node_paths(self):
-        batch = self.read({"A": {"subs": {"B": {}}}})
-        self.assertEqual(("A", "A > B"), batch.origins)
+        batch = self.read({"Expense": {"subs": {"B": {}}}})
+        self.assertEqual(("Expense", "Expense > B"), batch.origins)
 
     def test_bom_and_accents_are_read(self):
-        self.path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"Revenu": {"description": "DÉPÔT"}}, ensure_ascii=False).encode("utf-8"))
+        self.path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"Income": {"description": "DÉPÔT"}}, ensure_ascii=False).encode("utf-8"))
         item = JsonCategoryFormat().read(self.path).items[0]
         self.assertEqual("DÉPÔT", item.description)
 
     def test_a_bad_node_is_a_problem_and_its_children_are_skipped(self):
         cases = {
-            "not an object": ({"A": 5}, "A", None),
-            "rules not a list": ({"A": {"rules": "x"}}, "A", "rules"),
-            "rule not an object": ({"A": {"rules": [1]}}, "A", "rules"),
-            "description not text": ({"A": {"description": 3}}, "A", "description"),
-            "subs not an object": ({"A": {"subs": []}}, "A", "subs"),
-            "broken regex": ({"A": {"rules": rules_json(["ok", "("])}}, "A", "rules"),
+            "not an object": ({"Expense": 5}, "Expense", None),
+            "rules not a list": ({"Expense": {"rules": "x"}}, "Expense", "rules"),
+            "rule not an object": ({"Expense": {"rules": [1]}}, "Expense", "rules"),
+            "description not text": ({"Expense": {"description": 3}}, "Expense", "description"),
+            "subs not an object": ({"Expense": {"subs": []}}, "Expense", "subs"),
+            "broken regex": ({"Expense": {"rules": rules_json(["ok", "("])}}, "Expense", "rules"),
+            "a root that is not a kind": ({"Hobbies": {}}, "Hobbies", None),
             "blank name": ({" ": {}}, " ", None),
         }
         for label, (data, where, field) in cases.items():
@@ -220,29 +256,29 @@ class TestJsonRead(TestCase):
                 self.assertEqual([(where, field)], [(p.where, p.field) for p in batch.problems])
 
     def test_children_of_a_bad_node_are_not_read(self):
-        batch = self.read({"A": {"rules": "x", "subs": {"B": {}}}, "C": {}})
-        self.assertEqual([("C",)], [i.path for i in batch.items])
+        batch = self.read({"Expense": {"rules": "x", "subs": {"B": {}}}, "Income": {}})
+        self.assertEqual([("Income",)], [i.path for i in batch.items])
         self.assertEqual(1, len(batch.problems))
 
     def test_a_bad_sibling_does_not_stop_the_others(self):
-        batch = self.read({"A": 1, "B": {}, "C": {"subs": {"D": 2, "E": {}}}})
-        self.assertEqual([("B",), ("C",), ("C", "E")], [i.path for i in batch.items])
-        self.assertEqual(["A", "C > D"], [p.where for p in batch.problems])
+        batch = self.read({"Expense": 1, "Income": {}, "Savings": {"subs": {"D": 2, "E": {}}}})
+        self.assertEqual([("Income",), ("Savings",), ("Savings", "E")], [i.path for i in batch.items])
+        self.assertEqual(["Expense", "Savings > D"], [p.where for p in batch.problems])
 
     def test_more_than_three_levels_is_a_problem(self):
-        batch = self.read({"A": {"subs": {"B": {"subs": {"C": {"subs": {"D": {}}}}}}}})
+        batch = self.read({"Expense": {"subs": {"B": {"subs": {"C": {"subs": {"D": {}}}}}}}})
         self.assertEqual(3, len(batch.items))
-        self.assertEqual(["A > B > C > D"], [p.where for p in batch.problems])
+        self.assertEqual(["Expense > B > C > D"], [p.where for p in batch.problems])
 
     def test_unknown_fields_are_noted_not_failed(self):
-        batch = self.read({"A": {"colour": "red", "icon": "x"}})
+        batch = self.read({"Expense": {"colour": "red", "icon": "x"}})
         self.assertEqual(1, len(batch.items))
         self.assertEqual(1, len(batch.notes))
         self.assertIn("'colour', 'icon'", batch.notes[0])
 
     def test_problem_text_names_the_node(self):
-        problem = self.read({"A": {"subs": {"B": 1}}}).problems[0]
-        self.assertTrue(str(problem).startswith("at A > B:"))
+        problem = self.read({"Expense": {"subs": {"B": 1}}}).problems[0]
+        self.assertTrue(str(problem).startswith("at Expense > B:"))
 
     def test_a_file_that_is_not_json_raises_naming_the_file(self):
         with self.assertRaises(ValueError) as context:
@@ -281,18 +317,18 @@ class TestJsonWrite(TestCase):
         }, self.written(SMALL))
 
     def test_empty_fields_are_left_out(self):
-        self.assertEqual({"A": {}}, self.written([item(("A",))]))
+        self.assertEqual({"Expense": {}}, self.written([item(("Expense",))]))
 
     def test_fields_are_written_in_a_fixed_order(self):
-        self.written([item(("A",), "d", ("k",), ("r",)), item(("A", "B"))])
+        self.written([item(("Expense",), "d", ("k",), ("r",)), item(("Expense", "B"))])
         data = json.loads(self.path.read_text(encoding="utf-8"), object_pairs_hook=lambda pairs: pairs)
         self.assertEqual(["description", "rules", "subs"], [key for key, _ in data[0][1]])
 
     def test_a_missing_parent_is_written_as_an_empty_node(self):
-        self.assertEqual({"A": {"subs": {"B": {"description": "x"}}}}, self.written([item(("A", "B"), "x")]))
+        self.assertEqual({"Expense": {"subs": {"B": {"description": "x"}}}}, self.written([item(("Expense", "B"), "x")]))
 
     def test_accents_are_not_escaped(self):
-        self.written([item(("Catégorie",))])
+        self.written([item(("Income", "Catégorie"))])
         self.assertIn("Catégorie", self.path.read_text(encoding="utf-8"))
 
     def test_an_existing_file_is_replaced(self):
@@ -335,10 +371,10 @@ class TestImportExportCycle(TestCase):
         self.assertEqual(0, len(session.state.categories))
 
     def test_problems_in_the_file_reach_the_report_and_the_rest_imports(self):
-        self.source.write_text(json.dumps({"A": {"subs": {"B": 1, "C": {}}}}), encoding="utf-8")
+        self.source.write_text(json.dumps({"Expense": {"subs": {"B": 1, "C": {}}}}), encoding="utf-8")
         resolution = self.importer.prepare(LedgerState(), self.source).verdict()
-        self.assertEqual(["A > B"], [p.where for p in resolution.report.problems])
-        self.assertEqual({("A",), ("A", "C")}, paths_in(resolution(resolution.base)))
+        self.assertEqual(["Expense > B"], [p.where for p in resolution.report.problems])
+        self.assertEqual({("Expense",), ("Expense", "C")}, paths_in(resolution(resolution.base)))
 
 
 @skipUnless(REAL_FILE.exists(), "dev_files/categories.json not present")
@@ -401,9 +437,9 @@ class TestRealCategoryFile(TestCase):
 
     def test_the_helper_drops_empty_fields_at_every_level(self):
         """Guards ``without_empty_fields``, which the export comparison relies on."""
-        tree = {"A": {"description": "", "rules": rules_json(keys=["k"]), "subs": {"B": {"rules": [], "subs": {}}}}}
+        tree = {"Expense": {"description": "", "rules": rules_json(keys=["k"]), "subs": {"B": {"rules": [], "subs": {}}}}}
         self.assertNotEqual(tree, self.without_empty_fields(tree))
-        self.assertEqual({"A": {"rules": rules_json(keys=["k"]), "subs": {"B": {}}}}, self.without_empty_fields(tree))
+        self.assertEqual({"Expense": {"rules": rules_json(keys=["k"]), "subs": {"B": {}}}}, self.without_empty_fields(tree))
 
 
 class TestCategoryRules(TestCase):
@@ -427,7 +463,7 @@ class TestCategoryRules(TestCase):
         state.verify_index()
 
     def test_a_category_without_rules_creates_none(self):
-        self.assertEqual(0, len(import_items(LedgerState(), [item(("A",))]).rules))
+        self.assertEqual(0, len(import_items(LedgerState(), [item(("Expense",))]).rules))
 
     def test_reimporting_adds_no_second_copy_of_the_rules(self):
         state = import_items(LedgerState(), SMALL)
@@ -465,14 +501,14 @@ class TestCategoryRules(TestCase):
         self.assertEqual((0, 0), (len(session.state.categories), len(session.state.rules)))
 
     def test_exported_patterns_come_in_a_stable_order(self):
-        state = import_items(LedgerState(), [item(("A",), "", ("zeta", "alpha"), ("B", "A"))])
+        state = import_items(LedgerState(), [item(("Expense",), "", ("zeta", "alpha"), ("B", "A"))])
         Export(CategorySubject(), JsonCategoryFormat()).run(state, self.sink)
-        node = json.loads(self.sink.read_text(encoding="utf-8"))["A"]
+        node = json.loads(self.sink.read_text(encoding="utf-8"))["Expense"]
         self.assertEqual(rules_json(["A", "B"], ["alpha", "zeta"]), node["rules"])
 
     def test_rules_with_every_setting_are_written_and_read_back(self):
-        state = import_items(LedgerState(), [item(("A",), "", (), ("PLAIN",))])
-        target = self.category_id(state, ("A",))
+        state = import_items(LedgerState(), [item(("Expense",), "", (), ("PLAIN",))])
+        target = self.category_id(state, ("Expense",))
         richer = [
             RuleBody(RegexSpec("merchant only", MatchField.MERCHANT)),
             RuleBody(KeywordSpec("fuzzy", threshold=50)),
@@ -484,7 +520,7 @@ class TestCategoryRules(TestCase):
         state = state.with_rules([body.to_record(uuid4(), target) for body in richer])
         result = Export(CategorySubject(), JsonCategoryFormat()).run(state, self.sink)
         self.assertEqual((), result.notes)
-        written = json.loads(self.sink.read_text(encoding="utf-8"))["A"]
+        written = json.loads(self.sink.read_text(encoding="utf-8"))["Expense"]
         self.assertEqual(7, len(written["rules"]))
         read_back = JsonCategoryFormat().read(self.sink).items[0].rules
         self.assertCountEqual([RegexSpec("PLAIN"), *(body.spec for body in richer)], [body.spec for body in read_back])

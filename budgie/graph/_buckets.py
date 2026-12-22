@@ -7,7 +7,9 @@ filed under EXPENSE" is about as large as the ledger.
 """
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
+from itertools import repeat
+from typing import Any
 from uuid import UUID
 
 from immutables import Map
@@ -59,8 +61,40 @@ def apply(bucket: Bucket | None, adds: set[UUID], removes: set[UUID]) -> Bucket 
     return Map(dict.fromkeys(members))
 
 
+def new_bucket(ids: Sequence[UUID]) -> Bucket:
+    """The bucket for a list of distinct ids, as ``apply`` would make it from nothing."""
+    if len(ids) <= SMALL:
+        return frozenset(ids)
+    return Map(zip(ids, repeat(None)))
+
+
 def ids_of(bucket: Collection[UUID] | None) -> frozenset[UUID]:
     """A bucket (or ``None``) as a plain ``frozenset`` of ids, for results handed to callers."""
     if bucket is None:
         return EMPTY  # type: ignore[return-value]
     return bucket if isinstance(bucket, frozenset) else frozenset(bucket)
+
+
+def group(values: Sequence[Any], id_list: Sequence[UUID]) -> dict[Any, list[UUID]]:
+    """The ids that hold each value: ``values[i]`` is the value of ``id_list[i]``.
+
+    Parameters
+    ----------
+    values : Sequence[Any]
+        One value for each record, hashable.
+    id_list : Sequence[UUID]
+        The ids of the records, in the same order.
+
+    Returns
+    -------
+    dict[Any, list[UUID]]
+        For each distinct value, the ids that hold it (in the order of the records).
+    """
+    table: dict[Any, list[UUID]] = {}
+    for value, id in zip(values, id_list):
+        found = table.get(value)
+        if found is None:
+            table[value] = [id]
+        else:
+            found.append(id)
+    return table

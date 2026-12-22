@@ -9,7 +9,7 @@ PACKAGE = Path(__file__).resolve().parents[1] / "budgie"
 ALLOWED = {
     "graph": set(),  # the domain-agnostic kernel: it imports nothing of Budgie
     "utils": set(),
-    "ledger": {"utils"},
+    "ledger": {"utils", "graph"},  # the records and the state are built on the kernel
     "analysis": {"utils", "ledger"},
     "matching": {"utils", "ledger"},
     "session": {"utils", "ledger"},

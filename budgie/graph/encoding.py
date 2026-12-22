@@ -526,7 +526,12 @@ class _TypeCodec:
 def _type_codec(cls: type, name: str, fields: tuple[_FieldCodec, ...]) -> _TypeCodec:
     """Assemble the compiled codec of one type, noting whether its fields can be passed by position."""
     declared = [f for f in dataclasses.fields(cls) if f.init and f.name != "id"]
-    positional = [f.name for f in declared] == [f.name for f in fields] and not any(f.kw_only for f in declared)
+    # A node class that declares ``id`` itself takes it as its first positional argument, so the decoder cannot pass
+    # the other values by position and then ``id=``: it builds by keyword.
+    own_id = next((f for f in dataclasses.fields(cls) if f.name == "id"), None)
+    id_by_keyword = own_id is None or own_id.kw_only is True
+    positional = ([f.name for f in declared] == [f.name for f in fields] and not any(f.kw_only for f in declared)
+                  and id_by_keyword)
     return _TypeCodec(cls, name, fields, frozenset(f.name for f in fields),
                       tuple((f.name, f.dec) for f in fields), positional)
 

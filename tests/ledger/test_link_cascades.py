@@ -20,7 +20,8 @@ from decimal import Decimal
 from unittest import TestCase
 from uuid import uuid4
 
-from budgie.ledger.links import LINKS, OnDelete
+from budgie.graph import OnDelete
+from budgie.ledger.schema import BUDGIE
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
@@ -85,32 +86,42 @@ class LinkCase(TestCase):
 
 
 class TestTheTable(TestCase):
-    """The table of links itself: a new, removed or altered entry fails here and asks for its own tests."""
+    """The schema's edges: a new, removed or altered edge fails here and asks for its own tests.
 
-    def test_the_links_in_order_with_their_policies(self):
-        seen = [(link.parent, link.child_store, link.on_delete.value, link.enforce, link.same_key) for link in LINKS]
-        self.assertEqual([
-            ("persons", "accounts", "cascade", True, False),
-            ("accounts", "transactions", "cascade", True, False),
-            ("categories", "categories", "cascade", True, False),
-            ("transactions", "categorizations", "cascade", True, True),
-            ("categories", "categorizations", "cascade", True, False),
-            ("rules", "categorizations", "clear", True, False),
-            ("groups", "memberships", "cascade", True, False),
-            ("transactions", "memberships", "cascade", True, False),
-            ("categories", "goals", "cascade", True, False),
-            ("groups", "goals", "cascade", True, False),
-            ("categories", "rules", "keep", False, False),
-        ], seen)
+    The table of ``LINKS`` is gone: each reference field of a record declares its own delete policy (derived from the
+    field, or given by ``ref(on_delete=...)``), and the schema lists them.
+    """
+
+    def test_the_edges_in_order_with_their_policies(self):
+        seen = sorted(
+            (edge.source.__name__, edge.field, edge.policy.value, edge.overridden)
+            for node in BUDGIE.types for edge in BUDGIE.edges_of(node)
+        )
+        self.assertEqual(sorted([
+            ("AccountRecord", "owner_id", "cascade", True),
+            ("TransactionRecord", "account_id", "cascade", False),
+            ("CategoryRecord", "parent_id", "cascade", True),
+            ("Categorization", "transaction_id", "cascade", False),
+            ("Categorization", "target_id", "cascade", False),
+            ("Categorization", "matched_rule_id", "unlink", False),
+            ("MembershipRecord", "group_id", "cascade", False),
+            ("MembershipRecord", "transaction_id", "cascade", False),
+            ("GoalRecord", "category_id", "cascade", True),
+            ("GoalRecord", "group_id", "cascade", True),
+            ("RuleRecord", "category_id", "unlink", False),
+        ]), seen)
 
     def test_the_messages(self):
+        """What a refused write says, in the order the old table had them (a new one is added at the end)."""
+        from budgie.ledger.refusals import DANGLING
         self.assertEqual([
             "Accounts reference unknown owners", "Transactions reference unknown accounts",
             "Categories reference unknown parents", "Categorizations reference unknown transactions",
             "Categorizations reference unknown categories", "Categorizations reference unknown rules",
             "Memberships reference unknown groups", "Memberships reference unknown transactions",
-            "Goals reference unknown categories", "Goals reference unknown groups", "",
-        ], [link.message for link in LINKS])
+            "Goals reference unknown categories", "Goals reference unknown groups",
+            "Rules reference unknown categories",
+        ], [message for _, _, message in DANGLING])
 
 
 class TestPersonsToAccounts(LinkCase):
@@ -322,29 +333,33 @@ class TestGroupsToGoals(LinkCase):
 
 
 class TestCategoriesToRules(LinkCase):
-    """categories -> rules (``rules_by_category``): KEEP, not enforced.
+    """categories -> rules (``rules_by_category``): UNLINK, enforced.
 
-    Later phases change this on purpose: the rule is to be unlinked from a deleted category instead of left pointing
-    at it.
+    Deliberate change of the kernel move: the rule is detached from a deleted category (``category_id`` becomes
+    ``None``) instead of being left pointing at it, and a rule naming a category that does not exist is refused.
     """
 
-    def test_deleting_a_category_keeps_the_rule_pointing_at_it(self):
+    def test_deleting_a_category_detaches_the_rule(self):
         after = self.settled(self.state.without_categories([self.groceries.id]))
-        self.assertEqual(self.rule, after.rules[self.rule.id])        # untouched, now detached
+        self.assertIsNone(after.rules[self.rule.id].category_id)
+        self.assertEqual(self.rule.spec, after.rules[self.rule.id].spec)      # everything else is kept
         self.assertNotIn(self.groceries.id, after.categories)
-        self.assertEqual({self.rule.id}, set(after.index.rules_for_category(self.groceries.id)))
+        self.assertEqual(set(), set(after.index.rules_for_category(self.groceries.id)))
 
-    def test_a_rule_naming_a_missing_category_is_accepted(self):
-        detached = RuleRecord(uuid4(), uuid4(), RegexSpec("X"))
-        after = self.settled(self.state.with_rules([detached]))
-        self.assertIn(detached.id, after.rules)
+    def test_a_rule_naming_a_missing_category_is_refused(self):
+        ghost = RuleRecord(uuid4(), uuid4(), RegexSpec("X"))
+        self.assertRefused("Rules reference unknown categories", lambda: self.state.with_rules([ghost]))
+
+    def test_a_rule_with_no_category_is_accepted(self):
+        loose = RuleRecord(uuid4(), None, RegexSpec("X"))
+        self.assertIn(loose.id, self.settled(self.state.with_rules([loose])).rules)
 
     def test_a_detached_rule_can_be_pointed_at_another_category(self):
         detached = self.settled(self.state.without_categories([self.groceries.id]))
         moved = RuleRecord(self.rule.id, self.fun.id, self.rule.spec)
         after = self.settled(detached.with_rules([moved]))
         self.assertEqual(self.fun.id, after.rules[self.rule.id].category_id)
-        self.assertEqual(set(), set(after.index.rules_for_category(self.groceries.id)))
+        self.assertEqual({self.rule.id}, set(after.index.rules_for_category(self.fun.id)))
 
 
 class TestCombinedDeletes(LinkCase):

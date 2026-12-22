@@ -14,7 +14,7 @@ from budgie.ledger.graph.account_node import AccountNode
 from budgie.ledger.graph.transaction_node import TransactionNode
 from budgie.ledger.graph.category_node import CategoryNode, _add_category
 from budgie.ledger.records.account import AccountRecord, AccountType
-from budgie.ledger.records.categories import CategoryRecord, CategoryLevel
+from budgie.ledger.records.categories import CategoryRecord, CategoryLevel, canonical_kind, refuse_root_name
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
@@ -239,9 +239,31 @@ class CategoryCollection(NodeCollection[CategoryId, CategoryRecord, CategoryNode
         return None if found is None else self[found]
 
     def add(self, name: str, parent_id:Optional[CategoryId]=None) -> CreateChange[CategoryId]:
-        """Build a change creating a level-One node (``.new_id`` holds its id)."""
+        """Build a change creating a category (``.new_id`` holds its id).
+
+        Parameters
+        ----------
+        name : str
+            The name. A level-One category (no parent) is one of the four kinds (``CategoryType``), matched without
+            regard to case and the spaces around it, and stored under the canonical name (``" expense"`` is
+            ``"Expense"``).
+        parent_id : CategoryId, optional
+            The parent; ``None`` for a level-One category.
+
+        Raises
+        ------
+        ValueError
+            Immediately, if a level-One name is not one of the four kinds, or the ledger already has a level-One
+            category of that kind.
+        """
         if parent_id is None:
             level = CategoryLevel.One
+            kind = canonical_kind(name)
+            if kind is None:
+                raise ValueError(refuse_root_name(name))
+            if any(root.name == kind for root in self.roots):
+                raise ValueError(f"there is already a level-One category called {kind!r}")
+            name = kind
         else:
             level = CategoryLevel(self[parent_id].level + 1)
 

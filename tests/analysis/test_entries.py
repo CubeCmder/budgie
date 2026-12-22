@@ -2,8 +2,11 @@
 import dataclasses
 from datetime import datetime
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest import TestCase
 from uuid import uuid4
+
+from immutables import Map
 
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
 from budgie.analysis.entries import REVIEW_BELOW, CategoryView, Precision, Status, build_entries
@@ -37,6 +40,22 @@ def state_with(*pairs):
     state = LedgerState().with_categories([EXPENSE, INCOME, FOOD, HOME, GROCERIES, COFFEE, EMPLOYMENT])
     state = state.with_accounts([ACCOUNT]).with_transactions([t for t, _ in pairs])
     return state.with_categorizations({t.id: c for t, c in pairs if c is not None})
+
+
+class Dangling:
+    """A stand-in for a state whose categorization points at no category.
+
+    A ``LedgerState`` can no longer hold one (it refuses the write, and a delete takes the categorization with its
+    category), so the fallback of ``build_entries`` for such a record is exercised on a copy of a real state that
+    answers ``categorizations`` with the given mapping and everything else as the state does.
+    """
+
+    def __init__(self, state, categorizations):
+        self._state = state
+        self.categorizations = categorizations
+
+    def __getattr__(self, name):
+        return getattr(self._state, name)
 
 
 def only_entry(target=None, source=CategorizationSource.MANUAL, confidence=100.0):
@@ -89,7 +108,7 @@ class TestClassification(TestCase):
     def test_a_categorization_whose_category_is_gone_reads_as_uncategorized(self):
         t = txn()
         state = state_with((t, None))
-        state = dataclasses.replace(state, categorizations=state.categorizations.set(t.id, Categorization(uuid4())))
+        state = Dangling(state, {t.id: Categorization(uuid4())})
         (entry,) = build_entries(state)
         self.assertEqual(("uncat", None), (entry.category_key, entry.categorization))
 
@@ -123,9 +142,12 @@ class TestCategoryView(TestCase):
         self.assertIsNone(self.view.type_of(uuid4()))
 
     def test_a_root_that_is_not_one_of_the_four_types_has_no_type(self):
+        # A ledger refuses such a root, so the view's own fallback is exercised on a stand-in that holds one.
         odd = cat("Hobbies", CategoryLevel.One)
-        view = CategoryView(LedgerState().with_categories([odd]))
+        view = CategoryView(SimpleNamespace(categories=Map({odd.id: odd})))
         self.assertIsNone(view.type_of(odd.id))
+        with self.assertRaises(ValueError):
+            LedgerState().with_categories([odd])
 
     def test_groups_are_ordered_by_type_then_name_with_sorted_subcategories(self):
         groups = self.view.groups()

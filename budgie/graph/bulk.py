@@ -26,13 +26,6 @@ from budgie.graph.index import Index
 from budgie.graph.nodes import Node
 
 
-def _bucket(ids: Sequence[UUID], small: int = buckets.SMALL) -> Bucket:
-    """The bucket for a list of distinct ids, as ``buckets.apply`` would make it from nothing."""
-    if len(ids) <= small:
-        return frozenset(ids)
-    return Map(zip(ids, repeat(None)))
-
-
 def build_maps(by_type: Mapping[type, Sequence[Node]]) -> tuple[dict[type, Map[UUID, Node]], dict[type, list[UUID]]]:
     """The map of records of each type, and the ids of each type in the order of the records.
 
@@ -76,7 +69,6 @@ def build_index(plans: Plans, by_type: Mapping[type, Sequence[Node]],
     """
     ids: Any = Map().mutate()
     slots: dict[Slot, Map[Any, Bucket]] = {}
-    small = buckets.SMALL
     for cls, plan in plans.by_type.items():
         records = by_type.get(cls, ())
         id_list: list[UUID] = id_lists[cls] if id_lists is not None and cls in id_lists else [
@@ -91,35 +83,10 @@ def build_index(plans: Plans, by_type: Mapping[type, Sequence[Node]],
                     for item in (dict.fromkeys(held) if held is not None else (None,)):
                         table[item].append(record.id)
             else:
-                table = _group(list(map(attrgetter(spec.name), records)), id_list)
-            slots[(cls, spec.name)] = Map(zip(table, [_bucket(found, small) for found in table.values()]))
+                table = buckets.group(list(map(attrgetter(spec.name), records)), id_list)
+            slots[(cls, spec.name)] = Map(zip(table, [buckets.new_bucket(found) for found in table.values()]))
         for position, key in enumerate(plan.keys):
             of = key.of
-            grouped = _group([of(record) for record in records], id_list)
-            slots[key_slot(cls, position)] = Map(zip(grouped, [_bucket(found, small) for found in grouped.values()]))
+            grouped = buckets.group([of(record) for record in records], id_list)
+            slots[key_slot(cls, position)] = Map(zip(grouped, [buckets.new_bucket(found) for found in grouped.values()]))
     return Index(ids.finish(), slots)
-
-
-def _group(values: list[Any], id_list: list[UUID]) -> dict[Any, list[UUID]]:
-    """The ids that hold each value: ``values[i]`` is the value of ``id_list[i]``.
-
-    Parameters
-    ----------
-    values : list[Any]
-        One value for each record, hashable.
-    id_list : list[UUID]
-        The ids of the records, in the same order.
-
-    Returns
-    -------
-    dict[Any, list[UUID]]
-        For each distinct value, the ids that hold it (in the order of the records).
-    """
-    table: dict[Any, list[UUID]] = {}
-    for value, id in zip(values, id_list):
-        found = table.get(value)
-        if found is None:
-            table[value] = [id]
-        else:
-            found.append(id)
-    return table

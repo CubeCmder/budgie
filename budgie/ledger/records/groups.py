@@ -5,16 +5,17 @@ category); it only says which ones belong together. A transaction can be in many
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
-from uuid import uuid5
 
+from budgie.graph import Node, node
 from budgie.ledger.ids import GroupId, MembershipId, TransactionId
+from budgie.ledger.records.refs import Ref
+from budgie.ledger.records.transaction import TransactionRecord
 
 
-@dataclass(frozen=True)
-class GroupRecord:
+@node
+class GroupRecord(Node):
     """A named set of transactions.
 
     Attributes
@@ -29,7 +30,7 @@ class GroupRecord:
         Free text.
     """
 
-    id: GroupId
+    id: GroupId  # type: ignore[assignment]  # Node types its id Id[Any]; a caller passes a plain UUID
     name: str
     color: Optional[str] = None
     note: str = ""
@@ -45,8 +46,8 @@ class MembershipSource(str, Enum):
 def membership_id(group_id: GroupId, transaction_id: TransactionId) -> MembershipId:
     """The identity of "this transaction is in this group".
 
-    Derived from the pair, so the same pair always has the same id: a transaction cannot be in a group
-    twice, and adding it again changes nothing.
+    Derived from the pair by the kernel (``identity=`` of ``MembershipRecord``), so the same pair always has the same
+    id: a transaction cannot be in a group twice, and adding it again changes nothing.
 
     Parameters
     ----------
@@ -58,14 +59,17 @@ def membership_id(group_id: GroupId, transaction_id: TransactionId) -> Membershi
     Returns
     -------
     MembershipId
-        A UUID (version 5) of the pair.
+        The id the kernel gives the membership of that pair (a UUID).
     """
-    return uuid5(group_id, str(transaction_id))
+    return MembershipRecord(group_id, transaction_id).id
 
 
-@dataclass(frozen=True)
-class MembershipRecord:
+@node
+class MembershipRecord(Node, identity=("group_id", "transaction_id")):
     """One transaction in one group.
+
+    The id is derived from the pair by the kernel, and set when the record is built, so ``id`` can be read before the
+    record is stored.
 
     Attributes
     ----------
@@ -77,11 +81,12 @@ class MembershipRecord:
         Whether the user picked it or a rule did. A later rule run never removes a manual membership.
     """
 
-    group_id: GroupId
-    transaction_id: TransactionId
+    group_id: Ref[GroupRecord]
+    transaction_id: Ref[TransactionRecord]
     source: MembershipSource = MembershipSource.MANUAL
 
-    @property
-    def id(self) -> MembershipId:
-        """The identity of the pair (see ``membership_id``)."""
-        return membership_id(self.group_id, self.transaction_id)
+    def __post_init__(self) -> None:
+        Node.__post_init__(self)   # settles the id (zero-argument super() does not work in a slotted dataclass)
+        if not self.id.assigned:   # a record that arrives with its id (a file) is left for the kernel to check
+            from budgie.ledger.schema import BUDGIE  # local: the schema imports this module
+            object.__setattr__(self, "id", BUDGIE.derive_id(self))

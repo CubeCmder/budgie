@@ -8,7 +8,8 @@ from uuid import uuid4
 
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
 from budgie.ledger.diff import diff
-from budgie.ledger.links import LINKS, Link, OnDelete
+from budgie.graph import Graph, Node, OnDelete, Schema, node, ref
+from budgie.ledger.schema import BUDGIE
 from budgie.matching import matcher as matching
 from budgie.matching.matcher import (
     KeywordScores, Probe, compile_rule, compile_spec, describe, errors, evaluate, is_exact, is_text_only,
@@ -380,7 +381,7 @@ class RuleWorld:
     def __init__(self) -> None:
         self.root = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
         self.food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, self.root.id)
-        self.other = CategoryRecord(uuid4(), "Other", CategoryLevel.One)
+        self.other = CategoryRecord(uuid4(), "Fun", CategoryLevel.Two, self.root.id)
         self.account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
         self.t1 = TransactionRecord(uuid4(), self.account.id, datetime(2025, 3, 1, tzinfo=timezone.utc), Decimal("-1"), "GROCER")
         self.t2 = TransactionRecord(uuid4(), self.account.id, datetime(2025, 3, 2, tzinfo=timezone.utc), Decimal("-2"), "SHOP")
@@ -413,8 +414,13 @@ class TestRulesInTheState(TestCase):
         self.assertEqual(2, len(after.rules))
         after.verify_index()
 
-    def test_a_rule_may_name_a_category_that_does_not_exist(self):
+    def test_a_rule_may_not_name_a_category_that_does_not_exist(self):
         loose = rule(RegexSpec("x"))
+        with self.assertRaisesRegex(ValueError, "^Rules reference unknown categories: "):
+            self.w.state.with_rules([loose])
+
+    def test_a_rule_may_name_no_category(self):
+        loose = RuleRecord(uuid4(), None, RegexSpec("x"))
         self.assertIn(loose.id, self.w.state.with_rules([loose]).rules)
 
     def test_a_rule_can_be_moved_to_another_category(self):
@@ -425,7 +431,7 @@ class TestRulesInTheState(TestCase):
 
 
 class TestDeletingCategories(TestCase):
-    """A rule outlives its category: it is kept, detached, and can be given a new one."""
+    """A rule outlives its category: it is kept, detached (no category), and can be given a new one."""
 
     def setUp(self) -> None:
         self.w = RuleWorld()
@@ -433,14 +439,15 @@ class TestDeletingCategories(TestCase):
 
     def test_the_rules_survive(self):
         self.assertEqual({self.w.rule.id, self.w.sibling.id}, set(self.after.rules))
-        self.assertEqual(self.w.food.id, self.after.rules[self.w.rule.id].category_id)  # dangling on purpose
+        self.assertIsNone(self.after.rules[self.w.rule.id].category_id)
+        self.assertEqual(self.w.rule.spec, self.after.rules[self.w.rule.id].spec)
 
     def test_the_categorizations_still_go(self):
         self.assertEqual(0, len(self.after.categorizations))
         self.assertEqual(2, len(self.after.transactions))
 
-    def test_detached_rules_are_still_listed_under_the_old_category(self):
-        self.assertEqual({self.w.rule.id, self.w.sibling.id}, set(self.after.index.rules_for_category(self.w.food.id)))
+    def test_detached_rules_are_listed_under_no_category(self):
+        self.assertEqual(set(), set(self.after.index.rules_for_category(self.w.food.id)))
         self.after.verify_index()
 
     def test_a_detached_rule_can_be_reused_by_pointing_it_elsewhere(self):
@@ -449,9 +456,10 @@ class TestDeletingCategories(TestCase):
         self.assertIn(self.w.other.id, reused.categories)
         reused.verify_index()
 
-    def test_deleting_a_parent_keeps_the_rules_of_its_whole_subtree(self):
+    def test_deleting_a_parent_detaches_the_rules_of_its_whole_subtree(self):
         after = self.w.state.without_categories([self.w.root.id])
         self.assertEqual(2, len(after.rules))
+        self.assertEqual({None}, {r.category_id for r in after.rules.values()})
         self.assertNotIn(self.w.food.id, after.categories)
 
 
@@ -509,56 +517,57 @@ class TestCategorizationsNeedRealRules(TestCase):
         after.verify_index()
 
 
-class TestNewConnectionsNeedOnlyANewLink(TestCase):
-    """The point of the link table: a new connection is one entry, with no mutation method edited."""
+class TestNewConnectionsNeedOnlyANewDeclaration(TestCase):
+    """The point of the schema: a new connection is one declaration on a record, with no mutation method edited.
 
-    def test_a_record_that_is_both_cleared_and_cascaded_stays_deleted(self):
-        extra = Link("accounts", OnDelete.CLEAR, "", relation="txns_by_account",
-                     clear=lambda t: replace(t, notes="account removed"))
-        w = RuleWorld()
-        with patch("budgie.ledger.state.LINKS", LINKS + (extra,)):
-            after = w.state.without_accounts([w.account.id])
-        self.assertEqual(0, len(after.transactions))   # the cascade wins over the clear
-        after.verify_index()
+    The kernel derives what a delete does from the field (identity or required: cascade; optional: unlink) and
+    ``ref(on_delete=...)`` overrides it, so a record of a toy model shows each policy from its declaration alone.
+    """
 
-    def test_a_clear_link_alone_rewrites_children(self):
-        link = Link("categories", OnDelete.CLEAR, "", relation="rules_by_category",
-                    clear=lambda r: replace(r, enabled=False))
-        w = RuleWorld()
-        replaced = tuple(l for l in LINKS if l.relation != "rules_by_category") + (link,)
-        with patch("budgie.ledger.state.LINKS", replaced):
-            after = w.state.without_categories([w.food.id])
-        self.assertEqual([False, False], [r.enabled for r in after.rules.values()])
-        after.verify_index()
+    def toy(self, policy):
+        """A schema of a parent and a child whose reference carries ``policy``; returns ``(schema, Parent, Child)``."""
+        from uuid import UUID
+        from typing import Optional
+        from budgie.graph import Ref
+
+        @node
+        class Parent(Node):
+            name: str
+
+        @node
+        class Child(Node):
+            parent: Optional[Ref[Parent]] = ref(on_delete=policy, default=None)
+
+        schema = Schema(nodes={"parent": Parent, "child": Child},
+                        namespaces={"parent": UUID(int=1), "child": UUID(int=2)})
+        return schema, Parent, Child
+
+    def test_the_policy_of_a_reference_is_what_the_record_declares(self):
+        for policy in (OnDelete.CASCADE, OnDelete.UNLINK):
+            with self.subTest(policy):
+                schema, parent, child = self.toy(policy)
+                (edge,) = schema.edges_of(child)
+                self.assertEqual(policy, edge.policy)
+
+    def test_a_cascade_deletes_the_child_and_an_unlink_keeps_it(self):
+        for policy, kept in ((OnDelete.CASCADE, False), (OnDelete.UNLINK, True)):
+            with self.subTest(policy):
+                schema, parent, child = self.toy(policy)
+                p = parent(name="p")
+                c = child(parent=p.id)
+                graph, _ = Graph.empty(schema).commit(put=[p, c])
+                graph, _ = graph.commit(delete=[p])
+                self.assertEqual(kept, c.id in set(graph.all(child)))
 
 
-class TestLinkTable(TestCase):
-    def test_every_link_names_real_stores(self):
-        state = LedgerState()
-        for link in LINKS:
-            with self.subTest(link.message or link.relation):
-                self.assertTrue(hasattr(state, link.parent))
-                self.assertTrue(hasattr(state, link.child_store))
+class TestEdgePolicies(TestCase):
+    """What each reference of the ledger does when its target goes: the rows the old link table held."""
 
-    def test_every_enforced_link_has_a_message(self):
-        for link in LINKS:
-            if link.enforce:
-                self.assertTrue(link.message)
+    def test_the_rule_to_category_edge_unlinks_and_may_be_empty(self):
+        (edge,) = [e for e in BUDGIE.edges_of(RuleRecord) if e.field == "category_id"]
+        self.assertEqual((OnDelete.UNLINK, True), (edge.policy, edge.optional))
 
-    def test_a_link_needs_exactly_one_way_to_find_children(self):
-        with self.assertRaises(ValueError):
-            Link("persons", OnDelete.CASCADE, "m")
-        with self.assertRaises(ValueError):
-            Link("persons", OnDelete.CASCADE, "m", relation="accounts_by_owner", child="accounts")
-
-    def test_clearing_needs_a_clear_function(self):
-        with self.assertRaises(ValueError):
-            Link("rules", OnDelete.CLEAR, "m", relation="categorizations_by_rule")
-
-    def test_an_unknown_relation_is_refused(self):
-        with self.assertRaises(ValueError):
-            Link("persons", OnDelete.CASCADE, "m", relation="nope")
-
-    def test_every_store_reachable_by_a_link_is_covered_by_the_diff_and_the_index_inputs(self):
-        names = {link.parent for link in LINKS} | {link.child_store for link in LINKS}
-        self.assertTrue(names <= set(diff(LedgerState(), LedgerState())._parts()))
+    def test_every_other_edge_into_a_category_cascades(self):
+        edges = [e for e in BUDGIE.edges_into(CategoryRecord) if e.source is not RuleRecord]
+        self.assertTrue(edges)
+        self.assertEqual({OnDelete.CASCADE}, {e.policy for e in edges})

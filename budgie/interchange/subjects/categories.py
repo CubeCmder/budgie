@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from budgie.ledger.ids import CategoryId, RuleId
 from budgie.matching.matcher import describe
-from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, canonical_kind, refuse_root_name
 from budgie.ledger.records.rules import RuleBody, RuleRecord
 from budgie.ledger.state import LedgerState
 
@@ -29,11 +29,18 @@ class CategoryItem:
     Attributes
     ----------
     path : tuple[str, ...]
-        Names from the level-One root down to this node. One to three names, none blank.
+        Names from the level-One root down to this node. One to three names, none blank. The root is one of the four
+        kinds (``CategoryType``); it is matched without regard to case and the spaces around it, and kept under its
+        canonical name (``("expense", "Food")`` is ``("Expense", "Food")``).
     description : str
         Free text about the category.
     rules : tuple[RuleBody, ...]
         The rules that sort transactions into this category.
+
+    Raises
+    ------
+    ValueError
+        If the path is not one to three names, holds a blank name, or starts with something that is not a kind.
     """
 
     path: CategoryPath
@@ -45,6 +52,10 @@ class CategoryItem:
             raise ValueError(f"a category path has 1 to {_MAX_DEPTH} names, got {len(self.path)}: {self.path!r}")
         if any(not name.strip() for name in self.path):
             raise ValueError(f"a category path cannot hold a blank name: {self.path!r}")
+        kind = canonical_kind(self.path[0])
+        if kind is None:
+            raise ValueError(refuse_root_name(self.path[0]))
+        object.__setattr__(self, "path", (kind, *self.path[1:]))
 
 
 @dataclass(frozen=True)

@@ -7,12 +7,15 @@ How much of a goal is used up is worked out by ``budgie.analysis``; nothing here
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
 
-from budgie.ledger.ids import CategoryId, GoalId, GroupId
+from budgie.graph import Node, OnDelete, node, ref
+from budgie.ledger.ids import GoalId
+from budgie.ledger.records.categories import CategoryRecord
+from budgie.ledger.records.groups import GroupRecord
+from budgie.ledger.records.refs import Ref
 
 
 class GoalUnit(str, Enum):
@@ -24,8 +27,8 @@ class GoalUnit(str, Enum):
     YEAR = "yearly"
 
 
-@dataclass(frozen=True)
-class GoalRecord:
+@node
+class GoalRecord(Node):
     """One goal of the ledger.
 
     Attributes
@@ -50,13 +53,15 @@ class GoalRecord:
         a goal on a category has no unit.
     """
 
-    id: GoalId
+    id: GoalId  # type: ignore[assignment]  # Node types its id Id[Any]; a caller passes a plain UUID
     amount: Decimal
-    category_id: Optional[CategoryId] = None
-    group_id: Optional[GroupId] = None
+    # A goal goes with the category or group it is set on (an undo brings it back), though each is optional.
+    category_id: Optional[Ref[CategoryRecord]] = ref(on_delete=OnDelete.CASCADE, default=None)
+    group_id: Optional[Ref[GroupRecord]] = ref(on_delete=OnDelete.CASCADE, default=None)
     per: Optional[GoalUnit] = None
 
     def __post_init__(self) -> None:
+        Node.__post_init__(self)   # settles the id (zero-argument super() does not work in a slotted dataclass)
         if not self.amount.is_finite() or self.amount <= 0:
             raise ValueError(f"a goal needs a positive amount, got {self.amount}")
         if (self.category_id is None) == (self.group_id is None):

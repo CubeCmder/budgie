@@ -17,6 +17,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Iterable, Mapping
 from enum import Enum
+from itertools import repeat
 from typing import Any, cast
 from uuid import UUID
 
@@ -646,6 +647,23 @@ class _Builder:
         self._index.replace(old, None)
         self.touched[id] = node_type
 
+    def add_new(self, node_type: type, records: list[Node]) -> None:
+        """Write records of one type whose ids are not in the graph at all: one grouped step, not one for each.
+
+        Parameters
+        ----------
+        node_type : type
+            The node type of every record.
+        records : list[Node]
+            Records with distinct ids that the base graph does not hold.
+        """
+        if not records:
+            return
+        ids = [record.id for record in records]
+        self._mutation(node_type).update(zip(ids, records))
+        self._index.add_many(node_type, records)
+        self.touched.update(zip(ids, repeat(node_type)))
+
     def finish(self) -> Graph:
         """The graph the writes give."""
         maps = dict(self.base._maps)
@@ -699,6 +717,9 @@ def _resolve(base: Graph, ops: Iterable[_Put | _Delete | Node], found: list[Viol
                                        f"{getattr(op.node_type, '__qualname__', op.node_type)} is not a node "
                                        f"type of this schema"))
                 continue
+            held = base.index.kind_of(op.id)
+            if held is not None and held is not op.node_type:
+                continue  # there is no such record of that type: a no-op, as ``plan_delete`` says
             deletes[op.id] = op.node_type
     # An empty base (a load) has nothing for an id to collide with, and a transaction that deletes nothing has
     # nothing to conflict with: both loops over every put are skipped then.
@@ -746,8 +767,17 @@ def _build(base: Graph, ops: list[_Put | _Delete], found: list[Violation]) -> tu
     current = base
     if puts:
         builder = _Builder(base)
+        held_ids = base.index.ids
+        fresh: dict[type, list[Node]] = {}
         for record in puts.values():
-            builder.put(record)
+            # An id the graph does not hold is new whatever the type (``_resolve`` refused an id of another type),
+            # so it needs no comparison with a stored record and joins the grouped write.
+            if record.id in held_ids:
+                builder.put(record)
+            else:
+                fresh.setdefault(type(record), []).append(record)
+        for node_type, records in fresh.items():
+            builder.add_new(node_type, records)
         touched.update(builder.touched)
         current = builder.finish() if builder.touched else base
     if deletes:
