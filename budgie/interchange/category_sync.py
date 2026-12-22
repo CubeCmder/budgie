@@ -10,10 +10,15 @@ user tuned or disabled in the app is therefore still "the same rule" and is left
 
 Nothing is renamed, moved or deleted here: a path is the identity of a category, so a renamed category
 looks like a new one. Deleting a category stays a deliberate act in the app.
+
+A path is compared the way the ledger compares names (``path_key``: without case and the spaces around each name), since
+the ledger refuses two siblings that differ only so. ``Food`` in the file is the stored ``food``, which is kept under its
+own spelling, and two nodes of the file for one category are folded into one (``merge_repeats``), so a plan never holds
+two records of one id and always applies.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional, Union
@@ -23,7 +28,7 @@ from budgie.utils.errors import StalePlanError
 from budgie.ledger.ids import RuleId
 from budgie.interchange.core import Problem
 from budgie.interchange.formats.json_format import JsonCategoryFormat
-from budgie.interchange.subjects.categories import CategoryEntry, CategoryItem, CategoryPath, CategorySubject, _paths
+from budgie.interchange.subjects.categories import CategoryEntry, CategoryItem, CategoryPath, CategorySubject, keyed_paths, merge_repeats, path_key
 from budgie.matching.matcher import describe_rule
 from budgie.ledger.records.rules import RuleBody, RuleRecord
 from budgie.ledger.state import LedgerState
@@ -181,8 +186,9 @@ class CategorySync:
             return state
         if self.new:
             state = CategorySubject().apply(state, self.new)
-        records = _paths(self.base)
-        described = [replace(records[d.path], description=d.description) for d in self.diffs if d.description is not None]
+        records = keyed_paths(self.base)
+        described = [replace(records[path_key(d.path)][1], description=d.description)
+                     for d in self.diffs if d.description is not None]
         if described:
             state = state.with_categories(described)
         added = [rule for d in self.diffs for rule in d.added]
@@ -230,6 +236,36 @@ def diff_category(
     return CategoryDiff(entry.path, text, added, removed)
 
 
+def _repeat_problems(items: Iterable[CategoryItem]) -> tuple[Problem, ...]:
+    """What to tell about the nodes of a file that name a category an earlier node already named.
+
+    Parameters
+    ----------
+    items : Iterable[CategoryItem]
+        The nodes in source order.
+
+    Returns
+    -------
+    tuple[Problem, ...]
+        One for each repeat, saying it was folded into the first node and, when both describe the category and differ,
+        which description is not used (nothing of a file is dropped without a word).
+    """
+    first: dict[CategoryPath, tuple[str, str]] = {}      # key -> (the path as first written, the description in use)
+    problems: list[Problem] = []
+    for item in items:
+        key, path = path_key(item.path), " > ".join(item.path)
+        if key not in first:
+            first[key] = (path, item.description)
+            continue
+        kept_path, kept = first[key]
+        message = f"names the same category as {kept_path!r}; the two were taken as one"
+        if kept and item.description and item.description != kept:
+            message += f", and the description {item.description!r} was not used"
+        first[key] = (kept_path, kept or item.description)
+        problems.append(Problem(path, None, path, message))
+    return tuple(problems)
+
+
 def plan_sync(
     state: LedgerState, source: Path, *, update_existing: bool = True, remove_missing: bool = False,
     label: str = "Update categories", format: Optional[JsonCategoryFormat] = None,
@@ -256,17 +292,19 @@ def plan_sync(
     Returns
     -------
     CategorySync
-        The plan, callable as a change on ``state``.
+        The plan, callable as a change on ``state``. A node of the file that names a stored category by another
+        spelling (case, the spaces around a name) updates that category; two nodes that name one category are one.
     """
     batch = (format or JsonCategoryFormat()).read(source)
     subject = CategorySubject()
-    stored = {entry.path: entry for _, entry in subject.existing(state)}
-    fresh = [item for item in batch.items if item.path not in stored]
+    stored = {path_key(entry.path): entry for _, entry in subject.existing(state)}
+    items = merge_repeats(batch.items)
+    fresh = [item for item in items if path_key(item.path) not in stored]
     new = tuple(subject.build_all(state, fresh)) if fresh else ()
     diffs: list[CategoryDiff] = []
     unchanged = 0
-    for item in batch.items:
-        entry = stored.get(item.path)
+    for item in items:
+        entry = stored.get(path_key(item.path))
         if entry is None:
             continue
         diff = diff_category(entry, item, remove_missing=remove_missing and update_existing) if update_existing else None
@@ -274,4 +312,4 @@ def plan_sync(
             diffs.append(diff)
         else:
             unchanged += 1
-    return CategorySync(state, new, tuple(diffs), unchanged, batch.problems, label)
+    return CategorySync(state, new, tuple(diffs), unchanged, (*batch.problems, *_repeat_problems(batch.items)), label)

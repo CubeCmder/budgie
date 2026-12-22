@@ -7,7 +7,8 @@ Usage::
 The tool reads ``SOURCE`` (version 7 of the old format; see ``legacy_v7.py``) and never changes it. It then
 
 1. **checks** the data against the new model and lists *every* problem that needs a person, in one report, and stops
-   with nothing written when there is one (exit code 1);
+   with nothing written when there is one (exit code 1); among them, two accounts of one owner (the shared accounts
+   are one owner), or two categories below one parent, with one name, ignoring case and the spaces around it;
 2. **repairs** what has one safe answer and lists each repair: a rule whose category is gone is detached, a missing
    kind root is made, a root's name is stored in its canonical form, and several roots of one kind become one (the one
    with the most categories stays, the children of the others move under it, nothing is merged);
@@ -193,6 +194,13 @@ class Namer:
         self._by_id: dict[str, dict[uuid.UUID, Row]] = {
             table: {row["id"]: row for row in rows.get(table, [])}
             for table in ("persons", "accounts", "categories", "rules", "transactions", "groups", "goals")}
+
+    def person(self, ident: uuid.UUID | None) -> str:
+        """An owner as a sentence says it: ``Alex``, or ``the household (no owner)`` for none."""
+        if ident is None:
+            return "the household (shared accounts, no owner)"
+        row = self._by_id["persons"].get(ident)
+        return f'"{row["name"]}"' if row is not None else f"an unknown person ({ident})"
 
     def account(self, ident: uuid.UUID) -> str:
         """An account by its name and its owner: ``Chequing (Alex)``."""
@@ -415,6 +423,61 @@ def check_roots(data: LegacyData, namer: Namer) -> list[Problem]:
     return found
 
 
+def check_names(data: LegacyData, namer: Namer) -> list[Problem]:
+    """Two accounts of one owner, or two categories under one parent, that have one name (the new model refuses them).
+
+    Names are compared as the new model does: without case and without the spaces around them. The accounts that have
+    no owner are one group. A category is compared with the others under the same parent *as the file has it*: two
+    roots are not compared here, since roots of one kind become one root (``repair_roots``), and a clash that only that
+    merge makes (``Food`` under one root, ``food`` under another) is solved by the merge itself with a suffix, not
+    reported. The two names of a clash that the file already has stay a problem however the roots are merged.
+
+    Parameters
+    ----------
+    data : LegacyData
+        The decoded file.
+    namer : Namer
+        Names the rows for the report.
+
+    Returns
+    -------
+    list[Problem]
+        One problem for each set of accounts, and for each set of categories, that share a name; ``"account_name"`` and
+        ``"category_name"``. The names are said as the person sees them, with the owner or the path of the parent.
+    """
+    found: list[Problem] = []
+    accounts: dict[tuple[uuid.UUID | None, str], list[Row]] = defaultdict(list)
+    for row in data.rows["accounts"]:
+        accounts[(row["owner_id"], _fold(row["name"]))].append(row)
+    for (owner_id, _), rows in accounts.items():
+        if len(rows) > 1:
+            owner = namer.person(owner_id)
+            shown = " and ".join(f'"{row["name"]}"' for row in sorted(rows, key=lambda r: (r["name"], str(r["id"]))))
+            found.append(Problem(
+                "account_name", f"{len(rows)} accounts of {owner}" if owner_id is not None else f"{len(rows)} shared accounts", ", ".join(sorted(str(r["id"]) for r in rows)),
+                f"they have one name, ignoring case and the spaces around it: {shown}. An owner's accounts cannot share a "
+                f"name in the new model",
+                f"In the app, open Accounts & Persons and rename all but one of these accounts"
+                f"{'' if owner_id is None else f' of {owner}'}, or delete the ones that are not needed, then run this "
+                f"tool again."))
+    categories: dict[tuple[uuid.UUID, str], list[Row]] = defaultdict(list)
+    for row in data.rows["categories"]:
+        if row["parent_id"] is not None:
+            categories[(row["parent_id"], _fold(row["name"]))].append(row)
+    for (parent_id, _), rows in categories.items():
+        if len(rows) > 1:
+            parent = namer.category(parent_id)
+            shown = " and ".join(f'"{row["name"]}"' for row in sorted(rows, key=lambda r: (r["name"], str(r["id"]))))
+            found.append(Problem(
+                "category_name", f"{len(rows)} categories under {parent[len('category '):]}",
+                ", ".join(sorted(str(r["id"]) for r in rows)),
+                f"they have one name, ignoring case and the spaces around it: {shown}. The categories under one category "
+                f"cannot share a name in the new model",
+                f"In the app, open Categories and rename all but one of them, or delete the ones that are not needed, then "
+                f"run this tool again."))
+    return found
+
+
 class _Rows:
     """The rows being repaired, found by key, with the changes recorded as they are made.
 
@@ -611,6 +674,7 @@ def analyse(data: LegacyData) -> Analysis:
     result.problems += check_references(data, namer)
     result.problems += check_id_clashes(data, namer)
     result.problems += check_roots(data, namer)
+    result.problems += check_names(data, namer)
     result.problems += check_goals(data, namer)
     work = _Rows(data.rows)
     result.repairs += repair_rules(work, namer)

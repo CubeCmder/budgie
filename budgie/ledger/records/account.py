@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import Enum, IntEnum
 from typing import Optional
 
-from budgie.graph import Node, OnDelete, node, ref
+from budgie.graph import Node, OnDelete, node, norm, ref
 from budgie.ledger.ids import AccountId
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.refs import Ref
@@ -41,8 +41,11 @@ class AccountType(Enum):
             raise ValueError(f"Unknown account type: {value}")
 
 @node
-class AccountRecord(Node):
+class AccountRecord(Node, unique=[("owner_id", norm("name", "casefold_strip"))]):
     """One account of the ledger. An account with no owner is shared by the household.
+
+    The name is unique for one owner, ignoring case and the spaces around it (the key is ``(owner_id, name)``): two
+    people can each have a "Chequing", and the accounts that have no owner are one group, so two of them cannot.
 
     ``owner_id`` keeps its delete policy from before the kernel: deleting the owner deletes the account (and
     everything under it), where the kernel would by default only clear an optional reference.

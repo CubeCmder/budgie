@@ -254,7 +254,9 @@ class CategoryCollection(NodeCollection[CategoryId, CategoryRecord, CategoryNode
         ------
         ValueError
             Immediately, if a level-One name is not one of the four kinds, or the ledger already has a level-One
-            category of that kind.
+            category of that kind. A clash of a name below a parent (the same name, ignoring case and the spaces
+            around it, among its children) is refused when the change runs, in the ledger's words
+            (``budgie.ledger.refusals``), and the state is left as it was.
         """
         if parent_id is None:
             level = CategoryLevel.One
@@ -262,7 +264,7 @@ class CategoryCollection(NodeCollection[CategoryId, CategoryRecord, CategoryNode
             if kind is None:
                 raise ValueError(refuse_root_name(name))
             if any(root.name == kind for root in self.roots):
-                raise ValueError(f"there is already a level-One category called {kind!r}")
+                raise ValueError(f"There is already a level-One category called {kind!r}")
             name = kind
         else:
             level = CategoryLevel(self[parent_id].level + 1)

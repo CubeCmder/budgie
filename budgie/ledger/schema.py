@@ -58,13 +58,14 @@ KIND_NAMES: Final[frozenset[str]] = frozenset(kind.value for kind in CategoryTyp
 #: What the ``target`` of a violation of ``category_rules`` says, so a caller can tell the refusals apart.
 LEVEL_INCONSISTENT: Final = "category_level"
 ROOT_NAME_NOT_A_KIND: Final = "root_name"
-ROOT_NAME_TWICE: Final = "root_twice"
 
 
 def category_rules(before: Graph, after: Graph, delta: Delta) -> Iterator[Violation]:
     """The shape of the category tree: levels that follow the parent, and the four fixed kinds.
 
-    Only the categories the commit added or changed are looked at, and the roots only when one of them is a root.
+    Only the categories the commit added or changed are looked at. That two roots cannot be of one kind is not
+    checked here: it follows from the unique key of ``CategoryRecord`` (``(parent_id, name)``, with the roots as the
+    group whose parent is ``None``) and from the roots being named after a kind.
 
     Parameters
     ----------
@@ -79,17 +80,15 @@ def category_rules(before: Graph, after: Graph, delta: Delta) -> Iterator[Violat
     ------
     Violation
         ``kind="rule"`` with ``target`` one of ``LEVEL_INCONSISTENT`` (a level that is not the parent's plus one, or
-        not One for a root), ``ROOT_NAME_NOT_A_KIND`` (a root that is not named after one of the four kinds) or
-        ``ROOT_NAME_TWICE`` (two roots of one kind). A ledger may hold fewer than four kinds.
+        not One for a root) or ``ROOT_NAME_NOT_A_KIND`` (a root that is not named after one of the four kinds). A
+        ledger may hold fewer than four kinds.
     """
     part = delta.of(CategoryRecord)
     touched = [*part.added.values(), *(change.new for change in part.changed.values())]
-    roots_touched = False
     for each in touched:
         if not isinstance(each, CategoryRecord):  # pragma: no cover - the delta of a type holds that type
             continue
         if each.parent_id is None:
-            roots_touched = True
             expected: int = CategoryLevel.One
             if each.name not in KIND_NAMES:
                 yield Violation("rule", CategoryRecord, each.id, "name", ROOT_NAME_NOT_A_KIND,
@@ -102,15 +101,6 @@ def category_rules(before: Graph, after: Graph, delta: Delta) -> Iterator[Violat
         if each.level != expected:
             yield Violation("rule", CategoryRecord, each.id, "level", LEVEL_INCONSISTENT,
                             f"category {each.id} has level {each.level!r}, which does not follow its parent")
-    if roots_touched:
-        seen: dict[str, UUID] = {}
-        roots = after.all(CategoryRecord)
-        for id in sorted(after.where(CategoryRecord, "parent_id", None), key=lambda each: each.int):
-            name = roots[id].name
-            if name in KIND_NAMES and name in seen:
-                yield Violation("rule", CategoryRecord, id, "name", ROOT_NAME_TWICE,
-                                f"there are two level-One categories called {name!r}: {seen[name]} and {id}")
-            seen.setdefault(name, id)
 
 
 BUDGIE: Final[Schema] = Schema(
@@ -149,6 +139,6 @@ BUDGIE: Final[Schema] = Schema(
 )
 
 __all__ = [
-    "BUDGIE", "KIND_NAMES", "LEVEL_INCONSISTENT", "NAMESPACES", "ROOT_NAME_NOT_A_KIND", "ROOT_NAME_TWICE",
+    "BUDGIE", "KIND_NAMES", "LEVEL_INCONSISTENT", "NAMESPACES", "ROOT_NAME_NOT_A_KIND",
     "category_rules",
 ]

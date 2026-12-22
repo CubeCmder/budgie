@@ -638,6 +638,116 @@ class TestProblems(Case):
         self.assertIn('transaction 2026-05-06, 7.00, "REFUND" in account "Cash" (shared)', out)
         self.assertIn(orphan, out)
 
+    def test_two_accounts_of_one_owner_with_one_name_in_any_spelling(self):
+        for first, second in (("Chequing", "Chequing"), ("Chequing", "CHEQUING"), ("Chequing", "  chequing "),
+                              ("Straße", "STRASSE")):
+            with self.subTest(first=first, second=second):
+                b, ids = basic()
+                b.account(first, ids["alex"])
+                dup = b.account(second, ids["alex"])
+                path = self.old(b, name=f"{abs(hash((first, second)))}.budgie")
+                out = self.assert_stops(path, "account_name", "accounts of", '"Alex Morin"', "Accounts & Persons",
+                                        "run this tool again", dup)
+                self.assertEqual(1, out.count("Problem: they have one name"))
+                self.assertIn(f'"{second}"', out)
+
+    def test_three_accounts_of_one_name_are_one_problem(self):
+        b, ids = basic()
+        b.account("chequing", ids["alex"])
+        b.account("CHEQUING", ids["alex"])
+        problems = [p for p in self.problems_of(self.old(b)) if p.code == "account_name"]
+        self.assertEqual(1, len(problems))
+        self.assertIn("3 accounts of", problems[0].what)
+
+    def test_two_shared_accounts_with_one_name_are_a_problem(self):
+        b, ids = basic()
+        b.account("Cash")
+        b.account(" cash ")
+        out = self.assert_stops(self.old(b), "account_name", "2 shared accounts", "rename all but one of these accounts,")
+        self.assertNotIn("of no owner", out)
+
+    def test_one_account_name_for_two_owners_or_for_an_owner_and_none_is_fine(self):
+        b, ids = basic()
+        sam = b.person("Sam Roy")
+        b.account("Chequing", sam)
+        b.account("Chequing")
+        b.account("chequing", None, type="cash")                       # a third group: the shared ones, a duplicate of the line above
+        codes = self.codes_of(self.old(b))
+        self.assertEqual(["account_name"], codes)                      # only the two shared ones
+
+    def test_a_name_that_differs_by_more_than_case_and_outer_spaces_is_another_name(self):
+        b, ids = basic()
+        b.account("Cheq uing", ids["alex"])
+        b.account("Chequing 2", ids["alex"])
+        self.assertEqual([], self.codes_of(self.old(b)))
+
+    def test_two_categories_below_one_category_with_one_name(self):
+        for first, second in (("Rent", "Rent"), ("Rent", "RENT"), ("Rent", " rent  "), ("Straße", "strasse")):
+            with self.subTest(first=first, second=second):
+                b, ids = basic()
+                b.category(first, ids["Expense"])
+                dup = b.category(second, ids["Expense"])
+                path = self.old(b, name=f"{abs(hash((first, second)))}.budgie")
+                out = self.assert_stops(path, "category_name", 'categories under "Expense"', "Categories", "rename all but one", dup)
+                self.assertEqual(1, out.count("Problem: they have one name"))
+
+    def test_subcategories_of_one_name_below_a_category_are_named_by_its_path(self):
+        b, ids = basic()
+        b.category("Tea", ids["food"])
+        b.category("tea", ids["food"])
+        problems = [p for p in self.problems_of(self.old(b)) if p.code == "category_name"]
+        self.assertEqual(['2 categories under "Expense > Food"'], [p.what for p in problems])
+
+    def test_one_category_name_below_two_parents_is_fine(self):
+        b, ids = basic()
+        fun = b.category("Fun", ids["Expense"])
+        b.category("Coffee", fun)                                      # Food has a Coffee too
+        b.category("food", ids["Income"])
+        self.assertEqual([], self.codes_of(self.old(b)))
+
+    def test_a_clash_below_a_root_that_is_not_written_as_a_kind_is_found_before_the_merge(self):
+        b, ids = basic()
+        twin = b.category(" expense ")
+        b.category("Gas", twin)
+        b.category("GAS", twin)                                        # both are below the root that is merged away
+        self.assert_stops(self.old(b), "category_name", 'categories under " expense "', '"GAS" and "Gas"')
+
+    def test_a_clash_that_only_the_merge_makes_is_not_a_problem(self):
+        b, ids = merge_ledger()
+        self.assertEqual([], self.codes_of(self.old(b)))
+
+    def test_a_clash_the_file_has_stays_a_problem_though_the_merge_would_give_a_suffix(self):
+        b, ids = merge_ledger()
+        b.category("Rent", ids["twin"])
+        b.category("rent", ids["twin"])
+        self.assertEqual(["category_name"], self.codes_of(self.old(b)))
+
+    def test_a_clash_below_the_kept_root_is_a_problem_next_to_the_roots_that_merge(self):
+        b, ids = merge_ledger()
+        b.category("fun", ids["Expense"])                              # the Fun of the same root
+        self.assertEqual(["category_name"], self.codes_of(self.old(b)))
+
+    def test_name_problems_come_with_the_other_problems_in_one_report(self):
+        b, ids = basic()
+        b.category("Misc")
+        b.account("chequing", ids["alex"])
+        b.category("food", ids["Expense"])
+        code, out, err = self.run_tool(self.old(b), "--check")
+        self.assertEqual(1, code)
+        self.assertIn("PROBLEMS: 3", out)
+        self.assertEqual(["account_name", "category_name", "root_name"], self.codes_of(self.dir / "old.budgie"))
+
+    def test_the_model_s_own_refusal_stays_as_the_last_line_of_defence(self):
+        # A clash that no check names would still stop the conversion: every record goes through the kernel.
+        b, ids = basic()
+        b.category("food", ids["Expense"])
+        data, analysis, _ = tool.examine(self.old(b))
+        analysis.problems.clear()
+        records, _ = tool.build_records(analysis.rows, tool.Namer(data.rows))
+        graph, problems = tool.load_graph(records, tool.Namer(data.rows))
+        self.assertIsNone(graph)
+        self.assertEqual(["model", "model"], [p.code for p in problems])      # one for each of the two records of the clash
+
     def test_a_goal_is_named_by_its_category_path(self):
         b, ids = basic()
         b.goal("400", ids["coffee"], per="weekly")
@@ -1157,7 +1267,15 @@ class TestRandomLedgers(Case):
         rng = random.Random(seed)
         b = OldBuilder()
         people = [b.person(f"P{n}") for n in range(rng.randint(1, 3))]
-        accounts = [b.account(rng.choice(["Chequing", "Visa", "Cash"]), rng.choice([*people, None])) for _ in range(rng.randint(1, 4))]
+        accounts: list[str] = []
+        taken_accounts: set[tuple[str | None, str]] = set()          # one name for each owner: the new model needs it
+        for _ in range(rng.randint(1, 4)):
+            owner, name = rng.choice([*people, None]), rng.choice(["Chequing", "Visa", "Cash"])
+            if (owner, name) not in taken_accounts:
+                taken_accounts.add((owner, name))
+                accounts.append(b.account(name, owner))
+        if not accounts:
+            accounts.append(b.account("Chequing", None))
         roots: list[str] = []
         for kind in self.KINDS:
             for _ in range(rng.choice([0, 1, 1, 2, 3])):                               # none, one, or several of a kind
@@ -1169,8 +1287,10 @@ class TestRandomLedgers(Case):
             if parent is None:
                 break
             level = next(r[2] for r in b.rows["categories"] if r[0] == parent)
-            if level < 3:
-                categories.append(b.category(rng.choice(["Food", "food", "Gas", "Fun", "A", "a "]), parent))
+            name = rng.choice(["Food", "food", "Gas", "Fun", "A", "a "])
+            siblings = {row[1].strip().casefold() for row in b.rows["categories"] if row[3] == parent}
+            if level < 3 and name.strip().casefold() not in siblings:        # one name below one parent, as the new model needs
+                categories.append(b.category(name, parent))
         rules = []
         for _ in range(rng.randint(0, 12)):
             target = rng.choice([*categories, NIL, new_id()]) if categories else NIL

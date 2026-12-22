@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import Enum, IntEnum
 from typing import Optional
 
-from budgie.graph import Node, OnDelete, node, ref
+from budgie.graph import Node, OnDelete, get_normalizer, node, norm, ref
 from budgie.ledger.ids import CategoryId
 from budgie.ledger.records.refs import Ref
 
@@ -20,6 +20,22 @@ class CategoryType(str, Enum):
     Savings = "Savings"
     Expense = "Expense"
     Transfer = "Transfer"
+
+
+def name_key(name: str) -> str:
+    """A name as the ledger compares sibling names: the kernel's ``casefold_strip``, the one the unique key uses.
+
+    Parameters
+    ----------
+    name : str
+        A name as written, for example ``" STRASSE "``.
+
+    Returns
+    -------
+    str
+        The form that two names must differ in to be different: ``"strasse"`` for ``" STRASSE "`` and for ``"Straße"``.
+    """
+    return get_normalizer("casefold_strip").apply(name)
 
 
 def canonical_kind(name: str) -> Optional[str]:
@@ -46,8 +62,12 @@ def refuse_root_name(name: str) -> str:
 
 
 @node
-class CategoryRecord(Node):
+class CategoryRecord(Node, unique=[("parent_id", norm("name", "casefold_strip"))]):
     """A node of the category tree. What sorts transactions into it is kept in rules (``RuleRecord``).
+
+    The name is unique among the children of one parent, ignoring case and the spaces around it (the key is
+    ``(parent_id, name)``), so the level-One roots, whose parent is ``None``, are one group too: no two share a
+    kind.
 
     A category with no parent is a level-One root, and its name is one of the four ``CategoryType`` values (the
     schema checks it). ``parent_id`` keeps its delete policy from before the kernel: deleting a category

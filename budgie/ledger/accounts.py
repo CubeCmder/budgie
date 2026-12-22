@@ -9,15 +9,11 @@ from __future__ import annotations
 from typing import Optional
 
 from budgie.ledger.ids import AccountId, PersonId
+from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.state import LedgerState
 
 #: What the owner of an account that has none is called in a label.
 UNASSIGNED = "Unassigned"
-
-
-def _same_name(left: str, right: str) -> bool:
-    """Whether two names are the same ignoring case and the spaces around them."""
-    return left.strip().casefold() == right.strip().casefold()
 
 
 def account_name_taken(
@@ -30,7 +26,7 @@ def account_name_taken(
     state : LedgerState
         The ledger.
     name : str
-        The name to check; case and the spaces around it do not count.
+        The name to check; case and the spaces around it do not count (the kernel's ``casefold_strip``).
     owner_id : PersonId or None
         The owner of the account. ``None`` stands for the accounts that have no owner.
     keep : AccountId, optional
@@ -41,10 +37,9 @@ def account_name_taken(
     bool
         ``True`` when another account of the same owner has the name. Accounts of other owners never count.
     """
-    return any(
-        account.owner_id == owner_id and account.id != keep and _same_name(account.name, name)
-        for account in state.accounts.values()
-    )
+    # The kernel holds the unique key (owner, name without case and surrounding spaces): one probe, no scan.
+    held = state.graph.find(AccountRecord, owner_id=owner_id, name=name)
+    return held is not None and held.id != keep
 
 
 def account_labels(state: LedgerState) -> dict[AccountId, str]:

@@ -145,10 +145,11 @@ class LedgerState:
         ValueError
             With the same sentences as the ``with_*`` methods, if the records contradict each other.
         """
+        records = list(records)
         try:
             return cls(Graph.load(BUDGIE, records))
         except CommitRejected as error:
-            raise refusal(error) from None
+            raise refusal(error, Graph.empty(BUDGIE), records) from None
 
     @property
     def graph(self) -> Graph:
@@ -235,10 +236,11 @@ class LedgerState:
         ValueError
             When the kernel refuses the commit (see ``budgie.ledger.refusals``).
         """
+        put = list(put)
         try:
             graph, _ = self._graph.commit(put, delete)
         except CommitRejected as error:
-            raise refusal(error) from None
+            raise refusal(error, self._graph, put) from None
         if graph is self._graph:
             return self
         made = object.__new__(LedgerState)
@@ -281,7 +283,8 @@ class LedgerState:
         Raises
         ------
         ValueError
-            If an account references an unknown owner.
+            If an account references an unknown owner, or the owner (or, for a shared account, the shared accounts)
+            already has an account of that name, ignoring case and the spaces around it. A batch may swap names.
         """
         return self._apply(accounts)
 
@@ -326,12 +329,10 @@ class LedgerState:
         Raises
         ------
         ValueError
-            If a parent is unknown, a level is inconsistent with its parent, or a level-One category is not
-            named after one of the four kinds or repeats one.
-
-        Notes
-        -----
-        Sibling-name uniqueness is not enforced yet.
+            If a parent is unknown, a level is inconsistent with its parent, a level-One category is not
+            named after one of the four kinds, or a name is already held below the same parent (the roots are one
+            group: no two of one kind). Names compare without case and the spaces around them, and the sentence names
+            the parent by its path (``budgie.ledger.refusals``).
         """
         return self._apply(categories)
 

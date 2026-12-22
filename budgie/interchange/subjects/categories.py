@@ -6,13 +6,13 @@ creates its rules, and exporting a category writes the rules that target it.
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 from uuid import uuid4
 
 from budgie.ledger.ids import CategoryId, RuleId
 from budgie.matching.matcher import describe
-from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, canonical_kind, refuse_root_name
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, canonical_kind, name_key, refuse_root_name
 from budgie.ledger.records.rules import RuleBody, RuleRecord
 from budgie.ledger.state import LedgerState
 
@@ -20,6 +20,42 @@ from budgie.ledger.state import LedgerState
 CategoryPath = tuple[str, ...]
 
 _MAX_DEPTH = len(CategoryLevel)
+
+def path_key(path: CategoryPath) -> CategoryPath:
+    """A path with each name as the ledger compares it: without the spaces around it and without case.
+
+    Parameters
+    ----------
+    path : tuple[str, ...]
+        Names from the level-One root down, as written in a file or stored.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The same number of names, each through ``casefold_strip``, so ``("Expense", " FOOD ")`` and
+        ``("Expense", "food")`` have one key. It is the identity of a category: two paths with one key name one
+        category, because the ledger refuses two siblings with one key.
+    """
+    return tuple(name_key(name) for name in path)
+
+
+@dataclass(frozen=True)
+class PathIdentity:
+    """The identity of a category in a plan: its path compared by ``path_key``, shown as it was written.
+
+    Attributes
+    ----------
+    key : tuple[str, ...]
+        ``path_key`` of the path; the only part that takes part in equality and hashing.
+    shown : str
+        The path as written, ``"Expense > Food"``; what a problem report says (``str(identity)``).
+    """
+
+    key: CategoryPath
+    shown: str = field(compare=False)
+
+    def __str__(self) -> str:
+        return self.shown
 
 
 @dataclass(frozen=True)
@@ -88,7 +124,8 @@ def _paths(state: LedgerState) -> dict[CategoryPath, CategoryRecord]:
     Returns
     -------
     dict[tuple[str, ...], CategoryRecord]
-        Each category under the path made by its ancestors' names.
+        Each category under the path made by its ancestors' names, as stored. Two paths never have one ``path_key``
+        (the ledger refuses it), so ``{path_key(path): record}`` loses no category.
     """
     cache: dict[CategoryId, CategoryPath] = {}
 
@@ -101,6 +138,48 @@ def _paths(state: LedgerState) -> dict[CategoryPath, CategoryRecord]:
     return {path_of(record): record for record in state.categories.values()}
 
 
+def keyed_paths(state: LedgerState) -> dict[CategoryPath, tuple[CategoryPath, CategoryRecord]]:
+    """The categories of a state by ``path_key``: the way to find the one a file's path names.
+
+    Parameters
+    ----------
+    state : LedgerState
+        The ledger to read.
+
+    Returns
+    -------
+    dict[tuple[str, ...], tuple[tuple[str, ...], CategoryRecord]]
+        For each category, its key, and under it its stored path and its record.
+    """
+    return {path_key(path): (path, record) for path, record in _paths(state).items()}
+
+
+def merge_repeats(items: Sequence[CategoryItem]) -> list[CategoryItem]:
+    """Fold the items that name one category (by ``path_key``) into one, keeping the first one's place and spelling.
+
+    Parameters
+    ----------
+    items : Sequence[CategoryItem]
+        Nodes in source order.
+
+    Returns
+    -------
+    list[CategoryItem]
+        One item per category, in the order of the first appearance. A repeat adds its rules after those already
+        there (a rule written twice is the caller's to count once) and gives its description only when the earlier
+        ones have none.
+    """
+    merged: dict[CategoryPath, CategoryItem] = {}
+    for item in items:
+        key = path_key(item.path)
+        first = merged.get(key)
+        if first is None:
+            merged[key] = item
+        else:
+            merged[key] = CategoryItem(first.path, first.description or item.description, (*first.rules, *item.rules))
+    return list(merged.values())
+
+
 def _rule_order(body: RuleBody) -> tuple[str, str]:
     """A stable order for the rules of a category: by kind, then by their text."""
     return (type(body.spec).__name__, describe(body.spec))
@@ -110,7 +189,8 @@ def _rule_order(body: RuleBody) -> tuple[str, str]:
 class CategorySubject:
     """The category tree of the ledger, with its rules.
 
-    Two categories are the same when their paths are equal. An item whose path exists is known and
+    Two categories are the same when their paths are equal, ignoring case and the spaces around each name (as the ledger
+    does: it holds no two siblings of one name). An item whose path exists is known and
     is not imported again, whatever else it says; the report tells when it says something different.
     """
 
@@ -140,19 +220,27 @@ class CategorySubject:
         ------
         ValueError
             If an item has no parent, in the batch or in the ledger.
+
+        Notes
+        -----
+        Paths are compared by ``path_key``: a path that differs from a stored one, or from an earlier item, only by
+        case or by the spaces around a name is the same category, so it gets that category's id (and, as the child
+        of such a path, that parent) and never a second record. The record of a repeat is therefore the earlier one's
+        id with the repeat's own spelling; ``plan_batch`` rejects a repeat before it can be applied.
         """
-        ids: dict[CategoryPath, CategoryId] = {path: record.id for path, record in _paths(state).items()}
+        ids: dict[CategoryPath, CategoryId] = {key: record.id for key, (_, record) in keyed_paths(state).items()}
         entries: list[CategoryEntry] = []
         for item in items:
+            key = path_key(item.path)
             parent_id: Optional[CategoryId] = None
             if len(item.path) > 1:
-                parent_id = ids.get(item.path[:-1])
+                parent_id = ids.get(key[:-1])
                 if parent_id is None:
                     raise ValueError(f"category {' > '.join(item.path)!r} comes before its parent")
-            if item.path not in ids:
+            if key not in ids:
                 new_id: CategoryId = uuid4()
-                ids[item.path] = new_id
-            category_id = ids[item.path]
+                ids[key] = new_id
+            category_id = ids[key]
             rules = []
             for body in item.rules:
                 rule_id: RuleId = uuid4()
@@ -165,8 +253,8 @@ class CategorySubject:
         return entries
 
     def identity(self, entry: CategoryEntry) -> Hashable:
-        """The path of the category."""
-        return entry.path
+        """The path of the category, compared without case and the spaces around each name (``PathIdentity``)."""
+        return PathIdentity(path_key(entry.path), " > ".join(entry.path))
 
     def content(self, entry: CategoryEntry) -> Hashable:
         """What a category says apart from its id: its text and the set of its rules (without their ids)."""
@@ -174,7 +262,7 @@ class CategorySubject:
 
     def fingerprint(self, entry: CategoryEntry) -> Hashable:
         """Same as the identity: a category has nothing else to be matched on."""
-        return entry.path
+        return path_key(entry.path)
 
     def existing(self, state: LedgerState) -> Iterable[tuple[Hashable, CategoryEntry]]:
         """Every stored category with its id and the rules that target it."""

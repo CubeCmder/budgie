@@ -731,7 +731,10 @@ save there**, by composing deltas since the last save, with the structural diff 
 No migration step is needed: the format is a draft, and the tool converts into the current model.
 
 1. **Uniqueness:** `unique=` on `Account` and `Category`, with `casefold_strip`. The tool reports duplicates
-   (§10.1). `account_name_taken` and `sibling_name_taken` become `g.find`.
+   (§10.1). `account_name_taken` becomes `g.find`. **Done (2026-12-22).** The importer and the sync match paths the
+   same way, so another spelling of a stored name is that category. `sibling_name_taken` is in `gui/logic/` and is
+   left for the UI work: it is a little weaker than the ledger (`lower` against `casefold`, and a stored name is not
+   stripped), and the warning box shows the ledger's own refusal in those cases.
 2. **`Id[T]`:** a codemod replaces the `Annotated` ids with `Id[T]` and `XId(uuid4())` with `Id.new(X)`.
    mypy `--strict` then catches any id of the wrong kind.
 
