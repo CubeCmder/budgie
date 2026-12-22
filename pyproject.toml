@@ -7,7 +7,7 @@ name = "budgie"
 version = "0.1.0"
 description = "Personal budgeting tool: imports bank CSV/OFX statements, auto-categorizes transactions, and exports Excel reports."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 dependencies = [
     "dateparser>=1.4.3",
     "openpyxl>=3.1.5",
