@@ -1,6 +1,7 @@
 # UI architecture: a view layer that knows nothing of the domain
 
-Status: **proposal, for review** (2026-12-21). Nothing here is built. It answers the owner's rule:
+Status: **proposal, postponed** (2026-12-22, by the owner: not required for now). Nothing here is built, and the
+questions of §6 are open. It answers the owner's rule:
 
 > A classic UI split. The view layer of the app has no idea of the domain. Everything is built on top of this
 > principle. A web app could be built on top of it without changing it.

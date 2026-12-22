@@ -619,7 +619,20 @@ Times vary by a few percent from run to run; compare runs of one machine only. T
   thin wrapper over the container that keeps `AutoSave`, the revision check and `save_as`.
   `project/tables.py`, `project/migrations.py` and the table code of `project/file.py` are deleted.
   `specs.py` stays only as the codec of the category JSON **interchange** format.
-- The GUI's settings code moves to its owner-table module (§9).
+- **No UI work in this phase (decided 2026-12-22).** `ProjectFile` keeps its settings methods (`saved_filters`,
+  `view_setting`, `last_filter`, ...) with the same signatures, and stores them in the container's owner tables
+  of `ui`. `budgie/gui/` is not edited. Moving that code out of `project/` waits for the UI design
+  (`docs/ui-architecture.md`).
+- **The file has its own signature** (decided 2026-12-21): a new SQLite application id, so today's build refuses
+  a new file outright, and the new build refuses an old file with a message that names the conversion tool.
+  Versions start at 1.
+- The schema lives in `budgie/ledger/schema.py`, not `budgie/schema.py` (§8): the facade is in `ledger` and
+  needs it, and a package imports only from the ones before it.
+- **Record constructors do not change.** Budgie's records take their id as the first positional argument; a
+  kernel `Node` takes it by keyword. The kernel lets a node class declare `id` itself as its first field, so
+  the call sites (the GUI's too) stay as they are.
+- Done in three steps, each green and committed: the facade in memory (the old file code kept for the moment),
+  then the persistence, then the conversion tool and the gate.
 - **Writes:** each `with_*` call is one kernel commit, which is exactly today's semantics. History keeps using
   the structural diff, as today. One transaction per `Change` arrives in phase 6.
 - `LedgerState` becomes a facade over a kernel graph:
@@ -646,8 +659,10 @@ Times vary by a few percent from run to run; compare runs of one machine only. T
   - rules outlive their category as detached (`category_id = None`, unlinked), since the kernel has no weak
     edge; the tests that say "deleting a category keeps its rules" now assert `None`;
   - fixed kinds (decision B): the importer and `Ledger.categories.add` refuse a root that is not one of the
-    four kinds and match kind names without regard to case; a kernel `rule` (level-One records are exactly
-    the four canonical names, one each) covers every other write path until phase 7.
+    four kinds and match kind names without regard to case; a kernel `rule` (a level-One record has one of the
+    four canonical names, and no two share one; a ledger may hold fewer than four, since each `with_*` call is
+    a commit of its own) covers every other write path until phase 7;
+  - a rule that names a category that does not exist is refused, where today it is accepted.
 - **Optional fields that cascade today.** Four overrides keep today's behaviour: `owner`, `category.parent_id`
   (`None` marks a root), `goal.category_id` and `goal.group_id`. Phase 7 removes all but `owner`.
 - `TestLinkTable` and `TestNewConnectionsNeedOnlyANewLink` are ported to kernel tests (policy derivation and
@@ -713,7 +728,7 @@ No migration step is needed; the tool converts into the final model.
 - **The new file must never look like an old one to today's build** (found in phase 2). Today's app opens any
   file with Budgie's application id and a `user_version` up to 7, and would run its SQL migrations on it. The
   new format must therefore use a `user_version` above 7 (`ContainerSpec.version_offset`) or another
-  application id. Decide at phase 3.
+  application id. **Decided 2026-12-21: another application id.**
 - **Loading speed** (phase 2, optimised after phase 2 part 2): opening 20k transactions and 16k categorizations
   took 0.45 s against today's 0.24 s. The owner decided to reduce it, and it is now about 0.27 s (a single open
   of a file, 0.43 s before), inside the phase 3 gate of 0.288 s. What was done is in "Loading speed, after
@@ -725,7 +740,8 @@ No migration step is needed; the tool converts into the final model.
 - **The UI layer (decided 2026-12-21: ask the owner before any UI work).** The GUI is to be decoupled from the
   backend by a viewmodel layer. Its design comes before any phase step that touches `budgie/gui/`: the move
   of the settings code to the owner tables (phase 3) and the pages leaving the facade (phase 6). Pages are not
-  ported straight onto kernel queries.
+  ported straight onto kernel queries. **Postponed by the owner on 2026-12-22;** the proposal is
+  `docs/ui-architecture.md`.
 
 ## 13. Performance expectations (measured 2026-12-21, synthetic 20k transactions, today's code)
 
