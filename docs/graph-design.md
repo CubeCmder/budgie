@@ -1,6 +1,6 @@
 # Graph kernel: design and migration plan
 
-Status: design final, not started. Revision 4 (2026-12-21): includes the first architecture review,
+Status: design final; phases 0 to 3 are built on the branch `graph-kernel` (the speed gate of phase 3 is open). Revision 4 (2026-12-21): includes the first architecture review,
 decision B (four fixed category kinds), a check of the persistence and migration design against prior art
 (§15), the second review (§16), and the one-time conversion that replaces in-app migration of the old format (§17).
 Package: `budgie/graph` (called "the kernel" below). The node API in `budgie/ledger/graph/` keeps its path
@@ -700,6 +700,15 @@ The project file is a kernel container with its own signature (application id `B
 | Incremental save after one edit | 0.006 s | 0.006 s | not gated |
 
 Reading a setting never writes to the file, so a project that can only be read opens with its settings.
+
+### Phase 3, step 3: the conversion tool (2026-12-22)
+Done as §10.1 says. Its reading half is `tools/legacy_v7.py` (standard library only). Files written by the real old
+code (commit `823b2d6`) convert with no difference beyond the listed repairs, checked by the tool's own proof and by a
+separate comparison of the two files. Its speed figures are those of step 2. **For phase 4:** the tool does not check
+duplicate account names of one owner or duplicate sibling categories, since the model does not refuse them yet; it
+must when `unique=` arrives. **For phase 7:** the goal checks are in place already.
+
+Phase 3 is complete except for its speed gate: loading and bulk inserts are over (step 2's table). The owner decides.
 
 ### Phase 4: remodels that keep the facade's shapes
 No migration step is needed: the format is a draft, and the tool converts into the current model.
