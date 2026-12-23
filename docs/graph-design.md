@@ -830,7 +830,7 @@ wrong in Budgie, nothing was changed") with the traceback on stderr: an exceptio
   deletes the transaction. Those callers go through `state.categorizations.ids_of(transaction_ids)` and
   `categorization.for_transaction(id)`; a test holds the difference.
 - A change is one `edit`, not a chain of commits. A name swap or a re-pointing is then checked as a whole.
-- The pages still call the old methods (22 calls in 4 files). Those the pages use stay, as one-line delegates in one marked
+- The pages still call the old methods (25 calls in 5 files). Those the pages use stay, as one-line delegates in one marked
   block, until each page moves onto the API; the rest go now. Nothing else may call them (a test checks it).
 - `Graph.changes_since(base) -> Delta`: the recorded deltas, composed, when `base` is this graph's ancestor and the steps
   between are alive; the inverse when it is the other way round (an undo); the structural `diff` otherwise. The answer is
