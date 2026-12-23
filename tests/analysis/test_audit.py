@@ -4,8 +4,9 @@ from decimal import Decimal
 from unittest import TestCase
 from uuid import uuid4
 
-from budgie.analysis.audit import find_duplicate_pairs, find_repeated_runs, match_transfers, remove_copies, remove_surplus
+from budgie.analysis.audit import find_duplicate_pairs, find_repeated_runs, match_transfers
 from budgie.analysis.entries import build_entries
+from budgie.app import commands
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.categorization import Categorization
@@ -13,6 +14,17 @@ from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
 
 TRANSFER = CategoryRecord(uuid4(), "Transfer", CategoryLevel.One)
+
+
+def remove_copies(state, pair):
+    """The state after the fix of a duplicate pair: the copies not in the account it keeps are deleted."""
+    gone = [copy.id for copy in pair.copies_to_remove(pair.suggested_keep)]
+    return commands.remove_duplicate_lines(gone, "the accounts")(state)
+
+
+def remove_surplus(state, runs):
+    """The state after the fix of repeated runs."""
+    return commands.remove_repeated_lines([copy.id for run in runs for copy in run.surplus], "the account")(state)
 
 
 def txn(account, day, amount, text, **extra):
@@ -76,7 +88,7 @@ class TestDuplicatePairs(AuditCase):
 
     def test_removing_the_copies_leaves_the_kept_lines_and_everything_else(self):
         (pair,) = self.pairs()
-        after = remove_copies(pair.copies_to_remove(pair.suggested_keep))(self.state_)
+        after = remove_copies(self.state_, pair)
         self.assertEqual(len(self.state_.transactions) - 1, len(after.transactions))
         self.assertIn(self.interest.id, after.transactions)
         self.assertNotIn(self.copy.id, after.transactions)
@@ -85,7 +97,7 @@ class TestDuplicatePairs(AuditCase):
     def test_removing_a_copy_removes_its_categorization(self):
         filed = self.state_.with_(Categorization(TRANSFER.id).for_transaction(self.copy.id))
         (pair,) = find_duplicate_pairs(build_entries(filed))
-        after = remove_copies(pair.copies_to_remove(pair.suggested_keep))(filed)
+        after = remove_copies(filed, pair)
         self.assertNotIn(self.copy.id, after.categorizations)
 
 
@@ -185,7 +197,7 @@ class TestRepeatedRuns(AuditCase):
     def test_removing_the_surplus_keeps_the_real_copies_and_the_run_is_gone(self):
         transactions = self.lines([4, 2, 2, 2])
         state = self.state(transactions)
-        after = remove_surplus(find_repeated_runs(build_entries(state)))(state)
+        after = remove_surplus(state, find_repeated_runs(build_entries(state)))
         self.assertEqual(len(transactions) - 5, len(after.transactions))
         self.assertEqual([], find_repeated_runs(build_entries(after)))
 

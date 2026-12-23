@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Optional, TypeVar
 
 from PyQt5.QtCore import QObject, pyqtSignal, pyqtSlot
 
+from budgie.app.commands import Command
 from budgie.app.events import (
     AutosaveChanged, DirtyChanged, Event, FiltersChanged, ProjectClosed, ProjectOpened, SaveFailed, StateChanged,
 )
@@ -408,17 +409,23 @@ class ProjectManager(QObject):
 
     # ── Changes ──────────────────────────────────────────────────────────────
 
-    def preview(self, change: Change, label: str = "") -> Preview:
+    def preview(self, change: Change) -> Preview:
         """Compute a change without applying it. See ``Workspace.preview``."""
-        return self.workspace.preview(change, label)
+        return self.workspace.preview(change)
 
     def commit(self, preview: Preview) -> LedgerState:
         """Apply a previewed change. See ``Workspace.commit``."""
         return self.workspace.commit(preview)
 
     def apply(self, change: Change, label: str = "") -> Preview:
-        """Preview and commit a change in one step. See ``Workspace.run``."""
-        return self.workspace.run(change, label)
+        """Preview and commit a change in one step. See ``Workspace.run``.
+
+        A page passes a ``Command`` and no label. A change that is not a command (a test's, a script's) is given the
+        ``label`` of the history, in a ``Command`` made here; a command is applied as it is.
+        """
+        if not label:
+            return self.workspace.run(change)
+        return self.workspace.run(Command(label, change, report=getattr(change, "report", None)))
 
     def undo(self) -> Optional[Preview]:
         """Undo the last change; ``None`` when there is nothing to undo."""

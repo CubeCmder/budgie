@@ -54,9 +54,9 @@ SOURCE = textwrap.dedent(
     TransactionRecord(txn_id, account_id, now, Decimal(1), "x")
     TransactionRecord(txn_id, person_id, now, Decimal(1), "x")                        # ERROR
     category_id: CategoryId = Id.new(AccountRecord)                                   # ERROR
-    state.with_categorizations({txn_id: Categorization(Id.new(CategoryRecord))})
-    state.with_categorizations({account_id: Categorization(Id.new(CategoryRecord))})  # ERROR
-    state.with_categorizations({txn_id: Categorization(account_id)})                  # ERROR
+    Categorization(Id.new(CategoryRecord)).for_transaction(txn_id)
+    Categorization(Id.new(CategoryRecord)).for_transaction(account_id)                # ERROR
+    Categorization(account_id)                                                        # ERROR
     MembershipRecord(Id.new(GroupRecord), txn_id)
     MembershipRecord(Id.new(GroupRecord), account_id)                                 # ERROR
     account = AccountRecord(account_id, "Main", AccountType.CASH)

@@ -479,12 +479,19 @@ class TestPlansComputedElsewhere(Refuses):
         from budgie.interchange import Batch, plan_batch
         from budgie.interchange.subjects.categories import CategoryItem, CategorySubject
         items = (CategoryItem(("Savings",)), CategoryItem(("Savings", "Rainy day")))
-        resolution = plan_batch(CategorySubject(), self.state, Batch(items)).verdict(label="Import cats.json")
-        command = commands.apply_import(resolution)
+        resolution = plan_batch(CategorySubject(), self.state, Batch(items)).verdict()
+        command = commands.apply_import(resolution, "cats.json")
         self.assertIs(resolution.report, command.report)
         self.assertIs(resolution.report, self.workspace.preview(command).report)
         after = self.run_one(command, "Import cats.json")
         self.assertEqual({"Savings", "Rainy day"}, {c.name for c in after.categories.values()} - {c.name for c in self.state.categories.values()})
+
+    def test_an_import_without_a_file_name_keeps_the_label_of_its_plan(self):
+        from budgie.interchange import Batch, plan_batch
+        from budgie.interchange.subjects.categories import CategoryItem, CategorySubject
+        resolution = plan_batch(CategorySubject(), self.state, Batch((CategoryItem(("Savings",)),))).verdict()
+        self.assertEqual(resolution.label, commands.apply_import(resolution).label)
+        self.assertEqual("Import cats.json", commands.apply_import(resolution, "cats.json").label)
 
     def test_an_import_planned_for_another_ledger_is_refused_as_stale(self):
         from budgie.interchange import Batch, StalePlanError, plan_batch
@@ -503,17 +510,18 @@ class TestPlansComputedElsewhere(Refuses):
         tree = {"Expense": {"subs": {"Food": {"description": "Eating", "rules": [
             {"spec": specs.to_data(KeywordSpec("metro"))}]}}}}
         source.write_text(json.dumps(tree), encoding="utf-8")
-        sync = plan_sync(self.state, source, label="Sync categories")
+        sync = plan_sync(self.state, source)
         self.assertFalse(sync.is_empty)
-        after = self.run_one(commands.sync_categories(sync), "Sync categories")
+        self.assertEqual("Import categories", commands.sync_categories(sync, False).label)
+        after = self.run_one(commands.sync_categories(sync, True), "Update categories")
         self.assertEqual("Eating", after.categories[self.food.id].description)
         self.assertIn(KeywordSpec("metro"), {r.spec for r in after.rules.values()})
 
     def test_apply_a_categorization_run(self):
         from budgie.matching.categorizer import categorize
         self.workspace.run(commands.add_rule(self.state, self.rent.id, RuleBody(KeywordSpec("MYSTERY"))))
-        run = categorize(self.workspace.state, label="Auto-categorize")
-        command = commands.apply_categorization(run)
+        run = categorize(self.workspace.state)
+        command = commands.apply_categorization(run)             # the run's own label ("Categorize N transactions") is not used
         self.assertIs(run.report, command.report)
         after = self.run_one(command, "Auto-categorize")
         self.assertEqual(self.rent.id, after.categorizations[self.t3.id].target_id)

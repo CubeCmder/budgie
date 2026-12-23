@@ -30,11 +30,10 @@ from budgie.analysis.audit import (
     find_duplicate_pairs,
     find_repeated_runs,
     match_transfers,
-    remove_copies,
-    remove_surplus,
 )
 from budgie.analysis.entries import build_entries
 from budgie.ledger.accounts import account_labels
+from budgie.app import commands
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic.money import fmt_cents, fmt_money
 from budgie.gui.widgets.layouts import clear_layout
@@ -327,7 +326,8 @@ class AuditPage(ReloadingPage):
         if not gone:
             return False
         names = ", ".join(self._names[a] for a in pair.accounts if a != keep)
-        return apply_or_warn(self, remove_copies(gone), f"Remove {len(gone)} duplicate line(s) from {names}")
+        ids = [copy.id for copy in gone]
+        return apply_or_warn(self, lambda: commands.remove_duplicate_lines(ids, names))
 
     # ── Repeated lines ───────────────────────────────────────────────────────
 
@@ -400,8 +400,8 @@ class AuditPage(ReloadingPage):
         """
         if not run.surplus:
             return False
-        return apply_or_warn(
-            self, remove_surplus([run]), f"Remove {len(run.surplus)} repeated line(s) from {self._names[run.account]}")
+        ids = [copy.id for copy in run.surplus]
+        return apply_or_warn(self, lambda: commands.remove_repeated_lines(ids, self._names[run.account]))
 
     # ── Unmatched transfers ──────────────────────────────────────────────────
 

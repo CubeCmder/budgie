@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -18,7 +19,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from PyQt5.QtCore import QEvent, QSettings
     from budgie.gui.settings import app_settings
-    from PyQt5.QtWidgets import QApplication, QDialog, QLabel
+    from PyQt5.QtWidgets import QApplication, QDialog, QLabel, QLineEdit, QMessageBox
     HAVE_QT = True
 except ImportError:   # pragma: no cover
     HAVE_QT = False
@@ -34,6 +35,7 @@ from budgie.ledger.records.groups import GroupRecord
 from budgie.ledger.records.person import PersonRecord
 from tests.interchange.test_interchange_categories import rules_json
 from budgie.ledger.records.rules import KeywordSpec, RuleRecord
+from budgie.matching.matcher import describe
 
 STATEMENT = (
     "Date,Description,Amount,Merchant\n"
@@ -179,7 +181,9 @@ class TestUndo(GuiCase):
     def test_ctrl_z_undoes_and_redo_redoes_the_last_change(self):
         self.seed()
         before = len(self.projects.state.transactions)
-        self.page("Transactions")._edit(lambda s: s.without(next(iter(s.transactions))), "Delete one")
+        page = self.page("Transactions")
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            page._delete_rows([page._visible[0]])
         self.assertEqual(before - 1, len(self.projects.state.transactions))
         self.window._undo()
         self.assertEqual(before, len(self.projects.state.transactions))
@@ -233,17 +237,26 @@ class TestTransactionsPage(GuiCase):
         self.seed()
         page = self.page("Transactions")
         entry = page._visible[0]
-        page._edit(lambda s: s.without(entry.id), "Delete")
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            page._delete_rows([entry])
         self.assertEqual(3, len(self.projects.state.transactions))
+        self.assertNotIn(entry.id, self.projects.state.transactions)
+        self.assertEqual("Delete 1 transaction(s)", self.projects.history().current.label)
+        self.window._undo()
+        self.assertIn(entry.id, self.projects.state.transactions)
 
     def test_edit_keeps_the_categorization(self):
-        from dataclasses import replace
+        from budgie.gui.dialogs.transaction_editor import TransactionEditor
         self.seed()
         page = self.page("Transactions")
         entry = next(r for r in page._all_rows if r.txn.description == "IGA EXTRA")
         self.projects.apply(lambda s: s.with_(Categorization(self.coffee.id).for_transaction(entry.id)))
-        edited = replace(entry.txn, description="IGA EXTRA FOODS")
-        page._edit(lambda s: s.with_(edited), "Edit")
+        values = (self.account, entry.txn.date, float(entry.txn.amount), "IGA EXTRA FOODS", entry.txn.merchant,
+                  entry.txn.notes)
+        with patch.object(TransactionEditor, "exec_", return_value=QDialog.Accepted), \
+                patch.object(TransactionEditor, "values", return_value=values):
+            page._edit_transaction(entry)
+        self.assertEqual("Edit transaction IGA EXTRA FOODS", self.projects.history().current.label)
         self.assertIn(entry.id, self.projects.state.categorizations)
         self.assertEqual("IGA EXTRA FOODS", self.projects.state.transactions[entry.id].description)
 
@@ -290,8 +303,11 @@ class TestCategoriesPage(GuiCase):
         page._select(("sub", self.coffee.id))
         page._detail._rename(self.coffee, "Cafe")
         self.assertEqual("Cafe", self.projects.state.categories[self.coffee.id].name)
-        page._edit(lambda s: s.with_(RuleRecord(uuid4(), self.coffee.id, KeywordSpec("starbucks"))), "Add rule")
+        row = page._detail._build_add_pattern_editor(self.projects.state.categories[self.coffee.id])
+        row.findChild(QLineEdit).setText("starbucks")
+        row.findChild(QLineEdit).returnPressed.emit()
         self.assertEqual(2, len(rules_of(self.projects.state, self.coffee.id)))
+        self.assertEqual(f"Add rule {describe(KeywordSpec('starbucks'))} to Cafe", self.projects.history().current.label)
         self.window._undo()
         self.assertEqual(1, len(rules_of(self.projects.state, self.coffee.id)))
 
@@ -378,16 +394,26 @@ class TestAccountsPage(GuiCase):
     def test_a_person_added_through_the_page_appears(self):
         self.seed()
         page = self.page("Accounts & Persons")
-        person = PersonRecord(uuid4(), "Sam", "#7F77DD")
-        page._edit(lambda s: s.with_(person), "Add person")
+        from budgie.gui.pages.accounts_page import PersonDialog
+        with patch.object(PersonDialog, "exec_", return_value=QDialog.Accepted), \
+                patch.object(PersonDialog, "name", return_value="Sam"):
+            page._add_person()
         self.assertEqual(2, len(page._persons()))
+        self.assertEqual("Add person Sam", self.projects.history().current.label)
 
     def test_name_checks_ignore_case(self):
-        from budgie.gui.pages.accounts_page import AccountsPage
+        from budgie.gui.pages.accounts_page import PersonDialog
+        from budgie.gui.widgets.edits import REFUSED_TITLE
         self.seed()
         page = self.page("Accounts & Persons")
-        self.assertTrue(AccountsPage._name_taken("alex", page._persons()))
-        self.assertFalse(AccountsPage._name_taken("alex", page._persons(), keep=self.person))
+        before = self.projects.state
+        with patch.object(PersonDialog, "exec_", return_value=QDialog.Accepted), \
+                patch.object(PersonDialog, "name", return_value=" ALEX "), \
+                patch.object(QMessageBox, "warning") as warning:
+            page._add_person()
+        self.assertIs(before, self.projects.state)
+        self.assertEqual(REFUSED_TITLE, warning.call_args.args[1])
+        self.assertIn("Alex", warning.call_args.args[2])
 
 
 class TestAppIcon(GuiCase):

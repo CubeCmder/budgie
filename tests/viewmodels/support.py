@@ -56,7 +56,7 @@ class Ledger(TestCase):
         self.main = AccountRecord(Id.new(AccountRecord), "Main", AccountType.CHECKING, owner_id=self.person.id)
         self.txns = [TransactionRecord(Id.new(TransactionRecord), self.main.id, START + timedelta(days=n),
                                        Decimal(f"-{n + 1}.50"), f"SHOP {n}", "") for n in range(self.count)]
-        self.workspace.run(lambda s: s.with_(self.person, self.main, *self.txns), "Seed")
+        self.workspace.run(commands.Command("Seed", lambda s: s.with_(self.person, self.main, *self.txns)))
 
     def make_group(self, name: str, *members: TransactionRecord) -> Id[Any]:
         """Make a group through the commands (as a person would) and return its id."""

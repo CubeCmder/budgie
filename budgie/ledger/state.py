@@ -16,7 +16,7 @@ Invariants that callers rely on:
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from typing import Any, NoReturn, Optional
 
 from immutables import Map
@@ -330,57 +330,6 @@ class LedgerState:
             When a record is not of a ledger type, or the same id is both put and deleted.
         """
         return self._apply(put, _targets(delete))
-
-    # ---- for the pages, until each moves onto the API (phase 6.4) ------------------------------------------------
-    # The only calls of ``budgie/gui/`` to the older names. Nothing else may use them (``tests/test_layout.py``).
-
-    def with_persons(self, persons: Iterable[PersonRecord]) -> LedgerState:
-        """``with_`` for persons."""
-        return self.with_(*persons)
-
-    def with_accounts(self, accounts: Iterable[AccountRecord]) -> LedgerState:
-        """``with_`` for accounts."""
-        return self.with_(*accounts)
-
-    def with_transactions(self, transactions: Iterable[TransactionRecord]) -> LedgerState:
-        """``with_`` for transactions."""
-        return self.with_(*transactions)
-
-    def with_categories(self, categories: Iterable[CategoryRecord]) -> LedgerState:
-        """``with_`` for categories."""
-        return self.with_(*categories)
-
-    def with_categorizations(self, categorizations: Mapping[TransactionId, Categorization]) -> LedgerState:
-        """``with_`` of each categorization written for the transaction id it is keyed by."""
-        return self.with_(*(c.for_transaction(t) for t, c in categorizations.items()))
-
-    def with_rules(self, rules: Iterable[RuleRecord]) -> LedgerState:
-        """``with_`` for rules."""
-        return self.with_(*rules)
-
-    def without_persons(self, person_ids: Iterable[PersonId]) -> LedgerState:
-        """``without`` for person ids."""
-        return self.without(*(Id(i, PersonRecord) for i in person_ids))
-
-    def without_accounts(self, account_ids: Iterable[AccountId]) -> LedgerState:
-        """``without`` for account ids."""
-        return self.without(*(Id(i, AccountRecord) for i in account_ids))
-
-    def without_transactions(self, txn_ids: Iterable[TransactionId]) -> LedgerState:
-        """``without`` for transaction ids: deletes the transactions."""
-        return self.without(*(Id(i, TransactionRecord) for i in txn_ids))
-
-    def without_categories(self, category_ids: Iterable[CategoryId]) -> LedgerState:
-        """``without`` for category ids."""
-        return self.without(*(Id(i, CategoryRecord) for i in category_ids))
-
-    def without_categorizations(self, txn_ids: Iterable[TransactionId]) -> LedgerState:
-        """``without`` of the categorizations of these *transaction* ids (the transactions stay)."""
-        return self.without(*self.categorizations.ids_of(txn_ids))
-
-    def without_rules(self, rule_ids: Iterable[RuleId]) -> LedgerState:
-        """``without`` for rule ids."""
-        return self.without(*(Id(i, RuleRecord) for i in rule_ids))
 
 
 #: The node types of the ledger: what ``without`` accepts an id of.

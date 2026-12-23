@@ -8,6 +8,7 @@ project, so it is saved and can be undone.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from decimal import Decimal
 
 from PyQt5.QtCore import QTimer
@@ -15,14 +16,15 @@ from PyQt5.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, Q
 
 from budgie.analysis.entries import CategoryView
 from budgie.analysis.goal_progress import GoalKind, kind_of
+from budgie.app import commands
+from budgie.app.commands import Command
 from budgie.gui.app import BudgieApp
 from budgie.gui.logic.goal_form import (
-    DEFAULT_UNIT, KIND_WORDS, UNITS, GoalLine, KindWords, edit_text, format_amount, goal_line, parse_amount,
+    DEFAULT_UNIT, KIND_WORDS, UNITS, GoalLine, KindWords, edit_text, goal_line, parse_amount,
     unit_phrase)
 from budgie.gui.widgets.edits import apply_or_warn
 from budgie.gui.widgets.icon_button import icon_button
 from budgie.gui.widgets.section_head import section_head
-from budgie.ledger.goals import Change, remove_goal, set_category_goal
 from budgie.ledger.ids import CategoryId
 from budgie.ledger.records.goals import GoalUnit
 from budgie.ledger.state import LedgerState
@@ -53,7 +55,6 @@ class GoalEditor(QFrame):
         self._view = view
         self._category_id = category_id
         self._kind = kind_of(view.type_of(category_id))
-        self._name = (view.path(category_id) or ("?",))[-1]
         self._settled = False              # an edit was sent; the box that sent it loses focus next and must not send it again
 
         app = BudgieApp.instance()
@@ -171,20 +172,18 @@ class GoalEditor(QFrame):
         if amount == line.goal.amount:
             return
         self._settled = True                       # the focus-out that follows an Enter must not send it twice
-        change = set_category_goal(self._category_id, amount, per)
-        label = f"Change the {self._noun()} of {self._name} to {format_amount(amount)} {line.unit}"
         # A timer of the editor, not a free-standing one: it goes with the editor and never fires after it
         timer = QTimer(self)
         timer.setSingleShot(True)
-        timer.timeout.connect(lambda: self._apply(change, label))
+        timer.timeout.connect(lambda: self._apply(lambda: commands.set_category_goal(
+            self._state, self._category_id, amount, per)))
         timer.start(0)
 
     def _change_unit(self, line: GoalLine, unit: GoalUnit) -> None:
         """A unit was picked for the goal: keep the amount and count it per the new unit."""
         if self._settled or unit is line.goal.per:
             return
-        self._apply(set_category_goal(self._category_id, line.goal.amount, unit),
-                    f"Change the {self._noun()} of {self._name} to {format_amount(line.goal.amount)} {unit_phrase(unit)}")
+        self._apply(lambda: commands.set_category_goal(self._state, self._category_id, line.goal.amount, unit))
 
     def _add(self, box: QLineEdit, unit: GoalUnit) -> None:
         """Set the goal of a category that had none."""
@@ -192,22 +191,16 @@ class GoalEditor(QFrame):
         if amount is None:
             self._complain("An amount is a number above zero, such as 500 or 12.50.")
             return
-        self._apply(set_category_goal(self._category_id, amount, unit),
-                    f"Set a {self._noun()} of {format_amount(amount)} {unit_phrase(unit)} on {self._name}")
+        self._apply(lambda: commands.set_category_goal(self._state, self._category_id, amount, unit))
 
     def _remove(self, line: GoalLine) -> None:
-        self._apply(remove_goal(line.goal.id),
-                    f"Remove the {self._noun()} of {format_amount(line.goal.amount)} {line.unit} on {self._name}")
+        self._apply(lambda: commands.remove_goal(self._state, line.goal.id))
 
-    def _apply(self, change: Change, label: str) -> None:
+    def _apply(self, build: Callable[[], Command]) -> None:
         """Send an edit to the project. The editor is drawn again from the new state, so it ignores what follows."""
         self._settled = True
-        if not apply_or_warn(self, change, label):
+        if not apply_or_warn(self, build):
             self._settled = False                  # the ledger refused it and nothing changed: the editor stays live
-
-    def _noun(self) -> str:
-        """``"limit"`` or ``"target"``, for the label of an edit."""
-        return "limit" if self._kind is GoalKind.CAP else "target"
 
 
 __all__ = ["GoalEditor"]

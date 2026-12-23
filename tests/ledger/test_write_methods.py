@@ -1,4 +1,4 @@
-"""``LedgerState.with_``, ``without`` and ``edit``: the one write path, and what its older spellings still do.
+"""``LedgerState.with_``, ``without`` and ``edit``: the one write path.
 
 Each method is one kernel commit; an untouched store stays the same object; a plain id or a record handed to a delete
 is a ``TypeError``; and the one trap, that a categorization has an id of its own, is held here.
@@ -7,7 +7,7 @@ import dataclasses
 from datetime import datetime, timezone
 from decimal import Decimal
 from unittest import TestCase
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from budgie.ledger.goals import goals_on_category, set_category_goal
 from budgie.ledger.grouping import create_group_with
@@ -201,53 +201,6 @@ class TestEdit(Ledger):
     def test_a_delete_that_is_a_plain_id_is_a_type_error(self):
         with self.assertRaises(TypeError):
             self.state.edit(delete=[uuid4()])  # type: ignore[list-item]
-
-
-class TestTheOldSpellingsForThePages(Ledger):
-    """Each remaining ``with_<store>`` / ``without_<store>`` is the new call and nothing more."""
-
-    def check(self, old: LedgerState, new: LedgerState) -> None:
-        self.assertEqual(contents(new), contents(old))
-
-    def test_the_with_delegates(self):
-        s = self.state
-        sam = dataclasses.replace(self.pat, name="Sam")
-        extra = TransactionRecord(Id.new(TransactionRecord), self.account.id, self.t1.date, Decimal(1), "x")
-        cat = CategoryRecord(Id.new(CategoryRecord), "Fun", CategoryLevel.Two, self.expense.id)
-        rule = RuleRecord(Id.new(RuleRecord), self.food.id, RegexSpec("two"))
-        group = GroupRecord(Id.new(GroupRecord), "Other")
-        acct = AccountRecord(Id.new(AccountRecord), "Third", AccountType.CASH)
-        for old, new in (
-            (s.with_persons([sam]), s.with_(sam)),
-            (s.with_accounts([acct]), s.with_(acct)),
-            (s.with_transactions([extra]), s.with_(extra)),
-            (s.with_categories([cat]), s.with_(cat)),
-            (s.with_rules([rule]), s.with_(rule)),
-            (s.with_categorizations({self.t2.id: Categorization(self.food.id)}),
-             s.with_(Categorization(self.food.id).for_transaction(self.t2.id))),
-        ):
-            self.check(old, new)
-
-    def test_the_without_delegates(self):
-        s = self.state
-        for old, new in (
-            (s.without_persons([self.pat.id]), s.without(self.pat.id)),
-            (s.without_accounts([self.account.id]), s.without(self.account.id)),
-            (s.without_transactions([self.t1.id]), s.without(self.t1.id)),
-            (s.without_categories([self.food.id]), s.without(self.food.id)),
-            (s.without_rules([self.rule.id]), s.without(self.rule.id)),
-            (s.without_categorizations([self.t1.id]), s.without(*s.categorizations.ids_of([self.t1.id]))),
-        ):
-            self.check(old, new)
-
-    def test_without_categorizations_keeps_the_transaction_and_without_transactions_does_not(self):
-        self.assertIn(self.t1.id, self.state.without_categorizations([self.t1.id]).transactions)
-        self.assertNotIn(self.t1.id, self.state.without_transactions([self.t1.id]).transactions)
-
-    def test_a_delegate_still_takes_the_plain_ids_a_page_may_hold(self):
-        self.assertIs(self.state, self.state.without_rules([uuid4()]))
-        self.assertNotIn(self.rule.id, self.state.without_rules([UUID(int=self.rule.id.int)]).rules)
-        self.assertNotIn(self.rule.id, self.state.without_rules([self.rule.id]).rules)
 
 
 class TestChangesThatWereSeveralCommits(Ledger):

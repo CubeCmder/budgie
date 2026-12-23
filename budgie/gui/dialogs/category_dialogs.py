@@ -125,8 +125,7 @@ class ImportCategoriesDialog(QDialog):
         updating = self._update_existing.isChecked()
         try:
             sync = plan_sync(self._state, Path(text), update_existing=updating,
-                             remove_missing=updating and self._remove_missing.isChecked(),
-                             label="Update categories" if updating else "Import categories")
+                             remove_missing=updating and self._remove_missing.isChecked())
         except (OSError, ValueError) as exc:
             self._hint.setStyleSheet(f"color: {self._p.expense};")
             self._hint.setText(f"Cannot read the file: {exc}")
@@ -151,6 +150,10 @@ class ImportCategoriesDialog(QDialog):
     def sync(self) -> Optional[CategorySync]:
         """The plan for the chosen file and options, ``None`` when the file could not be read."""
         return self._sync
+
+    def updating(self) -> bool:
+        """Whether the plan updates the categories that exist (the box is ticked) and not only adds new ones."""
+        return self._update_existing.isChecked()
 
 
 class NewCategoryDialog(QDialog):

@@ -1,4 +1,4 @@
-"""``apply_or_warn``: how a page changes the project, and what happens when the ledger refuses."""
+"""``apply_or_warn``: how a page changes the project, and what happens when a command is refused."""
 import io
 from unittest import mock
 from uuid import uuid4
@@ -6,7 +6,13 @@ from uuid import uuid4
 import pytest
 from PyQt5.QtWidgets import QMessageBox, QWidget
 
-from budgie.gui.widgets.edits import FAULT_AFTER_TEXT, FAULT_TEXT, FAULT_TITLE, REFUSED_TITLE, apply_or_warn
+from budgie.app import commands
+from budgie.app.commands import Command
+from budgie.app.violations import RecordGone, RecordKind
+from budgie.gui.widgets.edits import FAULT_AFTER_TEXT, FAULT_TEXT, FAULT_TITLE, REFUSED_TITLE, apply_or_warn, warn_if_refused
+from budgie.ledger.ids import Id
+from budgie.ledger.records.person import PersonRecord
+from budgie.utils.errors import Refused
 from budgie.ledger.violations import Dangling, LedgerRefused, RecordMissing
 from budgie.project.violations import FileRefused
 from budgie.project import ProjectError
@@ -25,9 +31,40 @@ class TestApplyOrWarn(GuiCase):
     def test_a_change_is_applied_with_its_label_and_reported_as_done(self):
         victim = next(iter(self.projects.state.transactions))
         before = len(self.projects.state.transactions)
-        self.assertTrue(apply_or_warn(self.parent_, lambda s: s.without(victim), "Delete one"))
+        self.assertTrue(apply_or_warn(self.parent_, lambda: commands.delete_transactions([victim])))
         self.assertEqual(before - 1, len(self.projects.state.transactions))
-        self.assertEqual("Delete one", self.projects.history().current.label)
+        self.assertEqual("Delete 1 transaction(s)", self.projects.history().current.label)
+
+    def test_a_command_refused_as_it_is_built_is_reported_and_nothing_changes(self):
+        """``RecordGone`` is raised by the command's constructor: the helper builds inside its ``try``."""
+        ghost = Id.new(PersonRecord)
+        before = self.projects.state
+        with mock.patch.object(QMessageBox, "warning") as warning:
+            self.assertFalse(apply_or_warn(self.parent_, lambda: commands.delete_person(before, ghost)))
+        self.assertIs(before, self.projects.state)
+        self.assertEqual((REFUSED_TITLE, str(Refused([RecordGone(RecordKind.PERSON, ghost)]))), warning.call_args.args[1:3])
+
+    def test_a_command_refused_as_it_runs_is_reported_in_its_own_sentence(self):
+        before = self.projects.state
+        (person,) = [p for p in before.persons.values()][:1]
+        with mock.patch.object(QMessageBox, "warning") as warning:
+            self.assertFalse(apply_or_warn(self.parent_, lambda: commands.add_person(person.name.upper(), "#000000")))
+        self.assertIs(before, self.projects.state)
+        self.assertEqual(REFUSED_TITLE, warning.call_args.args[1])
+        self.assertIn(person.name, warning.call_args.args[2])
+
+    def test_warn_if_refused_tells_without_changing_anything(self):
+        before = self.projects.state
+        steps = len(self.projects.history().entries)
+        (person,) = [p for p in before.persons.values()][:1]
+        with mock.patch.object(QMessageBox, "warning") as warning:
+            self.assertTrue(warn_if_refused(self.parent_, lambda: commands.add_person(person.name, "#000000")))
+            self.assertEqual(REFUSED_TITLE, warning.call_args.args[1])
+        with mock.patch.object(QMessageBox, "warning") as warning:
+            self.assertFalse(warn_if_refused(self.parent_, lambda: commands.add_person("A new name", "#000000")))
+            warning.assert_not_called()
+        self.assertIs(before, self.projects.state)
+        self.assertEqual(steps, len(self.projects.history().entries))
 
     def test_a_refused_change_is_reported_to_the_user_and_nothing_changes(self):
         def refused(state):
@@ -35,7 +72,7 @@ class TestApplyOrWarn(GuiCase):
 
         before = self.projects.state
         with mock.patch.object(QMessageBox, "warning") as warning:
-            self.assertFalse(apply_or_warn(self.parent_, refused, "Break it"))
+            self.assertFalse(apply_or_warn(self.parent_, lambda: Command("Break it", refused)))
         self.assertIs(before, self.projects.state)
         title, text = warning.call_args.args[1:3]
         self.assertEqual(REFUSED_TITLE, title)
@@ -48,7 +85,7 @@ class TestApplyOrWarn(GuiCase):
                 raise refusal
 
             with self.subTest(refusal=type(refusal).__name__), mock.patch.object(QMessageBox, "warning") as warning:
-                self.assertFalse(apply_or_warn(self.parent_, refused, "Try"))
+                self.assertFalse(apply_or_warn(self.parent_, lambda: Command("Try", refused)))
                 title, text = warning.call_args.args[1:3]
                 self.assertEqual((REFUSED_TITLE, str(refusal)), (title, text))
 
@@ -62,7 +99,7 @@ class TestApplyOrWarn(GuiCase):
             before = self.projects.state
             with self.subTest(bug=type(bug).__name__), mock.patch.object(QMessageBox, "warning") as warning, \
                     mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
-                self.assertFalse(apply_or_warn(self.parent_, broken, "Try"))
+                self.assertFalse(apply_or_warn(self.parent_, lambda: Command("Try", broken)))
             self.assertIs(before, self.projects.state)
             title, text = warning.call_args.args[1:3]
             self.assertEqual((FAULT_TITLE, FAULT_TEXT), (title, text))
@@ -76,7 +113,7 @@ class TestApplyOrWarn(GuiCase):
         victim = next(iter(self.projects.state.transactions))
         self.addCleanup(self.projects.session.subscribe(fails))
         with mock.patch.object(QMessageBox, "warning") as warning, mock.patch("sys.stderr", new_callable=io.StringIO):
-            self.assertTrue(apply_or_warn(self.parent_, lambda s: s.without(victim), "Delete one"))
+            self.assertTrue(apply_or_warn(self.parent_, lambda: commands.delete_transactions([victim])))
         self.assertNotIn(victim, self.projects.state.transactions)
         self.assertEqual((FAULT_TITLE, FAULT_AFTER_TEXT), warning.call_args.args[1:3])
 

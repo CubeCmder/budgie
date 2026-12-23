@@ -10,10 +10,9 @@ sort/density icon toggles), and the scrollable card list.
 """
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import date
 from decimal import Decimal
-from typing import Callable, Optional
+from typing import Optional
 
 from PyQt5.QtWidgets import (
     QWidget,
@@ -32,23 +31,19 @@ from PyQt5.QtCore import (
 )
 from PyQt5.QtGui import QCursor
 
-from budgie.ledger.records.categorization import Categorization
 from budgie.gui.app import BudgieApp
 from budgie.gui.dialogs.category_picker import CategoryPicker
 from budgie.gui.dialogs.group_dialogs import GroupDialog, group_colors
 from budgie.gui.widgets.menus import ShadowLessQMenu
-from budgie.ledger.grouping import add_to_group, remove_from_group
 from budgie.viewmodels.groups import GroupForm
 from budgie.viewmodels.keys import key_of
 from budgie.analysis.entries import CategoryView, Entry, Precision, build_entries
 from budgie.gui.style import painted_icon
 from budgie.ledger.accounts import account_labels
-from budgie.ledger.ids import CategoryId, Id, TransactionId
+from budgie.ledger.ids import CategoryId, TransactionId
 from budgie.ledger.records.account import AccountRecord
 from budgie.gui.logic.filter_state import scope_of
-from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
-from budgie.utils.timeutil import as_utc
 from budgie.gui.widgets.layouts import side_panel_layout
 from budgie.gui.widgets.card_window import Anchor, CardWindow
 from budgie.gui.widgets.transaction_card import TransactionCard
@@ -58,6 +53,7 @@ from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.set_line import SetLine
 from budgie.gui.widgets.view_tabs import ViewTabs
 from budgie.gui.logic.drill import Drill, drill_criteria, period_text
+from budgie.app import commands
 from budgie.gui.widgets.edits import apply_or_warn
 
 
@@ -381,7 +377,7 @@ class TransactionsPage(ReloadingPage):
             self._open_picker(selected, global_pos)
         elif chosen is clear_action:
             ids = [r.id for r in selected]
-            self._edit(lambda s: s.without_categorizations(ids), f"Clear category of {len(ids)} transaction(s)")
+            apply_or_warn(self, lambda: commands.clear_category(ids))
         elif chosen is delete_action:
             self._delete_rows(selected)
         elif chosen is select_all_action:
@@ -439,9 +435,9 @@ class TransactionsPage(ReloadingPage):
         kind, group = action
         ids = [r.id for r in selected]
         if kind == "add":
-            self._edit(add_to_group(group.id, ids), f"Add {len(ids)} transaction(s) to {group.name}")
+            apply_or_warn(self, lambda: commands.add_to_group(self._ledger(), group.id, ids))
         elif kind == "remove":
-            self._edit(remove_from_group(group.id, ids), f"Remove {len(ids)} transaction(s) from {group.name}")
+            apply_or_warn(self, lambda: commands.remove_from_group(self._ledger(), group.id, ids))
         else:
             self._new_group_with(ids)
 
@@ -481,10 +477,8 @@ class TransactionsPage(ReloadingPage):
         if dialog.exec_() != QDialog.Accepted:
             return
         account, date, amount, description, merchant, notes = dialog.values()
-        record = TransactionRecord(
-            Id.new(TransactionRecord), account.id, as_utc(date), Decimal(str(amount)), description, merchant, notes,
-        )
-        self._edit(lambda s: s.with_transactions([record]), f"Add transaction {description}")
+        apply_or_warn(self, lambda: commands.add_transaction(
+            account.id, date, Decimal(str(amount)), description, merchant, notes))
 
     def _edit_transaction(self, entry: Entry) -> None:
         if self._state is None:
@@ -493,12 +487,9 @@ class TransactionsPage(ReloadingPage):
         if dialog.exec_() != QDialog.Accepted:
             return
         account, date, amount, description, merchant, notes = dialog.values()
-        # replace keeps what the dialog does not show (bank id, transfer link); the categorization stays.
-        edited = replace(
-            entry.txn, account_id=account.id, date=as_utc(date), amount=Decimal(str(amount)),
-            description=description, merchant=merchant, notes=notes,
-        )
-        self._edit(lambda s: s.with_transactions([edited]), f"Edit transaction {description}")
+        # The command keeps what the dialog does not show (bank id, transfer link); the categorization stays.
+        apply_or_warn(self, lambda: commands.edit_transaction(
+            entry.id, account.id, date, Decimal(str(amount)), description, merchant, notes))
 
     def _accounts(self) -> list[AccountRecord]:
         """The ledger's accounts by label (what the editor lists)."""
@@ -526,13 +517,10 @@ class TransactionsPage(ReloadingPage):
     def _on_picker_chosen(self, target_id: Optional[CategoryId]) -> None:
         ids, self._picker_pending = self._picker_pending, []
         if target_id is None:
-            self._edit(lambda s: s.without_categorizations(ids), f"Clear category of {len(ids)} transaction(s)")
+            apply_or_warn(self, lambda: commands.clear_category(ids))
             return
         # A hand-made assignment: source MANUAL at full confidence, so no automatic run replaces it.
-        assignment = Categorization(target_id)
-        name = self._state.categories[target_id].name
-        self._edit(lambda s: s.with_categorizations({i: assignment for i in ids}),
-                   f"Categorize {len(ids)} transaction(s) as {name}")
+        apply_or_warn(self, lambda: commands.categorize(self._ledger(), ids, target_id))
 
     def _delete_rows(self, rows: list[Entry]) -> None:
         confirm = QMessageBox.question(
@@ -546,7 +534,7 @@ class TransactionsPage(ReloadingPage):
             return
         ids = [r.id for r in rows]
         self._selected_ids.clear()
-        self._edit(lambda s: s.without_transactions(ids), f"Delete {len(ids)} transaction(s)")
+        apply_or_warn(self, lambda: commands.delete_transactions(ids))
 
     def _import_csv(self) -> None:
         """Launch the import wizard; every page redraws from the project's change."""
@@ -576,9 +564,10 @@ class TransactionsPage(ReloadingPage):
             self._refresh_subtitle()
         auto_categorize(self.window(), applied)
 
-    def _edit(self, change: Callable[[LedgerState], LedgerState], label: str) -> bool:
-        """Apply a change to the project: it is saved, can be undone, and every page redraws."""
-        return apply_or_warn(self, change, label)
+    def _ledger(self) -> LedgerState:
+        """The ledger the page shows, for a command that words its label with the names in it."""
+        assert self._state is not None
+        return self._state
 
     # =========================================================================
     # Cross-page entry point

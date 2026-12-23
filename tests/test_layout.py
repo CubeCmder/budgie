@@ -230,7 +230,7 @@ class TestKernelPrivacy(TestCase):
                 self.assertEqual(outside, [])
 
 
-#: The nine stores, as the old per-store write methods name them.
+#: The nine stores, as the old per-store write methods named them.
 _STORES = ("persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups", "memberships",
            "goals")
 OLD_WRITERS = frozenset(f"{verb}_{store}" for verb in ("with", "without") for store in _STORES)
@@ -238,15 +238,17 @@ ROOT = PACKAGE.parent
 
 
 def old_writer_uses(source: str) -> list[str]:
-    """The old per-store write methods (``with_persons``, ``without_rules`` ...) that a source text uses.
+    """The old per-store write methods (``with_persons``, ``without_rules`` ...) that a source text uses or defines.
 
-    A use is an attribute access (a call or a reference), a string that is exactly such a name (``getattr``) or an
-    f-string that builds one (``f"with_{store}"``). A definition is not a use.
+    A use is an attribute access (a call or a reference), a definition of such a method, a string that is exactly such
+    a name (``getattr``) or an f-string that builds one (``f"with_{store}"``).
     """
     found: list[str] = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Attribute) and node.attr in OLD_WRITERS:
             found.append(node.attr)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in OLD_WRITERS:
+            found.append(node.name)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in OLD_WRITERS:
             found.append(node.value)
         elif isinstance(node, ast.JoinedStr):
@@ -257,33 +259,115 @@ def old_writer_uses(source: str) -> list[str]:
 
 
 class TestOneWritePath(TestCase):
-    """``with_``, ``without`` and ``edit`` are the way to write; the old per-store methods stay only for the pages."""
+    """``with_``, ``without`` and ``edit`` are the one way to write; the old per-store methods are gone."""
 
     def test_the_detector_sees_every_spelling_of_an_old_writer(self):
         for source in ("s.with_persons(x)", "f = s.without_rules", "getattr(s, 'with_groups')", "getattr(s, f'with_{store}')",
-                       "s.with_accounts(x).without_goals(y)"):
+                       "s.with_accounts(x).without_goals(y)", "def with_persons(self): pass"):
             with self.subTest(source=source):
                 self.assertTrue(old_writer_uses(source))
-        for source in ("s.with_(x)", "s.without(x)", "s.edit(put=x)", "def with_persons(self): pass", "s.with_name(x)",
-                       "x = 'with_nothing'"):
+        for source in ("s.with_(x)", "s.without(x)", "s.edit(put=x)", "s.with_name(x)", "x = 'with_nothing'"):
             with self.subTest(source=source):
                 self.assertFalse(old_writer_uses(source))
 
-    def test_nothing_outside_the_pages_calls_an_old_writer(self):
-        folders = [PACKAGE, ROOT / "tools", ROOT / "tests"]
-        for folder in folders:
+    def test_no_such_method_exists_or_is_used_anywhere(self):
+        for folder in (PACKAGE, ROOT / "tools", ROOT / "tests"):
             for path in folder.rglob("*.py"):
-                relative = path.relative_to(ROOT)
-                if relative.parts[:2] == ("budgie", "gui") or path == Path(__file__):
+                if path == Path(__file__):
                     continue
-                if relative == Path("tests/ledger/test_write_methods.py"):
-                    continue  # it tests the old methods against the new ones
-                with self.subTest(file=str(relative)):
+                with self.subTest(file=str(path.relative_to(ROOT))):
                     self.assertEqual(old_writer_uses(path.read_text(encoding="utf-8")), [])
 
-    def test_the_old_writers_that_remain_are_exactly_those_the_pages_call(self):
-        used = {name for path in (PACKAGE / "gui").rglob("*.py")
-                for name in old_writer_uses(path.read_text(encoding="utf-8"))}
-        state = ast.parse((PACKAGE / "ledger" / "state.py").read_text(encoding="utf-8"))
-        defined = {node.name for node in ast.walk(state) if isinstance(node, ast.FunctionDef) and node.name in OLD_WRITERS}
-        self.assertEqual(defined, used)
+
+#: Where a command may be built: inside a function that is itself inside another (the builder a page hands to
+#: ``apply_or_warn``, a local ``def build()``), or inside a lambda. A command built in the body of a method is built
+#: outside the ``try`` of the helper, and a refusal raised there would leave the Qt slot.
+_BUILDERS = (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def commands_built_outside_a_callable(source: str) -> list[str]:
+    """The calls to a function of ``budgie.app.commands`` that are not made inside a lambda or a nested function.
+
+    A call is ``commands.name(...)``, or ``name(...)`` for a ``name`` imported from ``budgie.app.commands`` (the ``Command``
+    class itself is not a command). It is allowed inside a lambda, inside a function defined in another function, and
+    inside the body of ``with acting(...)`` (the viewmodels' own helper, which does the same catching).
+
+    Parameters
+    ----------
+    source : str
+        The Python source.
+
+    Returns
+    -------
+    list[str]
+        The names called, in source order; empty when every call is inside a callable.
+    """
+    tree = ast.parse(source)
+    imported = {alias.asname or alias.name for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom) and node.module == "budgie.app.commands"
+                for alias in node.names if alias.name not in ("Command",)}
+    found: list[str] = []
+
+    def visit(node: ast.AST, functions: int, lambdas: int, acting: bool) -> None:
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = None
+            if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == "commands":
+                name = func.attr
+            elif isinstance(func, ast.Name) and func.id in imported:
+                name = func.id
+            if name is not None and not (acting or lambdas or functions >= 2):
+                found.append(name)
+        if isinstance(node, ast.With) and any(
+                isinstance(item.context_expr, ast.Call) and getattr(item.context_expr.func, "id", "") == "acting"
+                for item in node.items):
+            for item in node.items:
+                visit(item, functions, lambdas, acting)
+            for child in node.body:
+                visit(child, functions, lambdas, True)
+            return
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.Lambda):
+                visit(child, functions, lambdas + 1, acting)
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                visit(child, functions + 1, lambdas, acting)
+            else:
+                visit(child, functions, lambdas, acting)
+
+    visit(tree, 0, 0, False)
+    return found
+
+
+class TestPagesBuildCommandsInsideTheHelper(TestCase):
+    """A command can be refused as it is built (a record gone, an amount wrong): it must be built where it is caught."""
+
+    def test_the_detector_tells_a_builder_from_a_bare_call(self):
+        bare = ("from budgie.app import commands\n"
+                "class P:\n    def go(self):\n        apply_or_warn(self, commands.delete_person(s, i))\n")
+        self.assertEqual(["delete_person"], commands_built_outside_a_callable(bare))
+        imported = ("from budgie.app.commands import delete_person\n"
+                    "class P:\n    def go(self):\n        delete_person(s, i)\n")
+        self.assertEqual(["delete_person"], commands_built_outside_a_callable(imported))
+        module_level = "from budgie.app import commands\ncommands.add_person('a', 'b')\n"
+        self.assertEqual(["add_person"], commands_built_outside_a_callable(module_level))
+        for fine in ("class P:\n    def go(self):\n        apply_or_warn(self, lambda: commands.add_person(n, c))\n",
+                     "class P:\n    def go(self):\n        def build():\n            return commands.add_person(n, c)\n",
+                     "class P:\n    def go(self):\n        with acting(self, vm):\n            commands.add_person(n, c)\n",
+                     "class P:\n    def go(self):\n        return Command('x', change)\n",
+                     "from budgie.app.commands import Command\nclass P:\n    def go(self):\n        return Command('x', c)\n"):
+            with self.subTest(source=fine):
+                self.assertEqual([], commands_built_outside_a_callable(fine))
+
+    def test_the_detector_sees_through_a_nested_expression(self):
+        source = ("class P:\n    def go(self):\n        if ok:\n            x = [commands.add_person(n, c) for n in names]\n")
+        self.assertEqual(["add_person"], commands_built_outside_a_callable(source))
+        nested = ("class P:\n    def go(self):\n        apply_or_warn(self, lambda: self.f(commands.add_person(n, c)))\n")
+        self.assertEqual([], commands_built_outside_a_callable(nested))
+
+    def test_no_file_of_the_interface_builds_a_command_outside_a_callable(self):
+        checked = 0
+        for path in (PACKAGE / "gui").rglob("*.py"):
+            checked += 1
+            with self.subTest(file=str(path.relative_to(PACKAGE))):
+                self.assertEqual([], commands_built_outside_a_callable(path.read_text(encoding="utf-8")))
+        self.assertGreater(checked, 50)

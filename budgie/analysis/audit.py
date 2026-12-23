@@ -2,14 +2,15 @@
 budgie/analysis/audit.py
 
 Checks on the ledger as a whole: things that are probably wrong, found by reading the entries. A check only reads;
-the fix of a check, when it has one, is a *change* that the caller applies (so it is saved and can be undone).
+the fix of a check, when it has one, is a command of ``budgie.app.commands`` that the caller applies (so it is saved and
+can be undone).
 
 Three checks exist now:
 
 * ``find_duplicate_pairs``: the same line in more than one account (a file imported into two accounts). Fix:
-  ``remove_copies``.
+  ``commands.remove_duplicate_lines``.
 * ``find_repeated_runs``: a stretch of lines that all repeat inside one account (a statement imported twice, or
-  overlapping). Fix: ``remove_surplus``.
+  overlapping). Fix: ``commands.remove_repeated_lines``.
 * ``match_transfers``: the transfers that have no other half in another account. No fix: the other half is an
   account that is not in the project, or a line the user has to file.
 """
@@ -21,15 +22,11 @@ from datetime import date, timedelta
 from math import gcd
 from functools import reduce
 from decimal import Decimal
-from typing import Callable, Iterable
+from typing import Iterable
 
 from budgie.analysis.entries import Entry, Origin
 from budgie.ledger.ids import AccountId, TransactionId
 from budgie.ledger.records.categories import CategoryType
-from budgie.ledger.state import LedgerState
-
-#: A change of the ledger (see ``Session``): a function from a state to a state.
-Change = Callable[[LedgerState], LedgerState]
 
 #: How many days apart the two halves of a transfer may be booked.
 TRANSFER_WINDOW_DAYS = 5
@@ -143,23 +140,6 @@ def find_duplicate_pairs(entries: Iterable[Entry]) -> list[DuplicatePair]:
         pairs.append(DuplicatePair(ordered, {a: labels[a] for a in ordered}, {a: sizes[a] for a in ordered}, tuple(lines)))
     pairs.sort(key=lambda p: (-len(p.lines), [p.labels[a] for a in p.accounts]))
     return pairs
-
-
-def remove_copies(copies: Iterable[Entry]) -> Change:
-    """The change that deletes copies (with their categorizations and group memberships).
-
-    Parameters
-    ----------
-    copies : Iterable[Entry]
-        The entries to delete, e.g. ``DuplicatePair.copies_to_remove(keep)``.
-
-    Returns
-    -------
-    Change
-        A function from a state to the state without them.
-    """
-    ids: list[TransactionId] = [c.id for c in copies]
-    return lambda state: state.without(*ids)
 
 
 # ── Repeated lines in a stretch ──────────────────────────────────────────────
@@ -305,22 +285,6 @@ def _ordered(copies: list[Entry]) -> tuple[Entry, ...]:
     return tuple(sorted(copies, key=lambda e: (e.origin is not Origin.MANUAL, str(e.txn.id))))
 
 
-def remove_surplus(runs: Iterable[RepeatedRun]) -> Change:
-    """The change that deletes the surplus copies of one or more runs.
-
-    Parameters
-    ----------
-    runs : Iterable[RepeatedRun]
-        The runs to put right.
-
-    Returns
-    -------
-    Change
-        A function from a state to the state without the surplus copies.
-    """
-    return remove_copies([copy for run in runs for copy in run.surplus])
-
-
 # ── Transfers ────────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
@@ -396,6 +360,5 @@ def match_transfers(entries: Iterable[Entry], window_days: int = TRANSFER_WINDOW
     return TransferMatch(tuple(pairs), tuple(e for e in transfers if e.id not in used))
 
 
-__all__ = ["Change", "DuplicateLine", "DuplicatePair", "MIN_RUN_DESCRIPTIONS", "RepeatedLine", "RepeatedRun",
-           "TRANSFER_WINDOW_DAYS", "TransferMatch", "find_duplicate_pairs", "find_repeated_runs", "match_transfers",
-           "remove_copies", "remove_surplus"]
+__all__ = ["DuplicateLine", "DuplicatePair", "MIN_RUN_DESCRIPTIONS", "RepeatedLine", "RepeatedRun",
+           "TRANSFER_WINDOW_DAYS", "TransferMatch", "find_duplicate_pairs", "find_repeated_runs", "match_transfers"]

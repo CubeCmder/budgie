@@ -71,7 +71,35 @@ class TestImportWizard(SharedNames):
 
 
 class TestAccountsPage(SharedNames):
+    def refused_text(self, name, owner_id):
+        """The text of the box that the page shows when the account dialog asks for this name and owner."""
+        from unittest.mock import patch
+        from PyQt5.QtWidgets import QDialog, QMessageBox
+        from budgie.gui.pages.accounts_page import AccountDialog
+        values = {"name": name, "type": AccountType.CHECKING, "institution": "", "owner_id": owner_id, "sign": None}
+        before = self.projects.state
+        with patch.object(AccountDialog, "exec_", return_value=QDialog.Accepted), \
+                patch.object(AccountDialog, "values", return_value=values), \
+                patch.object(QMessageBox, "warning") as warning:
+            self.page("Accounts & Persons")._add_account(None)
+        self.assertIs(before, self.projects.state)
+        return warning.call_args.args[2]
+
     def test_the_refusal_names_the_owner(self):
-        page = self.page("Accounts & Persons")
-        self.assertEqual("Ana already has an account named “Chequing”.", page._taken_message("Chequing", self.ana.id))
-        self.assertEqual("An unassigned account named “Cash” already exists.", page._taken_message("Cash", None))
+        self.assertIn("Ana already has an account called", self.refused_text("chequing", self.ana.id))
+        self.assertIn("Ben already has an account called", self.refused_text("Chequing ", self.ben.id))
+
+    def test_the_same_name_for_a_third_owner_or_for_none_is_accepted(self):
+        from unittest.mock import patch
+        from PyQt5.QtWidgets import QDialog, QMessageBox
+        from budgie.gui.pages.accounts_page import AccountDialog
+        for owner_id in (None, self.ana.id):
+            name = "Chequing" if owner_id is None else "Savings"
+            values = {"name": name, "type": AccountType.CHECKING, "institution": "", "owner_id": owner_id, "sign": None}
+            with patch.object(AccountDialog, "exec_", return_value=QDialog.Accepted), \
+                    patch.object(AccountDialog, "values", return_value=values), \
+                    patch.object(QMessageBox, "warning") as warning:
+                self.page("Accounts & Persons")._add_account(None)
+            warning.assert_not_called()
+            self.assertEqual(f"Add account {name}", self.projects.history().current.label)
+        self.assertIn("There is already a shared", self.refused_text("chequing", None))

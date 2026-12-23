@@ -1,8 +1,8 @@
-"""The labels of the commands are the words the pages write today (the undo history must read the same).
+"""The words of the undo history are written once, in ``budgie.app.commands``: no page passes a label.
 
-Until the pages move onto the commands, every label a page writes for an edit is found here: each template (the text with
-every placeholder replaced by ``{}``) of the pages must be a template of a command, and each command's must be written by
-a page. A page that words an edit another way, or a command that drifts, fails this.
+Every label of a command is pinned, character for character, in ``tests/app/test_commands.py`` (each test applies the
+command and reads the history). This file guards the other side: nothing in ``budgie/gui/`` words an edit, so the two
+cannot drift apart. The money and unit words that a goal label shares with the goal editor's notes are compared too.
 """
 from __future__ import annotations
 
@@ -17,69 +17,62 @@ from budgie.ledger.records.goals import GoalUnit
 
 GUI = Path(__file__).resolve().parents[2] / "budgie" / "gui"
 
-#: The call that sends an edit to the project from a page, a widget or a dialog.
-EDIT_CALLS = frozenset({"_edit", "_apply", "apply_or_warn"})
-
-#: The label of every command, with its placeholders as ``{}``; written out once, here.
-COMMAND_TEMPLATES = frozenset({
-    "Add person {}", "Rename {} to {}", "Delete person {}",
-    "Add account {}", "Edit account {}", "Assign {} to {}", "Delete account {}",
-    "Add transaction {}", "Edit transaction {}", "Delete {} transaction(s)", "Categorize {} transaction(s) as {}",
-    "Clear category of {} transaction(s)",
-    "Add category {}", "Add subcategory {}", "Move {} to {}", "Delete {} {}",
-    "Add rule {} to {}", "Remove rule {}",
-    "New group {}", "New group {} with {} transaction(s)", "Edit group {}", "Delete group {}",
-    "Add {} transaction(s) to {}", "Remove {} transaction(s) from {}",
-    "Set a {} of {} {} on {}", "Change the {} of {} to {} {}", "Remove the {} of {} {} on {}",
-    "Remove {} duplicate line(s) from {}", "Remove {} repeated line(s) from {}",
-})
-
-#: The labels of the pages that have moved onto a viewmodel: no page words them any more, the command is the only place
-#: (a viewmodel runs ``commands.edit_group(...)`` and never writes a label). The list grows as pages move.
-WORDED_BY_COMMANDS_ONLY = frozenset({"New group {}", "New group {} with {} transaction(s)", "Edit group {}", "Delete group {}"})
+#: The calls that send an edit to the project: a second positional argument that is text would be its label.
+EDIT_CALLS = frozenset({"apply", "preview", "run", "apply_or_warn", "warn_if_refused", "verdict"})
 
 
-def template(node: ast.JoinedStr) -> str:
-    """An f-string with each placeholder replaced by ``{}``."""
-    return "".join(part.value if isinstance(part, ast.Constant) else "{}" for part in node.values)  # type: ignore[misc]
+def labels_passed(source: str) -> list[str]:
+    """The places where a source text gives an edit a label.
 
+    A label is passed by a keyword argument named ``label`` (to any call), or by a second positional argument that is a
+    string or an f-string to one of ``EDIT_CALLS`` (``projects.apply(change, "Add person Cy")``).
 
-def page_templates() -> set[str]:
-    """The f-string labels that the pages pass to the calls that edit the project (or assign to ``label`` first)."""
-    found: set[str] = set()
-    for path in GUI.rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        labels = {target.id: node.value for node in ast.walk(tree) if isinstance(node, ast.Assign)
-                  and isinstance(node.value, ast.JoinedStr) for target in node.targets if isinstance(target, ast.Name)}
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-            if name not in EDIT_CALLS:
-                continue
-            for arg in node.args:
-                if isinstance(arg, ast.JoinedStr):
-                    found.add(template(arg))
-                elif isinstance(arg, ast.Name) and arg.id == "label" and "label" in labels:
-                    found.add(template(labels["label"]))
+    Parameters
+    ----------
+    source : str
+        The Python source.
+
+    Returns
+    -------
+    list[str]
+        One description for each place, empty when the source words no edit.
+    """
+    found: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+        if any(keyword.arg == "label" for keyword in node.keywords):
+            found.append(f"{name}(label=...)")
+        if name in EDIT_CALLS:
+            for argument in node.args[1:]:
+                if isinstance(argument, ast.JoinedStr) or (isinstance(argument, ast.Constant) and isinstance(argument.value, str)):
+                    found.append(f"{name}(..., text)")
     return found
 
 
-class TestLabelsAreThePagesWords(TestCase):
-    def test_the_detector_finds_the_labels(self):
-        self.assertGreaterEqual(len(page_templates()), 25)
+class TestNoPageWordsALabel(TestCase):
+    def test_the_detector_sees_every_way_to_pass_a_label(self):
+        for source in ("projects.apply(change, 'Add person')", "projects.apply(change, f'Add {name}')",
+                       "categorize(state, label='Auto')", "plan.verdict(verdict, f'Import {name}')",
+                       "apply_or_warn(self, change, f'Delete {x}')", "x.run(change, 'Seed')"):
+            with self.subTest(source=source):
+                self.assertTrue(labels_passed(source))
+        for source in ("projects.apply(command)", "apply_or_warn(self, lambda: commands.add_person(name, color))",
+                       "QLabel('text')", "box.setText(f'Add {name}')", "x.run(change, other)", "plan.verdict(verdict)"):
+            with self.subTest(source=source):
+                self.assertEqual([], labels_passed(source))
 
-    def test_every_label_a_page_writes_is_the_label_of_a_command(self):
-        pages = page_templates()
-        # A page words the delete of a category with its noun, "Delete {noun} {name}": the same shape as the command's.
-        self.assertEqual(set(), pages - COMMAND_TEMPLATES)
+    def test_no_file_of_the_interface_passes_a_label(self):
+        checked = 0
+        for path in GUI.rglob("*.py"):
+            checked += 1
+            with self.subTest(file=str(path.relative_to(GUI))):
+                self.assertEqual([], labels_passed(path.read_text(encoding="utf-8")))
+        self.assertGreater(checked, 50)       # the walk found the interface
 
-    def test_every_command_label_is_written_by_a_page(self):
-        self.assertEqual(set(), COMMAND_TEMPLATES - WORDED_BY_COMMANDS_ONLY - page_templates())
 
-    def test_a_label_that_moved_is_written_by_no_page(self):
-        self.assertEqual(set(), WORDED_BY_COMMANDS_ONLY & page_templates())
-
+class TestTheWordsOfAGoalLabel(TestCase):
     def test_the_money_and_unit_words_of_the_goal_labels_are_the_editors(self):
         for amount in (Decimal(500), Decimal("12.50"), Decimal("1200"), Decimal("0.05"), Decimal("1234567.89")):
             with self.subTest(amount=amount):

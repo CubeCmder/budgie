@@ -1,8 +1,8 @@
 """
 budgie/gui/logic/category_ops.py
 
-What the Categories page does to the ledger and asks of it, without any Qt: new categories, name
-checks, rule matches with their hit counts, and building a rule from the composite dialog.
+What the Categories page asks of the ledger, without any Qt: the counts of the tree, rule matches with their hit
+counts, and building a spec from the composite dialog. Edits are not here: they are commands (``budgie.app.commands``).
 """
 from __future__ import annotations
 
@@ -12,11 +12,10 @@ from typing import Optional
 
 from budgie.analysis.entries import Entry
 from budgie.matching.categorizer import DEFAULT_MINIMUM_CONFIDENCE
-from budgie.ledger.ids import CategoryId, Id, TransactionId
+from budgie.ledger.ids import CategoryId, TransactionId
 from budgie.matching.matcher import Probe, compile_rule, describe_rule, errors
-from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
+from budgie.ledger.records.categories import CategoryType
 from budgie.ledger.records.rules import AllOf, AnyOf, KeywordSpec, Not, RegexSpec, RuleRecord, RuleSpec
-from budgie.session.session import Change
 from budgie.ledger.state import LedgerState
 
 #: Label and tag style of each kind of rule. Regex and keyword keep their coloured tags; the
@@ -79,56 +78,6 @@ def rules_of(state: LedgerState, category_id: CategoryId) -> list[RuleRecord]:
 def rule_tag(spec: RuleSpec) -> tuple[str, str]:
     """The ``(label, QSS role)`` of the tag that shows a rule's kind."""
     return RULE_TAGS[type(spec)]
-
-
-def sibling_name_taken(state: LedgerState, parent_id: Optional[CategoryId], name: str,
-                       keep: Optional[CategoryId] = None) -> bool:
-    """Whether a category with this name already exists under the same parent (ignoring case).
-
-    Parameters
-    ----------
-    state : LedgerState
-        The ledger to look in.
-    parent_id : CategoryId or None
-        The parent, ``None`` for the level-One roots.
-    name : str
-        The name to test.
-    keep : CategoryId, optional
-        A category to leave out of the comparison (the one being renamed).
-    """
-    wanted = name.strip().lower()
-    return any(
-        c.parent_id == parent_id and c.id != keep and c.name.lower() == wanted
-        for c in state.categories.values()
-    )
-
-
-def add_category(cat_type: CategoryType, name: str, new_id: CategoryId) -> Change:
-    """A change that adds a level-Two category under a type, creating the type's root if needed.
-
-    Parameters
-    ----------
-    cat_type : CategoryType
-        The type (Income, Expense, ...) the category belongs to.
-    name : str
-        The category's name.
-    new_id : CategoryId
-        The id of the new category; chosen by the caller so it can select the category afterwards.
-
-    Returns
-    -------
-    Change
-        ``LedgerState -> LedgerState``. A new project has no type roots yet; the first category of a
-        type makes its root.
-    """
-    def change(state: LedgerState) -> LedgerState:
-        root = next((c for c in state.categories.values()
-                     if c.level == CategoryLevel.One and c.name == cat_type.value), None)
-        if root is None:
-            root = CategoryRecord(Id.new(CategoryRecord), cat_type.value, CategoryLevel.One)
-            state = state.with_categories([root])
-        return state.with_categories([CategoryRecord(new_id, name, CategoryLevel.Two, root.id)])
-    return change
 
 
 @dataclass(frozen=True)
@@ -277,5 +226,5 @@ def spec_from_conditions(mode: str, conditions: Sequence[Condition]) -> RuleSpec
     return AllOf(tuple(children)) if mode == "all" else AnyOf(tuple(children))
 
 
-__all__ = ["Condition", "RULE_TAGS", "RuleMatches", "add_category", "parse_days_of_month", "rule_matches",
-           "rule_tag", "sibling_name_taken", "spec_from_conditions"]
+__all__ = ["Condition", "RULE_TAGS", "RuleMatches", "parse_days_of_month", "rule_matches",
+           "rule_tag", "spec_from_conditions"]

@@ -8,7 +8,6 @@ It keeps no ledger of its own: the page gives it the state and the selection, an
 """
 from __future__ import annotations
 
-from dataclasses import replace
 from decimal import Decimal
 from typing import Callable, Optional
 
@@ -30,16 +29,18 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from budgie.app import commands
+from budgie.app.commands import Command
 from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.category_rows import MONO, PatternRow, color_of_type
-from budgie.gui.logic.category_ops import assigned_counts, rule_matches, rule_tag, rules_of, sibling_name_taken
+from budgie.gui.logic.category_ops import assigned_counts, rule_matches, rule_tag, rules_of
 from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.analysis.entries import CategoryView, Entry
 from budgie.gui.style import painted_icon
-from budgie.ledger.ids import CategoryId, Id
-from budgie.matching.matcher import describe, describe_rule, errors
+from budgie.ledger.ids import CategoryId
+from budgie.matching.matcher import describe_rule, errors
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
-from budgie.ledger.records.rules import KeywordSpec, RegexSpec, RuleRecord
+from budgie.ledger.records.rules import KeywordSpec, RegexSpec, RuleBody, RuleRecord
 from budgie.ledger.state import LedgerState
 from budgie.gui.widgets.edits import apply_or_warn
 from budgie.gui.widgets.goal_editor import GoalEditor
@@ -401,8 +402,7 @@ class CategoryDetail(QScrollArea):
             return
         built = dialog.built_rule()
         if built is not None:
-            rule = built.to_record(Id.new(RuleRecord), category.id)
-            self._edit(lambda s: s.with_rules([rule]), f"Add rule {describe_rule(rule)} to {category.name}")
+            apply_or_warn(self, lambda: commands.add_rule(self._ledger(), category.id, built))
 
     def _build_add_pattern_editor(self, category: CategoryRecord) -> QWidget:
         """Inline editor for the quick text kinds: kind combo + expression."""
@@ -431,8 +431,7 @@ class CategoryDetail(QScrollArea):
             if problems:
                 QMessageBox.warning(self, "Invalid rule", problems[0])
                 return
-            rule = RuleRecord(Id.new(RuleRecord), category.id, spec)
-            self._edit(lambda s: s.with_rules([rule]), f"Add rule {describe(spec)} to {category.name}")
+            apply_or_warn(self, lambda: commands.add_rule(self._ledger(), category.id, RuleBody(spec)))
 
         def _cancel() -> None:
             self._adding_pattern = None
@@ -516,13 +515,14 @@ class CategoryDetail(QScrollArea):
             text = name.text().strip()
             if not text:
                 return
-            if sibling_name_taken(self._state, category.id, text):
-                QMessageBox.warning(self, "Cannot create subcategory",
-                                    f"“{category.name}” already has a subcategory named “{text}”.")
-                return
-            sub = CategoryRecord(Id.new(CategoryRecord), text, CategoryLevel.Three, category.id)
-            self.willSelect.emit(("sub", sub.id))   # jump straight into pattern editing
-            self._edit(lambda s: s.with_categories([sub]), f"Add subcategory {text}")
+
+            def build() -> Command:
+                command = commands.add_subcategory(category.id, text)
+                self.willSelect.emit(("sub", command.created[0]))   # jump straight into pattern editing
+                return command
+
+            if not apply_or_warn(self, build):
+                self.willSelect.emit(("cat", category.id))          # refused: the page keeps showing this category
 
         def _cancel() -> None:
             self._adding_sub = False
@@ -562,16 +562,12 @@ class CategoryDetail(QScrollArea):
         self.rebuild()
 
     def _rename(self, category: CategoryRecord, name: str) -> None:
-        if sibling_name_taken(self._state, category.parent_id, name, keep=category.id):
-            QMessageBox.warning(self, "Cannot rename", f"A category named “{name}” already exists here.")
-            self.rebuild()
-            return
-        renamed = replace(category, name=name)
-        self._edit(lambda s: s.with_categories([renamed]), f"Rename {category.name} to {name}")
+        if not apply_or_warn(self, lambda: commands.rename_category(self._ledger(), category.id, name)):
+            self.rebuild()                       # the box is drawn again with the name it had
 
     def _remove_rule(self, rule: RuleRecord) -> None:
         # The categorizations the rule made keep their category and lose only the link to the rule.
-        self._edit(lambda s: s.without_rules([rule.id]), f"Remove rule {describe_rule(rule)}")
+        apply_or_warn(self, lambda: commands.remove_rule(self._ledger(), rule.id))
 
     def _move_subcategory(self, sub: CategoryRecord) -> None:
         """Reparent via a light menu of every other category, grouped label."""
@@ -585,16 +581,9 @@ class CategoryDetail(QScrollArea):
         chosen = menu.exec_(QCursor.pos())
         if chosen is None:
             return
-        target = self._state.categories[chosen.data()]
-        if sibling_name_taken(self._state, target.id, sub.name):
-            QMessageBox.warning(
-                self, "Cannot move",
-                f"“{target.name}” already has a subcategory named “{sub.name}”.",
-            )
-            return
+        target_id = chosen.data()
         # The record keeps its id, so its transactions and rules follow it.
-        moved = replace(sub, parent_id=target.id)
-        self._edit(lambda s: s.with_categories([moved]), f"Move {sub.name} to {target.name}")
+        apply_or_warn(self, lambda: commands.move_subcategory(self._ledger(), sub.id, target_id))
 
     def _delete_category_record(self, category: CategoryRecord) -> None:
         """Delete a category (with its subcategories); what depended on it is cleared or kept."""
@@ -623,12 +612,18 @@ class CategoryDetail(QScrollArea):
         )
         if confirm != QMessageBox.Yes:
             return
-        self.willSelect.emit(("cat", category.parent_id) if is_sub else None)
-        self._edit(lambda s: s.without_categories([category.id]), f"Delete {noun} {category.name}")
 
-    def _edit(self, change: Callable[[LedgerState], LedgerState], label: str) -> bool:
-        """Apply a change to the project (saved, undoable); every page redraws."""
-        return apply_or_warn(self, change, label)
+        def build() -> Command:
+            command = commands.delete_category(self._ledger(), category.id)
+            self.willSelect.emit(("cat", category.parent_id) if is_sub else None)
+            return command
+
+        apply_or_warn(self, build)
+
+    def _ledger(self) -> LedgerState:
+        """The ledger the detail shows, for a command that words its label with the names in it."""
+        assert self._state is not None
+        return self._state
 
 
 __all__ = ["CategoryDetail"]

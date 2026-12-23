@@ -846,8 +846,9 @@ wrong in Budgie, nothing was changed") with the traceback on stderr: an exceptio
   deletes the transaction. Those callers go through `state.categorizations.ids_of(transaction_ids)` and
   `categorization.for_transaction(id)`; a test holds the difference.
 - A change is one `edit`, not a chain of commits. A name swap or a re-pointing is then checked as a whole.
-- The pages still call the old methods (25 calls in 5 files). Those the pages use stay, as one-line delegates in one marked
-  block, until each page moves onto the API; the rest go now. Nothing else may call them (a test checks it).
+- The pages still called the old methods (25 calls in 5 files); those stayed, as one-line delegates in one marked block, until
+  the pages moved onto the commands. They are gone (done 2026-12-23, §6.4): no `with_<store>` / `without_<store>` exists, and a
+  test checks that none is defined or called.
 - `Graph.changes_since(base) -> Delta`: the recorded deltas, composed, when `base` is this graph's ancestor and the steps
   between are alive; the inverse when it is the other way round (an undo); the structural `diff` otherwise. The answer is
   always equal to `diff(base, self)` (a property test). `Session` and the container's save both ask it, so neither knows how
@@ -871,8 +872,10 @@ Until the pages move, `ProjectManager` keeps working as it does. The two exist s
 **6.4 The views (revised 2026-12-23).** The Groups page was moved as the pattern (`docs/ui-architecture.md` §7) and measured:
 579 lines became about 1,100 beside a base of about 600 that is written once. The owner decided against moving the other pages
 now: what a viewmodel adds over the API is mostly a second front end, and none is being built. Instead:
-- **Every page edits through `budgie.app.commands`.** It stops building records and changes itself; the last per-store delegates of
-  `LedgerState` go, and so does the wording of labels in pages.
+- **Every page edits through `budgie.app.commands`** (done 2026-12-23). It stops building records and changes itself; the last
+  per-store delegates of `LedgerState` are gone, and so is the wording of labels in pages (the label of a plan's command, such as
+  "Import march.csv", is in the command too). A page gives `apply_or_warn` a function that builds the command, so a refusal at
+  build time is caught as well; the rules the pages checked before an edit are the commands' refusals now.
 - The pages keep reading the domain. `tests/test_layout.py` keeps the exact list of files that do, so it cannot grow.
 - A page moves onto a viewmodel when there is a reason: a second front end, or a page that is being reworked anyway. The filter that
   the two Ledger tabs share is the first candidate (it would replace `FilterHub`).

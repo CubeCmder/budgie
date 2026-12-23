@@ -25,9 +25,10 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from budgie.app import commands
 from budgie.gui.tasks import Task, TaskContext, TaskSpec
 from budgie.gui.widgets.transaction_table import TransactionTable
-from budgie.matching.categorizer import CategorizationReport, Outcome, categorize
+from budgie.matching.categorizer import CategorizationReport, CategorizationRun, Outcome, categorize
 from budgie.ledger.records.categorization import Categorization
 from budgie.gui.app import BudgieApp
 from budgie.analysis.entries import CategoryView
@@ -249,12 +250,13 @@ def auto_categorize(
 
     def work(context: TaskContext) -> object:
         # Runs on a worker thread: reads the immutable state, touches nothing else.
-        return categorize(state, label="Auto-categorize", progress=context.progress)
+        return categorize(state, progress=context.progress)
 
     def done(run: object) -> None:
         # Back on the interface thread. A stale run (the ledger changed meanwhile) raises here and the
         # task is shown as failed with that reason.
-        preview = projects.preview(run)   # type: ignore[arg-type]
+        assert isinstance(run, CategorizationRun)           # what ``work`` returned
+        preview = projects.preview(commands.apply_categorization(run))
         if CategorizePreviewDialog(preview, parent).exec_() != QDialog.Accepted:
             return
         projects.commit(preview)

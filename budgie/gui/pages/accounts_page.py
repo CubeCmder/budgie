@@ -10,7 +10,6 @@ the bottom for accounts without an owner.
 """
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Callable, Optional
@@ -36,8 +35,7 @@ from PyQt5.QtGui import QPixmap, QPainter, QColor, QFont, QPen, QCursor
 from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.menus import ShadowLessQMenu
 from budgie.gui.style import painted_icon
-from budgie.ledger.accounts import account_name_taken
-from budgie.ledger.ids import AccountId, Id, PersonId
+from budgie.ledger.ids import AccountId, PersonId
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.state import LedgerState
@@ -45,7 +43,8 @@ from budgie.gui.widgets.dialog_buttons import make_default
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.dots import dot_icon
-from budgie.gui.widgets.edits import apply_or_warn
+from budgie.app import commands
+from budgie.gui.widgets.edits import apply_or_warn, warn_if_refused
 from budgie.gui.logic.text import plural
 from budgie.gui.widgets.master_detail import page_header
 
@@ -707,18 +706,6 @@ class AccountsPage(ReloadingPage):
     # Person CRUD
     # =========================================================================
 
-    @staticmethod
-    def _name_taken(name: str, records, keep=None) -> bool:
-        """Whether another record of ``records`` already has this name (ignoring case)."""
-        return any(r.name.lower() == name.lower() for r in records if keep is None or r.id != keep.id)
-
-    def _taken_message(self, name: str, owner_id: Optional[PersonId]) -> str:
-        """Why an account cannot have this name: the owner already has one (a name is unique for one owner)."""
-        owner = self._state.persons.get(owner_id) if self._state is not None and owner_id is not None else None
-        if owner is None:
-            return f"An unassigned account named “{name}” already exists."
-        return f"{owner.name} already has an account named “{name}”."
-
     def _add_person(self) -> None:
         if self._state is None:
             return
@@ -726,32 +713,20 @@ class AccountsPage(ReloadingPage):
         if dialog.exec_() != QDialog.Accepted:
             return
         name = dialog.name()
-        if self._name_taken(name, self._persons()):
-            QMessageBox.warning(self, "Cannot add person", f"A person named “{name}” already exists.")
-            return
         colors = _person_palette()
-        person = PersonRecord(Id.new(PersonRecord), name, colors[len(self._persons()) % len(colors)])
-        self._edit(lambda s: s.with_persons([person]), f"Add person {name}")
+        color = colors[len(self._persons()) % len(colors)]
+        apply_or_warn(self, lambda: commands.add_person(name, color))
 
     def _rename_person(self, person: PersonRecord) -> None:
         dialog = PersonDialog(name=person.name, parent=self.window())
         if dialog.exec_() != QDialog.Accepted:
             return
         name = dialog.name()
-        if self._name_taken(name, self._persons(), keep=person):
-            QMessageBox.warning(self, "Cannot rename", f"A person named “{name}” already exists.")
-            return
-        renamed = replace(person, name=name)
-        self._edit(lambda s: s.with_persons([renamed]), f"Rename {person.name} to {name}")
+        apply_or_warn(self, lambda: commands.rename_person(self._ledger(), person.id, name))
 
     def _delete_person(self, person: PersonRecord) -> None:
-        owned = [a for a in self._accounts() if a.owner_id == person.id]
-        if owned:
-            QMessageBox.information(
-                self, "Person has accounts",
-                f"“{person.name}” still owns {len(owned)} account(s).\n"
-                "Reassign or delete those accounts first.",
-            )
+        # Asked before the question: there is no point in asking "Delete?" of a person who cannot be deleted.
+        if warn_if_refused(self, lambda: commands.delete_person(self._ledger(), person.id)):
             return
         confirm = QMessageBox.question(
             self, "Delete person", f"Delete “{person.name}”?",
@@ -759,7 +734,7 @@ class AccountsPage(ReloadingPage):
         )
         if confirm != QMessageBox.Yes:
             return
-        self._edit(lambda s: s.without_persons([person.id]), f"Delete person {person.name}")
+        apply_or_warn(self, lambda: commands.delete_person(self._ledger(), person.id))
 
     # =========================================================================
     # Account CRUD
@@ -773,29 +748,17 @@ class AccountsPage(ReloadingPage):
         if dialog.exec_() != QDialog.Accepted:
             return
         v = dialog.values()
-        if account_name_taken(self._state, v["name"], v["owner_id"]):
-            QMessageBox.warning(self, "Cannot create account", self._taken_message(v["name"], v["owner_id"]))
-            return
-        account = AccountRecord(
-            Id.new(AccountRecord), v["name"], v["type"], institution=v["institution"],
-            owner_id=v["owner_id"], sign_convention=v["sign"],
-        )
-        self._edit(lambda s: s.with_accounts([account]), f"Add account {v['name']}")
+        apply_or_warn(self, lambda: commands.add_account(
+            v["name"], v["type"], v["owner_id"], v["institution"], v["sign"]))
 
     def _edit_account(self, account: AccountRecord) -> None:
         dialog = AccountDialog(self._persons(), account=account, parent=self.window())
         if dialog.exec_() != QDialog.Accepted:
             return
         v = dialog.values()
-        if account_name_taken(self._state, v["name"], v["owner_id"], keep=account.id):
-            QMessageBox.warning(self, "Cannot update account", self._taken_message(v["name"], v["owner_id"]))
-            return
         # "Auto" is None: the account keeps following its (possibly new) type.
-        edited = replace(
-            account, name=v["name"], type=v["type"], institution=v["institution"],
-            owner_id=v["owner_id"], sign_convention=v["sign"],
-        )
-        self._edit(lambda s: s.with_accounts([edited]), f"Edit account {v['name']}")
+        apply_or_warn(self, lambda: commands.edit_account(
+            account.id, v["name"], v["type"], v["institution"], v["owner_id"], v["sign"]))
 
     def _assign_account(self, account: AccountRecord) -> None:
         persons = sorted(self._persons(), key=lambda person: person.name.lower())
@@ -811,11 +774,8 @@ class AccountsPage(ReloadingPage):
         chosen = menu.exec_(QCursor.pos())
         if chosen is None:
             return
-        if account_name_taken(self._state, account.name, chosen.data().id, keep=account.id):
-            QMessageBox.warning(self, "Cannot assign account", self._taken_message(account.name, chosen.data().id))
-            return
-        assigned = replace(account, owner_id=chosen.data().id)
-        self._edit(lambda s: s.with_accounts([assigned]), f"Assign {account.name} to {chosen.data().name}")
+        owner_id = chosen.data().id
+        apply_or_warn(self, lambda: commands.assign_account(self._ledger(), account.id, owner_id))
 
     def _delete_account(self, account: AccountRecord) -> None:
         n_txns = self._activity.get(account.id, (0, None))[0]
@@ -828,7 +788,7 @@ class AccountsPage(ReloadingPage):
         )
         if confirm != QMessageBox.Yes:
             return
-        self._edit(lambda s: s.without_accounts([account.id]), f"Delete account {account.name}")
+        apply_or_warn(self, lambda: commands.delete_account(self._ledger(), account.id))
 
     # =========================================================================
     # Shared plumbing
@@ -846,6 +806,7 @@ class AccountsPage(ReloadingPage):
         from budgie.gui.dialogs.import_wizard import ImportWizard
         ImportWizard(parent=self.window()).exec_()   # commits its own changes to the project
 
-    def _edit(self, change: Callable[[LedgerState], LedgerState], label: str) -> bool:
-        """Apply a change to the project. The project saves it; every page redraws from ``stateChanged``."""
-        return apply_or_warn(self, change, label)
+    def _ledger(self) -> LedgerState:
+        """The ledger the page shows, for a command that words its label with the names in it."""
+        assert self._state is not None
+        return self._state

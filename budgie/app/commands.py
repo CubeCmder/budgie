@@ -67,6 +67,13 @@ _UNIT_PHRASE: Final[Mapping[GoalUnit, str]] = {
 }
 
 
+#: The label of a categories file brought in, by whether it updates the categories that exist or only adds.
+_SYNC_LABELS: Final[Mapping[bool, str]] = {True: "Update categories", False: "Import categories"}
+
+#: The label of a categorization run that the person applied.
+_AUTO_CATEGORIZE_LABEL: Final = "Auto-categorize"
+
+
 @dataclass(frozen=True)
 class Command[I = Never]:
     """A labelled change, ready for ``Workspace.run`` or ``Workspace.preview``.
@@ -824,36 +831,43 @@ def remove_repeated_lines(transaction_ids: Sequence[TransactionId], from_where: 
 # -- plans computed elsewhere ------------------------------------------------------------------------------------------
 
 
-def apply_import(resolution: Resolution[Any]) -> Command:
+def apply_import(resolution: Resolution[Any], file_name: Optional[str] = None) -> Command:
     """Apply an import plan under the person's verdict (``plan.verdict(...)``).
 
     Parameters
     ----------
     resolution : Resolution
         What ``Plan.verdict`` returned: the records, fixed when it was made, its label and its report.
+    file_name : str, optional
+        The file the rows were read from, as the person knows it (``"march.csv"``); the label is then ``"Import march.csv"``.
+        ``None``: the label the plan gave (``"Import 12 transactions"``).
 
     Returns
     -------
     Command
         ``report`` is the import's report. Refuses with ``StalePlanError`` when the ledger is not the one the plan was made for.
     """
-    return Command(resolution.label, resolution, report=resolution.report)
+    label = f"Import {file_name}" if file_name is not None else resolution.label
+    return Command(label, resolution, report=resolution.report)
 
 
-def sync_categories(sync: CategorySync) -> Command:
+def sync_categories(sync: CategorySync, updating: bool) -> Command:
     """Bring the existing categories up to date with a file (``plan_sync``): new categories, rules and descriptions.
 
     Parameters
     ----------
     sync : CategorySync
         The plan.
+    updating : bool
+        Whether the plan was made to update the categories that exist (``update_existing``): the label says ``"Update
+        categories"``; otherwise the file only adds, and it says ``"Import categories"``.
 
     Returns
     -------
     Command
         Refuses with ``StalePlanError`` when the ledger is not the one the plan was made for.
     """
-    return Command(sync.label, sync)
+    return Command(_SYNC_LABELS[updating], sync)
 
 
 def apply_categorization(run: CategorizationRun) -> Command:
@@ -867,9 +881,10 @@ def apply_categorization(run: CategorizationRun) -> Command:
     Returns
     -------
     Command
-        ``report`` is the run's report. Refuses with ``StalePlanError`` when the ledger is not the one the run was made for.
+        Labelled ``"Auto-categorize"`` whatever label the run has. ``report`` is the run's report. Refuses with
+        ``StalePlanError`` when the ledger is not the one the run was made for.
     """
-    return Command(run.label, run, report=run.report)
+    return Command(_AUTO_CATEGORIZE_LABEL, run, report=run.report)
 
 
 __all__ = [

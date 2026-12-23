@@ -14,7 +14,7 @@ of the project (saved, undoable), after which the page redraws.
 """
 from __future__ import annotations
 
-from typing import Callable, Optional
+from typing import Optional
 
 from PyQt5.QtCore import Qt, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QIcon
@@ -24,22 +24,23 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
+from budgie.app import commands
+from budgie.app.commands import Command
 from budgie.gui.app import BudgieApp
 from budgie.gui.dialogs.category_dialogs import ImportCategoriesDialog, NewCategoryDialog
 from budgie.gui.widgets.category_detail import CategoryDetail
 from budgie.gui.widgets.category_rows import TreeRow, color_of_type
-from budgie.gui.logic.category_ops import add_category, assigned_counts, sibling_name_taken
+from budgie.gui.logic.category_ops import assigned_counts
 from budgie.analysis.entries import CategoryGroup, CategoryView, Entry, build_entries
 from budgie.gui.style import painted_icon
-from budgie.ledger.ids import CategoryId, Id
-from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
+from budgie.ledger.ids import CategoryId
+from budgie.ledger.records.categories import CategoryLevel, CategoryType
 from budgie.ledger.state import LedgerState
 from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.layouts import clear_layout, keep_scroll
@@ -278,16 +279,6 @@ class CategoriesPage(ReloadingPage):
         self._rebuild_tree()
         self._rebuild_detail()
 
-    def _edit(self, change: Callable[[LedgerState], LedgerState], label: str) -> bool:
-        """Apply a change to the project (saved, undoable); every page redraws.
-
-        Returns
-        -------
-        bool
-            ``False`` when the ledger refused the change (it is reported to the user).
-        """
-        return apply_or_warn(self, change, label)
-
     # =========================================================================
     # Tree build
     # =========================================================================
@@ -484,15 +475,15 @@ class CategoriesPage(ReloadingPage):
         if dialog.exec_() != QDialog.Accepted:
             return
         cat_type, name = dialog.values()
-        root = next((c for c in self._state.categories.values()
-                     if c.level == CategoryLevel.One and c.name == cat_type.value), None)
-        if root is not None and sibling_name_taken(self._state, root.id, name):
-            QMessageBox.warning(self, "Cannot create category",
-                                f"A {cat_type.value} category named “{name}” already exists.")
-            return
-        new_id = Id.new(CategoryRecord)
-        self._selection = ("cat", new_id)
-        self._edit(add_category(cat_type, name, new_id), f"Add category {name}")
+        before = self._selection
+
+        def build() -> Command:
+            command = commands.add_category(cat_type, name)
+            self._selection = ("cat", command.created[0])      # the change redraws, and the new category is the chosen one
+            return command
+
+        if not apply_or_warn(self, build):
+            self._selection = before                           # refused: nothing was added, so nothing is chosen
 
     def _import_json(self) -> None:
         """Import new categories from a JSON file and, when asked, update the existing ones, after a preview."""
@@ -504,8 +495,9 @@ class CategoriesPage(ReloadingPage):
         sync = dialog.sync()
         if sync is None or sync.is_empty:
             return
+        updating = dialog.updating()
         self._selection = None
-        if self._edit(sync, sync.label):
+        if apply_or_warn(self, lambda: commands.sync_categories(sync, updating)):
             self._subtitle.setText(self._subtitle.text().split("  —")[0] + f"  — {sync.summary()}")
 
     def _recategorize(self) -> None:

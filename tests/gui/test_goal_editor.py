@@ -262,6 +262,26 @@ class TestEditingAGoal(GoalEditorCase):
             flush()
             self.assertEqual(2, apply.call_count)
 
+    def test_a_goal_on_a_category_that_is_gone_is_refused_with_the_box_and_the_editor_stays_live(self):
+        """The ledger refuses as the change runs (the editor still holds the state it was drawn from)."""
+        from PyQt5.QtWidgets import QMessageBox
+        from budgie.gui.widgets.edits import REFUSED_TITLE
+        from budgie.analysis.entries import CategoryView
+        state = self.projects.state
+        editor = GoalEditor(state, CategoryView(state), self.pay.id)      # drawn from a state that is about to be old
+        self.addCleanup(editor.deleteLater)
+        box = next(b for b in editor.findChildren(QLineEdit) if b.placeholderText() == "Amount")
+        box.setText("500")
+        self.projects.apply(lambda s: s.without(self.pay.id), "Delete Employment")
+        before, steps = self.projects.state, len(self.projects.history().entries)
+        with mock.patch.object(QMessageBox, "warning") as warning:
+            box.returnPressed.emit()
+        warning.assert_called_once()
+        self.assertEqual(REFUSED_TITLE, warning.call_args.args[1])
+        self.assertIs(before, self.projects.state)
+        self.assertEqual(steps, len(self.projects.history().entries))
+        self.assertFalse(editor._settled)
+
     def click_out_of_the_box(self, apply=None):
         """Type 450 in the box of the goal and leave it with Tab (a click elsewhere takes the same road)."""
         self.window.resize(1300, 900)

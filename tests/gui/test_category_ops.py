@@ -1,14 +1,14 @@
-"""What the Categories page does to the ledger: new categories, name checks, rule hits, composite rules."""
+"""What the Categories page asks of the ledger: rule hits and composite rules."""
 from datetime import datetime
 from decimal import Decimal
 from unittest import TestCase
 from uuid import uuid4
 
 from budgie.gui.logic.category_ops import (
-    Condition, add_category, rule_matches, rule_tag, sibling_name_taken, spec_from_conditions,
+    Condition, rule_matches, rule_tag, spec_from_conditions,
 )
 from budgie.ledger.records.account import AccountRecord, AccountType
-from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.rules import AllOf, AnyOf, KeywordSpec, Not, RegexSpec, RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
@@ -31,46 +31,6 @@ def rule(spec, category=COFFEE, **kw):
 def ledger(*transactions):
     state = LedgerState().with_(ACCOUNT).with_(EXPENSE, FOOD, COFFEE)
     return state.with_(*transactions)
-
-
-class TestNames(TestCase):
-    def test_a_name_is_taken_under_the_same_parent_ignoring_case(self):
-        state = ledger()
-        self.assertTrue(sibling_name_taken(state, FOOD.id, "coffee"))
-        self.assertTrue(sibling_name_taken(state, FOOD.id, "  COFFEE "))
-        self.assertFalse(sibling_name_taken(state, FOOD.id, "Tea"))
-
-    def test_the_same_name_under_another_parent_is_free(self):
-        self.assertFalse(sibling_name_taken(ledger(), EXPENSE.id, "Coffee"))
-
-    def test_roots_are_compared_among_roots(self):
-        state = ledger()
-        self.assertTrue(sibling_name_taken(state, None, "expense"))
-        self.assertFalse(sibling_name_taken(state, None, "Income"))
-
-    def test_the_category_being_renamed_does_not_collide_with_itself(self):
-        self.assertFalse(sibling_name_taken(ledger(), FOOD.id, "Coffee", keep=COFFEE.id))
-
-
-class TestAddCategory(TestCase):
-    def test_it_goes_under_the_existing_root_of_its_type(self):
-        new_id = uuid4()
-        after = add_category(CategoryType.Expense, "Pets", new_id)(ledger())
-        self.assertEqual((CategoryLevel.Two, EXPENSE.id, "Pets"),
-                         (after.categories[new_id].level, after.categories[new_id].parent_id, after.categories[new_id].name))
-        self.assertEqual(3 + 1, len(after.categories))   # no second Expense root
-
-    def test_the_first_category_of_a_type_makes_the_types_root(self):
-        new_id = uuid4()
-        after = add_category(CategoryType.Income, "Salary", new_id)(LedgerState())
-        roots = [c for c in after.categories.values() if c.level == CategoryLevel.One]
-        self.assertEqual(["Income"], [r.name for r in roots])
-        self.assertEqual(roots[0].id, after.categories[new_id].parent_id)
-
-    def test_the_change_can_be_applied_to_any_state(self):
-        change = add_category(CategoryType.Savings, "TFSA", uuid4())
-        self.assertEqual(len(change(LedgerState()).categories), 2)
-        self.assertEqual(len(change(ledger()).categories), 5)
 
 
 class TestRuleMatches(TestCase):

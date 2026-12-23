@@ -33,6 +33,8 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from budgie.app import commands
+from budgie.app.commands import Command
 from budgie.gui.app import BudgieApp
 from budgie.gui.widgets.transaction_table import TransactionTable
 from budgie.gui.logic.import_flow import HELD, KNOWN, NEW, PROBLEM, DraftPreview, build_preview, read_headers
@@ -40,7 +42,7 @@ from budgie.gui.settings import app_settings
 from budgie.ledger.accounts import account_labels
 from budgie.gui.style import painted_icon
 from budgie.gui.widgets.layouts import clear_layout
-from budgie.interchange.core import SuspectedRun, Verdict
+from budgie.interchange.core import Report, SuspectedRun, Verdict
 from budgie.readers.parsed import ColumnMapping
 from budgie.readers.suggest import suggest_column_mapping
 from budgie.ledger.records.account import AccountRecord, SignConvention
@@ -534,15 +536,20 @@ class ImportWizard(QDialog):
                                     "The project changed while this window was open. Check the preview, then continue.")
             return
         verdict = Verdict.keeping(run for box, run in self._run_checks if box.isChecked())
+
+        def build() -> Command:
+            return commands.apply_import(plan.verdict(verdict), self._path.name)
+
         try:
-            change = plan.verdict(verdict, f"Import {self._path.name}")
-            self._projects.apply(change, change.label)
+            command = build()                  # inside the try: a verdict that names a run the plan lacks is refused here
+            self._projects.apply(command)
         except Exception as exc:
             QMessageBox.warning(self, "Import failed", str(exc))
             return
 
         self._save_mapping()
-        self.imported_count = len(change.records)
+        assert isinstance(command.report, Report)           # ``apply_import`` carries the import's report
+        self.imported_count = command.report.added
         self.accept()
 
 

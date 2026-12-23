@@ -454,15 +454,13 @@ class Workspace:
 
     # -- changes ---------------------------------------------------------------------------------------------------
 
-    def preview(self, change: Change, label: str = "") -> Preview:
+    def preview(self, change: Change) -> Preview:
         """Compute a change without applying it (see ``Session.preview``).
 
         Parameters
         ----------
         change : Change
-            A ``Command``, or any function from a state to a state (its ``label`` and ``report`` are read).
-        label : str
-            The label of the history; it wins over the change's own. Empty: the change's own label, if it has one.
+            A ``Command`` (its label and report are read), or any function from a state to a state (it has no label).
 
         Returns
         -------
@@ -474,7 +472,7 @@ class Workspace:
         Refused
             ``NoProjectOpen``, or the reason the change is refused.
         """
-        return self._require().preview(change, label)
+        return self._require().preview(change)
 
     def commit(self, preview: Preview) -> LedgerState:
         """Apply a previewed change (see ``Session.commit``).
@@ -489,14 +487,12 @@ class Workspace:
         with self._operation():
             return self._require().commit(preview)
 
-    def run(self, change: Change, label: str = "") -> Preview:
+    def run(self, change: Change) -> Preview:
         """Preview and commit a change: one step of the history, saved when autosave is on.
 
         Parameters
         ----------
         change : Change
-            See ``preview``.
-        label : str
             See ``preview``.
 
         Returns
@@ -512,7 +508,7 @@ class Workspace:
             A listener raised; the change is made.
         """
         with self._operation():
-            return self._require().apply(change, label)
+            return self._require().apply(change)
 
     def undo(self) -> Optional[Preview]:
         """Undo the last change; ``None`` when there is nothing to undo.

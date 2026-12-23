@@ -1,7 +1,7 @@
 """The Groups viewmodels, without Qt: what they say, what they edit, what they refuse."""
 from __future__ import annotations
 
-from budgie.app.commands import add_group
+from budgie.app.commands import Command, add_group
 from budgie.ledger.grouping import members_of
 from budgie.viewmodels.groups import (
     DELETE_CHOICES, GroupForm, GroupsViewModel, INVALID_NAME_TEXT, NO, NO_PROJECT, SHOWN_LIMIT, TransactionPicker, YES,
@@ -74,7 +74,7 @@ class TestChoosing(Page):
     def test_a_choice_that_was_deleted_falls_back_to_the_first(self):
         a, b = self.make_group("Alpha"), self.make_group("Beta")
         self.vm.select(key_of(b))
-        self.workspace.run(lambda s: s.without(b), "Delete")
+        self.workspace.run(Command("Delete", lambda s: s.without(b)))
         self.assertEqual(key_of(a), self.vm.state.selected)
 
     def test_analyze_tells_the_callback_the_chosen_key(self):
@@ -108,7 +108,7 @@ class TestDeleting(Page):
     def test_a_group_that_was_deleted_meanwhile_is_a_notice_not_a_crash(self):
         group = self.make_group("Condo")
         self.vm.delete_group()
-        self.workspace.run(lambda s: s.without(group), "Delete")
+        self.workspace.run(Command("Delete", lambda s: s.without(group)))
         self.vm.answer(DELETE_CHOICES.index(YES))
         self.assertIsInstance(self.vm.state.prompt, Notice)
 
@@ -169,7 +169,7 @@ class TestTheForm(Page):
     def test_reading_the_snapshot_changes_nothing(self):
         alpha, beta = self.make_group("Alpha"), self.make_group("Beta")
         self.vm.select(key_of(beta))
-        self.workspace.run(lambda s: s.without(beta), "Delete")
+        self.workspace.run(Command("Delete", lambda s: s.without(beta)))
         self.assertEqual(key_of(alpha), self.vm.state.selected)
         self.workspace.undo()                                   # what the person chose is there again
         self.assertEqual(key_of(beta), self.vm.state.selected)
