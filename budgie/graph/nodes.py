@@ -357,14 +357,14 @@ def _check_applies(constraint: FieldConstraint, ftype: ft.FieldType, where: str)
     """Refuse a constraint on a field type it is not defined for."""
     base, _ = ft.unwrap_optional(ftype)
     if not (isinstance(base, ft.ScalarType) and base.kind in constraint.applies_to):
-        raise SchemaError(f"{where}: {constraint.name} applies to {', '.join(sorted(constraint.applies_to))} "
+        raise SchemaError(f"{where}: {constraint.name} applies to {', '.join(sorted(each.value for each in constraint.applies_to))} "
                           f"fields, not to {_describe(ftype)}")
 
 
 def _describe(ftype: ft.FieldType) -> str:
     """A short phrase for an error message."""
     base, optional = ft.unwrap_optional(ftype)
-    text = base.kind if isinstance(base, ft.ScalarType) else type(base).__name__.removesuffix("Type").lower()
+    text = base.kind.value if isinstance(base, ft.ScalarType) else type(base).__name__.removesuffix("Type").lower()
     return f"{text} or None" if optional else text
 
 
@@ -413,7 +413,7 @@ def describe_value(cls: type) -> ValueDecl:
 def _identity_allowed(ftype: ft.FieldType) -> bool:
     """Identity fields are references, enums or text (each possibly None), so no canonicalizer is needed."""
     base, _ = ft.unwrap_optional(ftype)
-    return isinstance(base, ft.RefType | ft.EnumType) or (isinstance(base, ft.ScalarType) and base.kind == "str")
+    return isinstance(base, ft.RefType | ft.EnumType) or (isinstance(base, ft.ScalarType) and base.kind is ft.ScalarKind.STR)
 
 
 _NODE_DECLS: dict[type, NodeDecl] = {}
@@ -477,7 +477,7 @@ def _describe_node(cls: type[Node]) -> NodeDecl:
             resolved = get_normalizer(normalizer) if normalizer is not None else None
             if resolved is not None:
                 base, _ = ft.unwrap_optional(found.type)
-                if not (isinstance(base, ft.ScalarType) and base.kind == "str"):
+                if not (isinstance(base, ft.ScalarType) and base.kind is ft.ScalarKind.STR):
                     raise SchemaError(f"{name}.{field_name}: a normalizer applies to str fields, not to "
                                       f"{_describe(found.type)}")
             parts.append(KeyPart(field_name, resolved))

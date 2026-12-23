@@ -746,7 +746,7 @@ class TestProblems(Case):
         records, _ = tool.build_records(analysis.rows, tool.Namer(data.rows))
         graph, problems = tool.load_graph(records, tool.Namer(data.rows))
         self.assertIsNone(graph)
-        self.assertEqual(["model", "model"], [p.code for p in problems])      # one for each of the two records of the clash
+        self.assertEqual(["model"], [p.code for p in problems])      # a clash of two records is one violation
 
     def test_a_goal_is_named_by_its_category_path(self):
         b, ids = basic()

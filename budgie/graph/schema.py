@@ -27,10 +27,26 @@ from budgie.graph.nodes import (
     FieldDecl, Node, NodeDecl, UniqueKey, ValueDecl, describe_node, describe_value,
 )
 from budgie.graph.validate import check_record
-from budgie.graph.violations import Violation
+from budgie.graph.violations import ConstraintBroken, IdentityMismatch
 
 #: What a stable name may look like: it ends up in files, so it is plain and lower case.
 STABLE_NAME: Final = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+class IdentityDisagrees(ValueError):
+    """A record has an id, and the identity of its type gives another (``Schema.complete``).
+
+    Parameters
+    ----------
+    message : str
+        The sentence.
+    expected : UUID
+        The id the identity gives.
+    """
+
+    def __init__(self, message: str, expected: UUID) -> None:
+        super().__init__(message)
+        self.expected = expected
 
 
 class Schema:
@@ -426,8 +442,8 @@ class Schema:
 
         Raises
         ------
-        ValueError
-            When the record already has an id that disagrees with the derived one.
+        IdentityDisagrees
+            (a ``ValueError``) When the record already has an id that disagrees with the derived one.
         """
         number_of = self._number_derivers.get(type(record))
         if number_of is None:
@@ -439,18 +455,18 @@ class Schema:
             return record
         derived = Id.from_int(number, type(record))
         if current.assigned:
-            raise ValueError(f"{type(record).__qualname__}: id {current} disagrees with the derived id "
-                             f"{derived}")
+            raise IdentityDisagrees(f"{type(record).__qualname__}: id {current} disagrees with the derived id "
+                                    f"{derived}", derived)
         copier = self._copiers.get(type(record))
         return copier(record, derived) if copier is not None else dataclasses.replace(record, id=derived)
 
-    def check_id(self, record: Node) -> Violation | None:
+    def check_id(self, record: Node) -> IdentityMismatch | None:
         """Check that a record's id is the one it must have.
 
         Returns
         -------
-        Violation | None
-            ``kind="identity"`` when an ``identity=`` type's id is not the derived one (including when it is
+        IdentityMismatch | None
+            A violation when an ``identity=`` type's id is not the derived one (including when it is
             unassigned) or a random-id type has no id; ``None`` when it is right.
         """
         decl = self.decl(type(record))
@@ -458,14 +474,12 @@ class Schema:
             derived = self.derive_id(record)
             if record.id == derived:
                 return None
-            return Violation("identity", type(record), record.id, None, derived,
-                             f"{type(record).__qualname__}: id {record.id} is not the derived id {derived}")
+            return IdentityMismatch(type(record), record.id, derived)
         if record.id.assigned:
             return None
-        return Violation("identity", type(record), record.id, None, None,
-                         f"{type(record).__qualname__}: the record has no id")
+        return IdentityMismatch(type(record), record.id, None)
 
-    def check(self, record: Node) -> tuple[Violation, ...]:
+    def check(self, record: Node) -> tuple[ConstraintBroken, ...]:
         """Check a registered record against its declared constraints (see ``check_record``)."""
         self.decl(type(record))
         return check_record(record)

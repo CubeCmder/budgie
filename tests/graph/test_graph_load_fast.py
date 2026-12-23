@@ -23,7 +23,10 @@ from graph_testmodel import (
 from test_graph_encoding import CODEC, GADGET, OWNER, SCHEMA, RandomRecords, thing
 from test_graph_bulk import both, signature
 
-from budgie.graph import CommitRejected, Graph, Id, Node, Schema, node
+from budgie.graph import (
+    CommitRejected, DataCode, Graph, Id, Node, ReferenceDangling, ReferenceInvalid, ReferenceMissing,
+    ReferenceWrongType, Schema, node,
+)
 from budgie.graph.bulk import build_index, build_maps
 from budgie.graph.encoding import EncodingError, canonical_json, codec_of
 from budgie.graph.identity import compile_number_deriver, derive_id_reference, uuid_text
@@ -164,7 +167,7 @@ def plain_decode(rows):
 
 def described(records, problems):
     return sorted(("ok", type(r).__name__, r.id.int, canonical_json(CODEC.encode_fields(r))) for r in records), sorted(
-        problems, key=lambda p: (p.type_name, p.id, p.field, p.kind, p.message))
+        problems, key=lambda p: (p.type_name, p.id, p.field, p.code.value, p.render()))
 
 
 class TestGeneratedDecoders(TestCase):
@@ -174,7 +177,7 @@ class TestGeneratedDecoders(TestCase):
         self.assertEqual(described(records, problems)[0], sorted(p for p in plain if p[0] == "ok"))
         self.assertEqual(described(records, problems)[1],
                          sorted((p[1] for p in plain if p[0] == "bad"),
-                                key=lambda p: (p.type_name, p.id, p.field, p.kind, p.message)))
+                                key=lambda p: (p.type_name, p.id, p.field, p.code.value, p.render())))
         return records, problems
 
     def test_valid_rows_decode_to_the_same_records_and_never_leave_the_fast_path(self):
@@ -262,7 +265,7 @@ class TestGeneratedDecoders(TestCase):
             broken = re.sub(r'"f":[^,}]+', f'"f":{number}', text, count=1)
             self.assertIn(number, broken)
             _, problems = CODEC.decode_rows([("thing", id, broken)])
-            self.assertEqual([p.kind for p in problems], ["non_finite"])
+            self.assertEqual([p.code for p in problems], [DataCode.NON_FINITE])
             self.assertEqual(problems, [plain_decode([("thing", id, broken)])[0][1]])
 
     def test_a_record_and_the_references_to_it_share_one_id_object(self):
@@ -308,8 +311,8 @@ class TestARecordWithItsOwnPostInit(TestCase):
         codec, good, bad, rows = self.rows()
         records, problems = codec.decode_rows(rows)
         self.assertEqual({r.id for r in records}, {good.id, bad.id})
-        self.assertEqual([p.kind for p in problems], ["rejected"])
-        self.assertIn("low is above high", problems[0].message)
+        self.assertEqual([p.code for p in problems], [DataCode.REJECTED])
+        self.assertIn("low is above high", problems[0].render())
         with self.assertRaises(EncodingError) as slow:
             codec.decode(*rows[2])
         self.assertEqual(problems[0], slow.exception.problem)
@@ -396,7 +399,7 @@ class TestReferencesAreCheckedLikeACommit(TestCase):
         self.assertIsInstance(committed, CommitRejected)
         self.assertIsInstance(loaded, CommitRejected)
         self.assertEqual(signature(loaded.violations), signature(committed.violations))
-        return {v.kind for v in loaded.violations}
+        return {type(v) for v in loaded.violations}
 
     def test_each_wrong_reference_is_reported_as_the_commit_reports_it(self):
         base = [self.person, self.account, self.category]
@@ -407,7 +410,7 @@ class TestReferencesAreCheckedLikeACommit(TestCase):
         none = self.tx(None)  # type: ignore[arg-type]
         enum_in_plain = self.tx(CategoryKind.INCOME)  # type: ignore[arg-type]
         kinds = self.same_violations([*base, dangling, wrong_kind_id, plain_wrong, not_an_id, none, enum_in_plain])
-        self.assertEqual(kinds, {"dangling", "wrong_kind", "bad_reference", "required"})
+        self.assertEqual(kinds, {ReferenceDangling, ReferenceWrongType, ReferenceInvalid, ReferenceMissing})
         for record in (dangling, wrong_kind_id, plain_wrong, not_an_id, none, enum_in_plain):
             self.assertEqual(self.same_violations([*base, record]) != set(), True)
 

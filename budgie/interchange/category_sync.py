@@ -23,7 +23,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional, Union
 
-from budgie.utils.errors import StalePlanError
+from budgie.utils.errors import PlannedWork, StalePlanError
 from budgie.ledger.ids import Id, RuleId
 from budgie.interchange.core import Problem
 from budgie.interchange.formats.json_format import JsonCategoryFormat
@@ -180,7 +180,7 @@ class CategorySync:
             If ``state`` is not the state the plan was made for.
         """
         if state is not self.base:
-            raise StalePlanError("the ledger changed since this update was planned; plan it again")
+            raise StalePlanError(PlannedWork.CATEGORY_UPDATE)
         if self.is_empty:
             return state
         if self.new:

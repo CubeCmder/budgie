@@ -22,6 +22,7 @@ from hypothesis.configuration import set_hypothesis_home_dir
 
 from budgie.graph.datacheck import Data, derived_id
 from budgie.graph.encoding import TAG, canonical_json, decode_scalar
+from budgie.graph.fieldtypes import ScalarKind
 from budgie.graph.manifest import Manifest, scalar_kind
 from budgie.graph.normalizers import NORMALIZERS
 
@@ -57,13 +58,13 @@ def _bounds(constraints: list[dict[str, Any]]) -> tuple[Decimal | None, Decimal 
     return low, high, excluded
 
 
-def scalar_strategy(kind: str, constraints: list[dict[str, Any]]) -> st.SearchStrategy[Any]:
+def scalar_strategy(kind: ScalarKind, constraints: list[dict[str, Any]]) -> st.SearchStrategy[Any]:
     """The data values of one scalar kind that pass the given constraints.
 
     Parameters
     ----------
-    kind : str
-        A scalar kind (``"str"``, ``"int"``, ``"decimal"`` ...).
+    kind : ScalarKind
+        A scalar kind.
     constraints : list[dict[str, Any]]
         The field's constraints in manifest form.
 
@@ -73,29 +74,29 @@ def scalar_strategy(kind: str, constraints: list[dict[str, Any]]) -> st.SearchSt
         A strategy of JSON values (a decimal as its text, a datetime as ISO text).
     """
     low, high, excluded = _bounds(constraints)
-    if kind == "str":
+    if kind is ScalarKind.STR:
         return _NON_BLANK if any(c["name"] == "non_blank" for c in constraints) else _TEXT
-    if kind == "int":
+    if kind is ScalarKind.INT:
         floor = -20 if low is None else int(low) + (1 if excluded else 0)
         ceiling = max(floor, 20) if high is None else int(high)
         return st.integers(floor, ceiling)
-    if kind == "float":
+    if kind is ScalarKind.FLOAT:
         return st.floats(float(low) if low is not None else -1e6, float(high) if high is not None else 1e6,
                          exclude_min=excluded and low is not None, allow_nan=False, allow_infinity=False)
-    if kind == "decimal":
+    if kind is ScalarKind.DECIMAL:
         floor_d = None if low is None else (low + Decimal("0.01") if excluded else low)
         return st.decimals(floor_d if floor_d is not None else Decimal(-1000), high if high is not None else Decimal(1000),
                            allow_nan=False, allow_infinity=False, places=2).map(str)
-    if kind == "bool":
+    if kind is ScalarKind.BOOL:
         return st.booleans()
-    if kind == "none":
+    if kind is ScalarKind.NONE:
         return st.none()
-    if kind == "datetime":
+    if kind is ScalarKind.DATETIME:
         return st.datetimes(datetime(2000, 1, 1), datetime(2030, 1, 1), timezones=st.just(UTC)).map(
             lambda d: d.isoformat())
-    if kind == "date":
+    if kind is ScalarKind.DATE:
         return st.dates().map(lambda d: d.isoformat())
-    if kind == "uuid":
+    if kind is ScalarKind.UUID:
         return st.uuids().map(str)
     raise ValueError(f"unknown scalar kind {kind!r}")
 

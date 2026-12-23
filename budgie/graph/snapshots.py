@@ -29,7 +29,7 @@ from typing import Any
 
 from budgie.graph.encoding import canonical_json
 from budgie.graph.manifest import (
-    Manifest, ManifestChange, build_manifest, diff_manifests, hash_projection, load_manifest, manifest_hash,
+    ChangeKind, Manifest, ManifestChange, build_manifest, diff_manifests, hash_projection, load_manifest, manifest_hash,
     manifest_text,
 )
 from budgie.graph.migrate import Step, step_manifest
@@ -144,7 +144,7 @@ def suggest_operations(old: Manifest, new: Manifest) -> tuple[str, ...]:
         if len(path) == 2 and path[0] in ("nodes", "values", "enums"):
             part, name = path
             call = {"nodes": "type", "values": "value_type", "enums": "enum"}[part]
-            if change.kind == "added":
+            if change.kind is ChangeKind.ADDED:
                 lines.append(f"{what} added: add_{call}({name!r}, ...)")
                 added_types[(part, name)] = change.new
             else:
@@ -153,7 +153,7 @@ def suggest_operations(old: Manifest, new: Manifest) -> tuple[str, ...]:
         elif len(path) == 4 and path[0] in ("nodes", "values") and path[2] == "fields":
             owner, name = path[1], path[3]
             prefix = "" if path[0] == "nodes" else "value_"
-            if change.kind == "added":
+            if change.kind is ChangeKind.ADDED:
                 lines.append(f"{what} added: add_{prefix}field({owner!r}, {name!r}, notation, default)")
                 added_fields[(owner, name)] = change.new
             else:
@@ -170,7 +170,7 @@ def suggest_operations(old: Manifest, new: Manifest) -> tuple[str, ...]:
                              f"convert_{prefix}field({owner!r}, {name!r}, fn, ...)")
         elif len(path) == 4 and path[0] == "enums" and path[2] == "members":
             enum, member = path[1], path[3]
-            if change.kind == "added":
+            if change.kind is ChangeKind.ADDED:
                 lines.append(f"{what} added: add_member({enum!r}, {member!r})")
                 added_members[(enum, member)] = change.new
             else:

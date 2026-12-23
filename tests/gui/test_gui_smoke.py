@@ -721,10 +721,11 @@ class TestAutosaveToggle(GuiCase):
     def test_a_failed_save_leaves_the_project_dirty_and_says_so(self):
         from unittest.mock import patch
         from budgie.project import ProjectError
+        from budgie.project.violations import FileRefused
         failures = []
         self.projects.saveFailed.connect(failures.append)
         from PyQt5.QtWidgets import QMessageBox
-        with patch.object(self.projects._project, "save", side_effect=ProjectError("disk full")),                 patch.object(QMessageBox, "warning") as warned:                # the window would show a box
+        with patch.object(self.projects._project, "save", side_effect=ProjectError([FileRefused("disk full")])),                 patch.object(QMessageBox, "warning") as warned:                # the window would show a box
             self.edit()                                                      # auto-save fails
         # Windows of earlier tests are still connected to the shared manager; count only this window's box.
         self.assertEqual(1, sum(1 for call in warned.call_args_list if call.args[0] is self.window))
@@ -769,7 +770,8 @@ class TestLeavingWithUnsavedChanges(GuiCase):
         from unittest.mock import patch
         from PyQt5.QtWidgets import QMessageBox
         from budgie.project import ProjectError
-        with patch.object(self.projects._project, "save", side_effect=ProjectError("disk full")),                 patch.object(QMessageBox, "warning"):
+        from budgie.project.violations import FileRefused
+        with patch.object(self.projects._project, "save", side_effect=ProjectError([FileRefused("disk full")])),                 patch.object(QMessageBox, "warning"):
             self.assertFalse(self.settle(QMessageBox.Save))
         self.assertTrue(self.projects.is_dirty)
 

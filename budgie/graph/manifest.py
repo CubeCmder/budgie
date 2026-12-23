@@ -44,6 +44,7 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any, Final, cast
 
 from budgie.graph import fieldtypes as ft
@@ -53,9 +54,10 @@ from budgie.graph.encoding import (
 )
 from budgie.graph.nodes import FieldDecl, enum_member_names
 from budgie.graph.schema import Schema
+from budgie.graph.violations import DataCode
 
 __all__ = [
-    "Manifest", "ManifestChange", "ManifestError", "build_manifest", "check_data", "diff_manifests",
+    "ChangeKind", "Manifest", "ManifestChange", "ManifestError", "build_manifest", "check_data", "diff_manifests",
     "hash_projection", "load_manifest", "manifest_hash", "manifest_text", "scalar_kind", "validate_manifest",
 ]
 
@@ -68,24 +70,25 @@ class ManifestError(ValueError):
 
 # ---- building -----------------------------------------------------------------------------------------
 
-_SCALAR_NOTATION: Final[dict[str, Any]] = {
-    "str": "string", "int": "int", "float": "float", "bool": "boolean", "none": "null",
-    "decimal": {"type": "string", "logicalType": "decimal"},
-    "datetime": {"type": "string", "logicalType": "timestamp"},
-    "date": {"type": "string", "logicalType": "date"},
-    "uuid": {"type": "string", "logicalType": "uuid"},
+_SCALAR_NOTATION: Final[dict[ft.ScalarKind, Any]] = {
+    ft.ScalarKind.STR: "string", ft.ScalarKind.INT: "int", ft.ScalarKind.FLOAT: "float",
+    ft.ScalarKind.BOOL: "boolean", ft.ScalarKind.NONE: "null",
+    ft.ScalarKind.DECIMAL: {"type": "string", "logicalType": "decimal"},
+    ft.ScalarKind.DATETIME: {"type": "string", "logicalType": "timestamp"},
+    ft.ScalarKind.DATE: {"type": "string", "logicalType": "date"},
+    ft.ScalarKind.UUID: {"type": "string", "logicalType": "uuid"},
 }
 
 #: The scalar kind of each plain notation (``"string"``) and of each logical type (``"decimal"``).
-_PLAIN_KIND: Final[dict[str, str]] = {n: k for k, n in _SCALAR_NOTATION.items() if isinstance(n, str)}
-_LOGICAL_KIND: Final[dict[str, str]] = {n["logicalType"]: k for k, n in _SCALAR_NOTATION.items()
+_PLAIN_KIND: Final[dict[str, ft.ScalarKind]] = {n: k for k, n in _SCALAR_NOTATION.items() if isinstance(n, str)}
+_LOGICAL_KIND: Final[dict[str, ft.ScalarKind]] = {n["logicalType"]: k for k, n in _SCALAR_NOTATION.items()
                                         if isinstance(n, dict)}
 
 #: The inverse of ``_SCALAR_NOTATION``: the scalar kind of a notation, keyed by the notation's JSON text.
-_NOTATION_KIND: Final[dict[str, str]] = {canonical_json(note): kind for kind, note in _SCALAR_NOTATION.items()}
+_NOTATION_KIND: Final[dict[str, ft.ScalarKind]] = {canonical_json(note): kind for kind, note in _SCALAR_NOTATION.items()}
 
 
-def scalar_kind(note: Any) -> str | None:
+def scalar_kind(note: Any) -> ft.ScalarKind | None:
     """The scalar kind a notation stands for.
 
     Parameters
@@ -95,9 +98,8 @@ def scalar_kind(note: Any) -> str | None:
 
     Returns
     -------
-    str | None
-        ``"str"``, ``"int"``, ``"float"``, ``"bool"``, ``"none"``, ``"decimal"``, ``"datetime"``, ``"date"`` or
-        ``"uuid"``; ``None`` for any other notation (an enum, a reference, a record, a union or a collection).
+    ScalarKind | None
+        The kind; ``None`` for any other notation (an enum, a reference, a record, a union or a collection).
     """
     # The check of a record asks this for every value, so the common shapes skip the JSON text: a plain scalar is
     # a string, a logical one an object with a ``logicalType``.
@@ -480,14 +482,22 @@ def load_manifest(text: str) -> Manifest:
 
 # ---- comparing ----------------------------------------------------------------------------------------
 
+class ChangeKind(Enum):
+    """How two manifests differ at one path. The values are the words ``ManifestChange.describe`` prints."""
+
+    ADDED = "added"
+    REMOVED = "removed"
+    CHANGED = "changed"
+
+
 @dataclass(frozen=True, slots=True)
 class ManifestChange:
     """One difference between two manifests.
 
     Attributes
     ----------
-    kind : str
-        ``"added"`` (only in the new one), ``"removed"`` (only in the old one) or ``"changed"``.
+    kind : ChangeKind
+        ``ADDED`` (only in the new one), ``REMOVED`` (only in the old one) or ``CHANGED``.
     path : tuple[str, ...]
         Where, from the top: ``("nodes", "account", "fields", "name", "optional")``. Fields and enum members
         are named, not numbered, so a reordering is not a difference.
@@ -498,18 +508,23 @@ class ManifestChange:
         a difference in defaults, extra indexes, delete-policy overrides, enum values or the version number.
     """
 
-    kind: str
+    kind: ChangeKind
     path: tuple[str, ...]
     old: Any
     new: Any
     affects_data: bool
 
+    @property
+    def place(self) -> str:
+        """Where the difference is, without the values: ``"nodes.account.fields.name"``."""
+        return ".".join(self.path)
+
     def describe(self) -> str:
         """One line for a person."""
-        where = ".".join(self.path)
-        if self.kind == "changed":
+        where = self.place
+        if self.kind is ChangeKind.CHANGED:
             return f"{where}: {canonical_json(self.old)} -> {canonical_json(self.new)}"
-        return f"{self.kind} {where}: {canonical_json(self.old if self.kind == 'removed' else self.new)}"
+        return f"{self.kind.value} {where}: {canonical_json(self.old if self.kind is ChangeKind.REMOVED else self.new)}"
 
 
 #: Keys whose differences leave the hash alone (see the module docstring).
@@ -542,13 +557,13 @@ def _walk(old: Any, new: Any, path: tuple[str, ...], out: list[ManifestChange]) 
         for key in sorted(old.keys() | new.keys()):
             there = (*path, str(key))
             if key not in new:
-                out.append(ManifestChange("removed", there, old[key], None, _hard(there)))
+                out.append(ManifestChange(ChangeKind.REMOVED, there, old[key], None, _hard(there)))
             elif key not in old:
-                out.append(ManifestChange("added", there, None, new[key], _hard(there)))
+                out.append(ManifestChange(ChangeKind.ADDED, there, None, new[key], _hard(there)))
             else:
                 _walk(old[key], new[key], there, out)
     elif old != new:
-        out.append(ManifestChange("changed", path, old, new, _hard(path)))
+        out.append(ManifestChange(ChangeKind.CHANGED, path, old, new, _hard(path)))
 
 
 def _hard(path: tuple[str, ...]) -> bool:
@@ -594,22 +609,22 @@ class _Checker:
         self.id = id
         self.problems: list[DataProblem] = []
 
-    def add(self, kind: str, path: str, detail: str) -> None:
-        self.problems.append(describe_problem(kind, self.type_name, self.id, path, detail))
+    def add(self, code: DataCode, path: str, detail: str) -> None:
+        self.problems.append(describe_problem(code, self.type_name, self.id, path, detail))
 
     def fields(self, entries: list[dict[str, Any]], data: Any, path: str, tag: str | None) -> None:
         """An object with exactly these fields (and the tag, when given)."""
         if not isinstance(data, dict):
-            self.add("wrong_type", path, f"expected an object, found {type(data).__name__}")
+            self.add(DataCode.WRONG_TYPE, path, f"expected an object, found {type(data).__name__}")
             return
         names = [e["name"] for e in entries]
         keys = set(names) | ({tag} if tag else set())
         missing = [n for n in names if n not in data]
         extra = sorted(str(k) for k in data.keys() - keys)
         for name in missing:
-            self.add("missing_field", join_path(path, name), f"the field {name!r} is missing")
+            self.add(DataCode.MISSING_FIELD, join_path(path, name), f"the field {name!r} is missing")
         for name in extra:
-            self.add("unknown_field", join_path(path, name), f"the data has the unknown key {name!r}")
+            self.add(DataCode.UNKNOWN_FIELD, join_path(path, name), f"the data has the unknown key {name!r}")
         if missing or extra:
             return
         for entry in entries:
@@ -620,7 +635,7 @@ class _Checker:
             return
         self.notation(entry["type"], value, path)
 
-    def scalar(self, found: tuple[str, str] | None, path: str) -> None:
+    def scalar(self, found: tuple[DataCode, str] | None, path: str) -> None:
         if found is not None:
             self.add(found[0], path, found[1])
 
@@ -633,9 +648,9 @@ class _Checker:
         what = note["type"]
         if what == "enum":
             if not isinstance(value, str):
-                self.add("wrong_type", path, f"expected a member name, found {type(value).__name__}")
+                self.add(DataCode.WRONG_TYPE, path, f"expected a member name, found {type(value).__name__}")
             elif value not in _members_of(manifest, note["name"]):
-                self.add("unknown_member", path, f"{value!r} is not a member of {note['name']}")
+                self.add(DataCode.UNKNOWN_MEMBER, path, f"{value!r} is not a member of {note['name']}")
         elif what == "ref":
             self.ref(note, value, path)
         elif what == "record":
@@ -644,7 +659,7 @@ class _Checker:
             self.union(note, value, path)
         else:  # "array" or "set"
             if not isinstance(value, list):
-                self.add("wrong_type", path, f"expected an array, found {type(value).__name__}")
+                self.add(DataCode.WRONG_TYPE, path, f"expected an array, found {type(value).__name__}")
                 return
             before = len(self.problems)
             for position, item in enumerate(value):
@@ -652,38 +667,38 @@ class _Checker:
             if what == "set" and len(self.problems) == before:
                 # The decoder refuses a repeated item once every item is sound; here "the same" means the same text.
                 if len({canonical_json(item) for item in value}) != len(value):
-                    self.add("duplicate_item", path, "a set holds the same item twice")
+                    self.add(DataCode.DUPLICATE_ITEM, path, "a set holds the same item twice")
 
     def ref(self, note: dict[str, Any], value: Any, path: str) -> None:
         if len(note["to"]) + len(note["enums"]) == 1:
             self.scalar(check_uuid_text(value), path)
             return
         if not isinstance(value, dict):
-            self.add("wrong_type", path, "expected an object with kind and id, or enum and member")
+            self.add(DataCode.WRONG_TYPE, path, "expected an object with kind and id, or enum and member")
         elif value.keys() == {"kind", "id"}:
             if not (isinstance(value["kind"], str) and value["kind"] in note["to"]):
-                self.add("unknown_kind", join_path(path, "kind"), f"{value['kind']!r} is not a kind this "
+                self.add(DataCode.UNKNOWN_KIND, join_path(path, "kind"), f"{value['kind']!r} is not a kind this "
                                                                   f"reference may hold")
             else:
                 self.scalar(check_uuid_text(value["id"]), join_path(path, "id"))
         elif value.keys() == {"enum", "member"}:
             if not (isinstance(value["enum"], str) and value["enum"] in note["enums"]):
-                self.add("unknown_kind", join_path(path, "enum"), f"{value['enum']!r} is not an enum this "
+                self.add(DataCode.UNKNOWN_KIND, join_path(path, "enum"), f"{value['enum']!r} is not an enum this "
                                                                   f"reference may hold")
             elif not (isinstance(value["member"], str) and value["member"] in _members_of(self.manifest,
                                                                                          value["enum"])):
-                self.add("unknown_member", join_path(path, "member"),
+                self.add(DataCode.UNKNOWN_MEMBER, join_path(path, "member"),
                          f"{value['member']!r} is not a member of {value['enum']}")
         else:
-            self.add("wrong_type", path, "a union reference has the keys kind and id, or enum and member")
+            self.add(DataCode.WRONG_TYPE, path, "a union reference has the keys kind and id, or enum and member")
 
     def union(self, note: dict[str, Any], value: Any, path: str) -> None:
         if not isinstance(value, dict):
-            self.add("wrong_type", path, f"expected an object with a type tag, found {type(value).__name__}")
+            self.add(DataCode.WRONG_TYPE, path, f"expected an object with a type tag, found {type(value).__name__}")
         elif TAG not in value:
-            self.add("missing_field", join_path(path, TAG), f"the {TAG!r} tag is missing")
+            self.add(DataCode.MISSING_FIELD, join_path(path, TAG), f"the {TAG!r} tag is missing")
         elif not (isinstance(value[TAG], str) and value[TAG] in note["of"]):
-            self.add("unknown_tag", join_path(path, TAG), f"{value[TAG]!r} is not one of {', '.join(note['of'])}")
+            self.add(DataCode.UNKNOWN_TAG, join_path(path, TAG), f"{value[TAG]!r} is not one of {', '.join(note['of'])}")
         else:
             self.fields(self.manifest["values"][value[TAG]]["fields"], value, path, TAG)
 
@@ -719,11 +734,11 @@ def check_data(manifest: Manifest, type_name: str, id: str, data: Any) -> tuple[
     checker = _Checker(manifest, type_name, id)
     node = manifest["nodes"].get(type_name)
     if node is None:
-        checker.add("unknown_type", "", f"{type_name!r} is not a node type of this manifest")
+        checker.add(DataCode.UNKNOWN_TYPE, "", f"{type_name!r} is not a node type of this manifest")
         return tuple(checker.problems)
     found = check_uuid_text(id)
     if found is not None:
-        checker.add("bad_id", "", found[1])
+        checker.add(DataCode.BAD_ID, "", found[1])
         return tuple(checker.problems)
     checker.fields(node["fields"], data, "", None)
     return tuple(checker.problems)

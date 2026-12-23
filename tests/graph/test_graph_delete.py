@@ -9,7 +9,7 @@ from graph_testmodel import (
 )
 from graph_world import make_world
 
-from budgie.graph import CommitRejected, Graph, OnDelete
+from budgie.graph import CommitRejected, DeleteRestricted, Graph, OnDelete, ReferenceCycle
 
 
 def ids(removals):
@@ -129,8 +129,8 @@ class TestRestrict(TestCase):
         with self.assertRaises(CommitRejected) as caught:
             self.graph.commit(delete=[self.shelf])
         (violation,) = caught.exception.violations
-        self.assertEqual((violation.kind, violation.node_type, violation.id, violation.field),
-                         ("restrict", Book, self.book.id, "shelf"))
+        self.assertIsInstance(violation, DeleteRestricted)
+        self.assertEqual((violation.node_type, violation.id, violation.field), (Book, self.book.id, "shelf"))
         self.assertEqual(violation.target, self.shelf.id)
 
     def test_deleting_the_blocker_in_the_same_transaction_lifts_the_block(self):
@@ -150,7 +150,7 @@ class TestRestrict(TestCase):
         plan = self.graph.plan_delete(Shelf, self.shelf.id)
         self.assertFalse(plan.allowed)
         self.assertEqual([(b.node_type, b.id) for b in plan.blocked], [(Book, self.book.id)])
-        self.assertEqual(plan.violations()[0].kind, "restrict")
+        self.assertIsInstance(plan.violations()[0], DeleteRestricted)
 
     def test_a_restrict_override_on_an_optional_field(self):
         # Overrides are covered by the schema tests; here the effect: deleting the target is refused.
@@ -178,7 +178,7 @@ class TestCycleAcrossTwoTypes(TestCase):
         looped = replace(pair, partner=mate.id)
         with self.assertRaises(CommitRejected) as caught:
             Graph.empty(schema).commit(put=[looped, mate])
-        self.assertEqual({v.kind for v in caught.exception.violations}, {"cycle"})
+        self.assertEqual({type(v) for v in caught.exception.violations}, {ReferenceCycle})
         ok, _ = Graph.empty(schema).commit(put=[pair, mate])
         self.assertEqual(ok.count(Mate), 1)
 

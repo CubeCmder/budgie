@@ -121,7 +121,7 @@ class TestTheTable(TestCase):
             "Memberships reference unknown groups", "Memberships reference unknown transactions",
             "Goals reference unknown categories", "Goals reference unknown groups",
             "Rules reference unknown categories",
-        ], [message for _, _, message in DANGLING])
+        ], [what.value for _, _, what in DANGLING])
 
 
 class TestPersonsToAccounts(LinkCase):

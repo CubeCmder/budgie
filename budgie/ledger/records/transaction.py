@@ -7,6 +7,7 @@ from typing import Optional
 from budgie.graph import Node, Ref, node
 from budgie.ledger.ids import TransactionId
 from budgie.ledger.records.account import AccountRecord
+from budgie.ledger.violations import LedgerRefused, TimestampNotAware
 from budgie.utils.timeutil import UTC
 
 _UTC_OFFSET = UTC.utcoffset(None)   # zero: the offset of the one canonical zone
@@ -33,7 +34,7 @@ class TransactionRecord(Node):
         # Naive datetimes are refused rather than guessed at; see ``budgie.utils.timeutil.as_utc`` to make one.
         offset = self.date.utcoffset()    # ``None`` when the datetime has no zone (or a zone that gives no offset)
         if offset is None:
-            raise ValueError(f"a transaction date must be timezone-aware, got {self.date!r}; use budgie.utils.timeutil.as_utc")
+            raise LedgerRefused([TimestampNotAware(self.date)])
         if offset != _UTC_OFFSET:
             # One canonical zone, so equal moments compare equal and `.date()` means the same everywhere.
             object.__setattr__(self, "date", self.date.astimezone(UTC))

@@ -11,6 +11,7 @@ from budgie.graph import (
     ValueUnionType, parse_type,
 )
 from budgie.graph import fieldtypes as ft
+from budgie.graph.fieldtypes import ScalarKind
 
 
 class Color(Enum):
@@ -50,8 +51,9 @@ def parse(hint, **kwargs):
 
 class TestParse(TestCase):
     def test_scalars(self):
-        for hint, kind in ((str, "str"), (int, "int"), (float, "float"), (bool, "bool"), (Decimal, "decimal"),
-                           (datetime, "datetime"), (date, "date"), (UUID, "uuid"), (None, "none")):
+        for hint, kind in ((str, ScalarKind.STR), (int, ScalarKind.INT), (float, ScalarKind.FLOAT),
+                           (bool, ScalarKind.BOOL), (Decimal, ScalarKind.DECIMAL), (datetime, ScalarKind.DATETIME),
+                           (date, ScalarKind.DATE), (UUID, ScalarKind.UUID), (None, ScalarKind.NONE)):
             with self.subTest(kind=kind):
                 self.assertEqual(parse(hint), ScalarType(kind))
 
@@ -74,9 +76,9 @@ class TestParse(TestCase):
 
     def test_optional(self):
         self.assertEqual(parse(Ref[A] | None), OptionalType(RefType((A,), ())))
-        self.assertEqual(parse(str | None), OptionalType(ScalarType("str")))
+        self.assertEqual(parse(str | None), OptionalType(ScalarType(ScalarKind.STR)))
         self.assertEqual(parse(Color | None), OptionalType(EnumType(Color)))
-        self.assertEqual(parse(None | int), OptionalType(ScalarType("int")))
+        self.assertEqual(parse(None | int), OptionalType(ScalarType(ScalarKind.INT)))
 
     def test_enum_and_values(self):
         self.assertEqual(parse(Color), EnumType(Color))
@@ -86,7 +88,7 @@ class TestParse(TestCase):
         self.assertEqual(parse(Pair | None), OptionalType(ValueUnionType((V, W))))
 
     def test_collections(self):
-        self.assertEqual(parse(tuple[str, ...]), TupleType(ScalarType("str")))
+        self.assertEqual(parse(tuple[str, ...]), TupleType(ScalarType(ScalarKind.STR)))
         self.assertEqual(parse(tuple[Ref[A], ...]), TupleType(RefType((A,), ())))
         self.assertEqual(parse(frozenset[Ref[A]]), FrozenSetType(RefType((A,), ())))
         self.assertEqual(parse(tuple[Pair, ...]), TupleType(ValueUnionType((V, W))))
@@ -100,8 +102,8 @@ class TestParse(TestCase):
         self.assertTrue(ft.contains_ref(tree))
         self.assertEqual(ft.values_in(parse(tuple[Pair, ...])), (V, W))
         self.assertFalse(ft.contains_ref(parse(tuple[str, ...])))
-        self.assertEqual(ft.unwrap_optional(parse(int | None)), (ScalarType("int"), True))
-        self.assertEqual(ft.unwrap_optional(parse(int)), (ScalarType("int"), False))
+        self.assertEqual(ft.unwrap_optional(parse(int | None)), (ScalarType(ScalarKind.INT), True))
+        self.assertEqual(ft.unwrap_optional(parse(int)), (ScalarType(ScalarKind.INT), False))
 
 
 class TestRefusals(TestCase):
@@ -143,7 +145,7 @@ class TestRefusals(TestCase):
     def test_a_reference_is_refused_inside_a_value_type(self):
         self.refused(Ref[A], "holds no references", allow_refs=False)
         self.refused(tuple[Ref[A], ...], "holds no references", allow_refs=False)
-        self.assertEqual(parse(tuple[str, ...], allow_refs=False), TupleType(ScalarType("str")))
+        self.assertEqual(parse(tuple[str, ...], allow_refs=False), TupleType(ScalarType(ScalarKind.STR)))
 
     def test_ref_needs_a_class(self):
         self.refused(Ref["A"], "node class")

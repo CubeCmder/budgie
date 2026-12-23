@@ -34,15 +34,22 @@ from budgie.graph.normalizers import NORMALIZERS, Norm, Normalize, Normalizer, g
 from budgie.graph.refs import OnDelete, Ref, ref
 from budgie.graph.schema import Schema
 from budgie.graph.validate import check_record
-from budgie.graph.violations import Violation
+from budgie.graph.violations import (
+    ConflictingWrites, ConstraintBroken, DataCode, DeleteRestricted, DuplicateKey, IdentityMismatch, IdReused,
+    KernelViolation, ReferenceCycle, ReferenceDangling, ReferenceInvalid, ReferenceMissing, ReferenceWrongType,
+    RuleBroken, TypeUnknown, Violation, ViolationCode, WriteConflict,
+)
 
 __all__ = [
-    "Blocker", "CacheInfo", "Change", "ClassConstraint", "CommitRejected", "Constraint", "DeletePlan",
-    "Delta", "Derived", "Edge", "EdgeHandle", "EdgeRef", "EnumType", "FieldConstraint", "FieldDecl",
-    "FieldType", "FrozenSetType", "Graph", "Id", "Index", "KeyPart", "NORMALIZERS", "Node", "NodeDecl",
-    "Norm", "Normalize", "Normalizer", "OnDelete", "OptionalType", "Ref", "RefType", "Removal", "ScalarType",
-    "Schema", "SchemaError", "TupleType", "Tx", "TypeDelta", "UniqueKey", "Unlink", "ValueDecl", "ValueType",
-    "ValueUnionType", "Violation", "check_record", "constraints", "derive_edges", "derived",
+    "Blocker", "CacheInfo", "Change", "ClassConstraint", "CommitRejected", "ConflictingWrites",
+    "ConstraintBroken", "Constraint", "DataCode", "DeletePlan", "DeleteRestricted", "Delta", "Derived",
+    "DuplicateKey", "Edge", "EdgeHandle", "EdgeRef", "EnumType", "FieldConstraint", "FieldDecl",
+    "FieldType", "FrozenSetType", "Graph", "Id", "IdentityMismatch", "IdReused", "Index", "KernelViolation",
+    "KeyPart", "NORMALIZERS", "Node", "NodeDecl",
+    "Norm", "Normalize", "Normalizer", "OnDelete", "OptionalType", "Ref", "ReferenceCycle", "ReferenceDangling",
+    "ReferenceInvalid", "ReferenceMissing", "ReferenceWrongType", "RefType", "Removal", "RuleBroken",
+    "ScalarType", "Schema", "SchemaError", "TupleType", "Tx", "TypeDelta", "TypeUnknown", "UniqueKey", "Unlink",
+    "ValueDecl", "ValueType", "ValueUnionType", "Violation", "ViolationCode", "WriteConflict", "check_record", "constraints", "derive_edges", "derived",
     "describe_node", "describe_value", "diff", "edge", "exactly_one_of", "field", "get_normalizer",
     "in_range", "node", "non_blank", "non_negative", "norm", "ordered_before", "parse_type", "positive",
     "ref",

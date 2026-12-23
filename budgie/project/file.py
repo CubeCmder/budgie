@@ -22,10 +22,16 @@ from pathlib import Path
 from typing import Optional
 
 from budgie.graph.container import (
-    Container, ContainerError, ManifestMismatch, NotAProject, Owner, SaveResult, check_header, connect,
+    Container, ContainerError, ManifestMismatch, NotAProject, Owner, RevisionConflict, SaveResult, VersionChanged,
+    VersionTooNew, VersionTooOld, check_header, connect,
 )
 from budgie.ledger.schema import BUDGIE
 from budgie.ledger.state import LedgerState
+from budgie.project.violations import (
+    CannotBeRead, ChangedOutside, DraftFromAnotherBuild, FileRefused, InterfaceDataFailed, InterfaceTablesTooNew,
+    NotAProjectFile, OldFormat, UnsupportedVersion,
+)
+from budgie.utils.errors import Refused
 from budgie.project.format import (
     APPLICATION_ID, LEGACY_APPLICATION_ID, SPEC, STORES, UI_OWNER, UI_TABLES, UI_VERSION,
 )
@@ -33,8 +39,11 @@ from budgie.project.format import (
 __all__ = ["ProjectError", "ProjectFile", "ProjectInfo", "SaveResult"]
 
 
-class ProjectError(Exception):
-    """A project file cannot be opened, saved or copied. The message says why and what is safe."""
+class ProjectError(Refused):
+    """A project file cannot be opened, saved or copied. The message says why and what is safe.
+
+    The violations (``budgie.project.violations``) say which of these it is.
+    """
 
 
 @dataclass(frozen=True)
@@ -91,24 +100,24 @@ def _check_application(path: Path) -> None:
         with connect(path) as connection:
             application = int(connection.execute("PRAGMA application_id").fetchone()[0])
     except NotAProject as error:
-        raise ProjectError(str(error)) from error
+        raise ProjectError([NotAProjectFile(path, str(error))]) from error
     except sqlite3.DatabaseError as error:
-        raise ProjectError(f"{path} is not a readable project file: {error}") from error
+        raise ProjectError([NotAProjectFile(path, f"{path} is not a readable project file: {error}")]) from error
     if application == LEGACY_APPLICATION_ID:
-        raise ProjectError(
-            f"{path} is a project file in the old format (made before the graph kernel). It was not opened and is left as it "
-            f"is; convert it to the new format with tools/convert_legacy_project.py")
+        raise ProjectError([OldFormat(path)])
     if application != APPLICATION_ID:
-        raise ProjectError(f"{path} is not a Budgie project file")
+        raise ProjectError([NotAProjectFile(path)])
 
 
-def _refusal(error: ContainerError) -> ProjectError:
+def _refusal(error: ContainerError, path: Path) -> ProjectError:
     """The ``ProjectError`` for a failure of the container.
 
     Parameters
     ----------
     error : ContainerError
         What the container raised.
+    path : Path
+        The file it was used on.
 
     Returns
     -------
@@ -117,14 +126,14 @@ def _refusal(error: ContainerError) -> ProjectError:
         do first and names, briefly, what differs.
     """
     if isinstance(error, ManifestMismatch):
-        names = [change.split(":", 1)[0] for change in error.changes]    # "added enums.x: {long json}" -> "added enums.x"
-        shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
-        return ProjectError(
-            f"{str(error).split(' says it is version', 1)[0]} was written by another build of the draft file format, whose data "
-            f"has another shape than this program's. Drafts are not kept compatible between builds, so it was not opened: "
-            f"convert the original project again with tools/convert_legacy_project.py"
-            + (f" (what differs: {shown})" if shown else ""))
-    return ProjectError(str(error))
+        return ProjectError([DraftFromAnotherBuild(path, tuple(change.place for change in error.changes))])
+    if isinstance(error, NotAProject):
+        return ProjectError([NotAProjectFile(path, str(error))])
+    if isinstance(error, VersionTooNew | VersionTooOld):
+        return ProjectError([UnsupportedVersion(str(error))])
+    if isinstance(error, RevisionConflict | VersionChanged):
+        return ProjectError([ChangedOutside(str(error))])
+    return ProjectError([FileRefused(str(error))])
 
 
 class ProjectFile:
@@ -202,7 +211,7 @@ class ProjectFile:
         try:
             container = Container.create(path, SPEC, content.graph, overwrite=overwrite)
         except ContainerError as error:
-            raise _refusal(error) from error
+            raise _refusal(error, Path(path)) from error
         return cls(container, content)
 
     @classmethod
@@ -231,9 +240,9 @@ class ProjectFile:
         try:
             container, graph = Container.open(source, SPEC)
         except ContainerError as error:
-            raise _refusal(error) from error
+            raise _refusal(error, source) from error
         except sqlite3.DatabaseError as error:       # a page that cannot be read: the file is damaged
-            raise ProjectError(f"{source} cannot be read: {error}") from error
+            raise ProjectError([CannotBeRead(source, str(error))]) from error
         state = LedgerState(graph)
         return cls(container, state), state
 
@@ -265,9 +274,9 @@ class ProjectFile:
             with connect(source) as connection:
                 found = dict(connection.execute("SELECT type, COUNT(*) FROM nodes GROUP BY type").fetchall())
         except ContainerError as error:
-            raise _refusal(error) from error
+            raise _refusal(error, source) from error
         except sqlite3.DatabaseError as error:
-            raise ProjectError(f"{source} cannot be read: {error}") from error
+            raise ProjectError([CannotBeRead(source, str(error))]) from error
         counts = {store: int(found.get(BUDGIE.name_of(kind), 0)) for kind, store in STORES.items()}
         return ProjectInfo(source, header.version, header.revision, counts, header.created_at, header.saved_at)
 
@@ -298,7 +307,7 @@ class ProjectFile:
         try:
             result = self._container.save(state.graph)
         except ContainerError as error:
-            raise _refusal(error) from error
+            raise _refusal(error, self.path) from error
         self._saved = state
         return result
 
@@ -331,7 +340,7 @@ class ProjectFile:
         try:
             made = self._container.save_as(path, state.graph, overwrite=overwrite)
         except ContainerError as error:
-            raise _refusal(error) from error
+            raise _refusal(error, self.path) from error
         return ProjectFile(made.container, state)
 
     # --- the interface's data (not part of the ledger: no undo, no revision) ---
@@ -351,12 +360,11 @@ class ProjectFile:
             try:
                 stored = self._container.owner(UI_OWNER).version()
             except (ContainerError, sqlite3.DatabaseError) as error:
-                raise ProjectError(f"could not use {self.path}: {error}") from error
+                raise ProjectError([InterfaceDataFailed(self.path, str(error))]) from error
             if stored is None:
                 return False
             if stored > UI_VERSION:
-                raise ProjectError(f"the {UI_OWNER!r} tables in {self.path} are version {stored}; this program reads up to "
-                                   f"version {UI_VERSION}")
+                raise ProjectError([InterfaceTablesTooNew(UI_OWNER, self.path, stored, UI_VERSION)])
             self._ui_found = True       # tables are never taken away again, so one look is enough
         return True
 
@@ -378,7 +386,7 @@ class ProjectFile:
             try:
                 owner.ensure_tables(UI_VERSION, UI_TABLES)   # a version below UI_VERSION would be migrated here
             except ContainerError as error:
-                raise ProjectError(str(error)) from error
+                raise _refusal(error, self.path) from error
             self._ui_ready = True
         return owner
 
@@ -392,14 +400,14 @@ class ProjectFile:
         try:
             return self._container.owner(UI_OWNER).query(sql, parameters)
         except ContainerError as error:
-            raise ProjectError(f"could not use {self.path}: {error}") from error
+            raise ProjectError([InterfaceDataFailed(self.path, str(error))]) from error
 
     def _write(self, sql: str, *parameters: object) -> int:
         """Run one statement on the tables of ``ui`` in a transaction; returns the rows it changed."""
         try:
             return self._ui().execute(sql, parameters)
         except ContainerError as error:
-            raise ProjectError(f"could not use {self.path}: {error}") from error
+            raise ProjectError([InterfaceDataFailed(self.path, str(error))]) from error
 
     def saved_filters(self) -> dict[str, str]:
         """The filters the user named.
@@ -429,7 +437,7 @@ class ProjectFile:
                 if tx.execute(f"UPDATE {table} SET body = ? WHERE name = ?", (body, name)) < 1:
                     tx.execute(f"INSERT INTO {table} (name, body) VALUES (?, ?)", (name, body))
         except ContainerError as error:
-            raise ProjectError(f"could not use {self.path}: {error}") from error
+            raise ProjectError([InterfaceDataFailed(self.path, str(error))]) from error
 
     def delete_filter(self, name: str) -> None:
         """Forget a named filter (nothing happens when there is none with that name)."""

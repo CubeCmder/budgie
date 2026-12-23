@@ -36,6 +36,7 @@ from budgie.ledger.records.rules import RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
 from budgie.project import ProjectError, ProjectFile
+from budgie.project.violations import WouldOverwriteOpenProject
 
 
 @dataclass(frozen=True)
@@ -254,7 +255,7 @@ def export_project(state: LedgerState, selection: ExportSelection, sink: Path | 
     """
     target = Path(sink)
     if any(_same_file(target, Path(other)) for other in protect):
-        raise ProjectError(f"{target} is the project that is open; export to another file")
+        raise ProjectError([WouldOverwriteOpenProject(target)])
     extraction = extract(state, selection)
     ProjectFile.create(target, extraction.state, overwrite=overwrite)
     return ExportedProject(target, extraction.counts, extraction.notes)

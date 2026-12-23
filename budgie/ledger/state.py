@@ -2,7 +2,7 @@
 
 The records live in a ``budgie.graph.Graph`` bound to ``budgie.ledger.schema.BUDGIE``; the state gives the rest of the
 application the shape it has always had: the stores as attributes, one ``with_*`` / ``without_*`` method for each change
-(each is one kernel commit, so every integrity check of the schema runs and a refused change raises ``ValueError``
+(each is one kernel commit, so every integrity check of the schema runs and a refused change raises ``LedgerRefused``, a ``ValueError``,
 with the state untouched), the reverse ``index`` and the ``ledger`` node API. Callers that want the kernel itself read
 ``state.graph``.
 
@@ -11,7 +11,7 @@ Invariants that callers rely on:
 * a change that alters nothing returns the **same state** (``is``), and a store that a change did not touch is the
   **same ``Map`` object** in the new state, so ``before.persons is after.persons`` says "nobody touched persons";
 * states compare and hash by **identity**: "is it saved?" is ``state is saved_state``;
-* a refused change raises ``ValueError`` and ``self`` is as it was.
+* a refused change raises ``LedgerRefused`` (a ``ValueError``) and ``self`` is as it was.
 """
 from __future__ import annotations
 
@@ -142,8 +142,8 @@ class LedgerState:
 
         Raises
         ------
-        ValueError
-            With the same sentences as the ``with_*`` methods, if the records contradict each other.
+        LedgerRefused
+            (a ``ValueError``) With the same sentences as the ``with_*`` methods, if the records contradict each other.
         """
         records = list(records)
         try:
@@ -233,8 +233,8 @@ class LedgerState:
 
         Raises
         ------
-        ValueError
-            When the kernel refuses the commit (see ``budgie.ledger.refusals``).
+        LedgerRefused
+            (a ``ValueError``) When the kernel refuses the commit (see ``budgie.ledger.refusals``).
         """
         put = list(put)
         try:

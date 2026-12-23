@@ -13,7 +13,9 @@ from budgie.ledger.graph.account_node import AccountNode
 from budgie.ledger.graph.transaction_node import TransactionNode
 from budgie.ledger.graph.category_node import CategoryNode, _add_category
 from budgie.ledger.records.account import AccountRecord, AccountType
-from budgie.ledger.records.categories import CategoryRecord, CategoryLevel, canonical_kind, refuse_root_name
+from budgie.ledger.records.categories import CategoryRecord, CategoryLevel, canonical_kind
+from budgie.ledger.schema import ROOT_KINDS
+from budgie.ledger.violations import CategoryNameTaken, LedgerRefused, RootNotAKind
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
@@ -251,8 +253,8 @@ class CategoryCollection(NodeCollection[CategoryId, CategoryRecord, CategoryNode
 
         Raises
         ------
-        ValueError
-            Immediately, if a level-One name is not one of the four kinds, or the ledger already has a level-One
+        LedgerRefused
+            (a ``ValueError``) Immediately, if a level-One name is not one of the four kinds, or the ledger already has a level-One
             category of that kind. A clash of a name below a parent (the same name, ignoring case and the spaces
             around it, among its children) is refused when the change runs, in the ledger's words
             (``budgie.ledger.refusals``), and the state is left as it was.
@@ -261,9 +263,10 @@ class CategoryCollection(NodeCollection[CategoryId, CategoryRecord, CategoryNode
             level = CategoryLevel.One
             kind = canonical_kind(name)
             if kind is None:
-                raise ValueError(refuse_root_name(name))
-            if any(root.name == kind for root in self.roots):
-                raise ValueError(f"There is already a level-One category called {kind!r}")
+                raise LedgerRefused([RootNotAKind(CategoryRecord, Id.new(CategoryRecord), name, ROOT_KINDS)])
+            taken = next((root for root in self.roots if root.name == kind), None)
+            if taken is not None:
+                raise LedgerRefused([CategoryNameTaken(None, kind, kind, False, (taken.id,))])
             name = kind
         else:
             level = CategoryLevel(self[parent_id].level + 1)

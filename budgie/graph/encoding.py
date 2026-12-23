@@ -33,7 +33,7 @@ union of value types    the same object plus ``"type": <stable name>`` (a union 
 Decoding is strict. A missing field, an unknown key, a value of the wrong type, a non-finite number, a naive
 datetime, an unknown tag, member or kind: each raises ``EncodingError`` that names the type, the id and the
 field path. Nothing is dropped silently. A value the class itself refuses (its ``__post_init__`` raises) is
-reported the same way (``kind="rejected"``). Duplicate keys in a JSON object are not detected (the last wins,
+reported the same way (``DataCode.REJECTED``). Duplicate keys in a JSON object are not detected (the last wins,
 as in ``json``); the container writes canonical text, so only a hand-edited file has them.
 
 The record-free check of data against a manifest is ``manifest.check_data``; the tests prove that it and this
@@ -58,6 +58,8 @@ from uuid import UUID
 from budgie.graph import fieldtypes as ft
 from budgie.graph.errors import SchemaError
 from budgie.graph.ids import Id, id_from_int
+from budgie.graph.fieldtypes import ScalarKind
+from budgie.graph.violations import DataCode
 from budgie.graph.nodes import Node, enum_member_names
 from budgie.graph.schema import Schema
 
@@ -145,11 +147,8 @@ class DataProblem:
 
     Attributes
     ----------
-    kind : str
-        ``"unknown_type"``, ``"bad_id"``, ``"not_an_object"``, ``"missing_field"``, ``"unknown_field"``,
-        ``"wrong_type"``, ``"bad_value"`` (right type, not an allowed value: a malformed UUID, date or decimal),
-        ``"non_finite"``, ``"naive_datetime"``, ``"unknown_kind"``, ``"unknown_member"``, ``"unknown_tag"``,
-        ``"duplicate_item"`` or ``"rejected"`` (the class's own checks refused the values).
+    code : DataCode
+        Why the data is refused.
     type_name : str
         The stable name of the node type (``"?"`` when it is not known).
     id : str
@@ -157,24 +156,29 @@ class DataProblem:
     field : str
         The path of the field inside the record (``"amount"``, ``"spec.parts[0].pattern"``); empty when the
         problem concerns the record as a whole.
-    message : str
-        A sentence for a person, starting with the type, id and field.
+    detail : str
+        What is wrong, as a phrase that goes after the type, id and field.
     """
 
-    kind: str
+    code: DataCode
     type_name: str
     id: str
     field: str
-    message: str
+    detail: str
+
+    def render(self) -> str:
+        """One sentence, made from the problem's own fields: the type, id and field, then what is wrong."""
+        where = f"{self.type_name} {self.id}" if self.id else self.type_name
+        return f"{where}{'.' + self.field if self.field else ''}: {self.detail}"
 
     def __str__(self) -> str:
-        return self.message
+        return self.render()
 
 
-def describe_problem(kind: str, type_name: str, id: str, field: str, detail: str) -> DataProblem:
+def describe_problem(code: DataCode, type_name: str, id: str, field: str, detail: str) -> DataProblem:
     """Build a ``DataProblem`` whose message names the type, id and field in front of the detail."""
     where = f"{type_name} {id}" if id else type_name
-    return DataProblem(kind, type_name, id, field, f"{where}{'.' + field if field else ''}: {detail}")
+    return DataProblem(code, type_name, id, field, detail)
 
 
 class EncodingError(ValueError):
@@ -192,16 +196,16 @@ class EncodingError(ValueError):
     """
 
     def __init__(self, problem: DataProblem) -> None:
-        super().__init__(problem.message)
+        super().__init__(problem.render())
         self.problem = problem
 
 
 class _Bad(Exception):
     """Internal: a problem found inside one value; the path grows as it travels up to the record."""
 
-    def __init__(self, kind: str, message: str, path: str = "") -> None:
+    def __init__(self, code: DataCode, message: str, path: str = "") -> None:
         super().__init__(message)
-        self.kind = kind
+        self.code = code
         self.detail = message
         self.path = path
 
@@ -222,7 +226,7 @@ def _show(value: Any) -> str:
 
 
 def _wrong(expected: str, value: Any) -> _Bad:
-    return _Bad("wrong_type", f"expected {expected}, found {type(value).__name__} {_show(value)}")
+    return _Bad(DataCode.WRONG_TYPE, f"expected {expected}, found {type(value).__name__} {_show(value)}")
 
 
 def parse_uuid_text(text: Any) -> int:
@@ -246,7 +250,7 @@ def parse_uuid_text(text: Any) -> int:
     if not isinstance(text, str):
         raise _wrong("a UUID string", text)
     if _UUID_TEXT.fullmatch(text) is None:
-        raise _Bad("bad_value", f"{_show(text)} is not a canonical UUID (lower case, hyphenated)")
+        raise _Bad(DataCode.BAD_VALUE, f"{_show(text)} is not a canonical UUID (lower case, hyphenated)")
     return int(text.replace("-", ""), 16)
 
 
@@ -295,9 +299,9 @@ def _float(v: Any, expected: str) -> float:
     try:
         number = float(v)
     except OverflowError:
-        raise _Bad("non_finite", f"{_show(v)} is too large for a float") from None
+        raise _Bad(DataCode.NON_FINITE, f"{_show(v)} is too large for a float") from None
     if not math.isfinite(number):
-        raise _Bad("non_finite", f"{v} is not a finite number")
+        raise _Bad(DataCode.NON_FINITE, f"{v} is not a finite number")
     return number
 
 
@@ -325,7 +329,7 @@ def _enc_decimal(v: Any, k: KindOf | None) -> Any:
     if not isinstance(v, Decimal):
         raise _wrong("Decimal", v)
     if not v.is_finite():
-        raise _Bad("non_finite", f"{v} is not a finite Decimal")
+        raise _Bad(DataCode.NON_FINITE, f"{v} is not a finite Decimal")
     return str(v)  # exactly as stored: Decimal("1.00") stays "1.00"
 
 
@@ -334,8 +338,8 @@ def _dec_decimal(v: Any) -> Any:
         raise _wrong("a decimal string", v)
     if _DECIMAL_TEXT.fullmatch(v) is None:
         if _NON_FINITE.fullmatch(v):
-            raise _Bad("non_finite", f"{_show(v)} is not a finite decimal")
-        raise _Bad("bad_value", f"{_show(v)} is not a decimal number")
+            raise _Bad(DataCode.NON_FINITE, f"{_show(v)} is not a finite decimal")
+        raise _Bad(DataCode.BAD_VALUE, f"{_show(v)} is not a decimal number")
     return Decimal(v)
 
 
@@ -343,7 +347,7 @@ def _enc_datetime(v: Any, k: KindOf | None) -> Any:
     if not isinstance(v, datetime):
         raise _wrong("datetime", v)
     if v.tzinfo is None or v.utcoffset() is None:
-        raise _Bad("naive_datetime", f"{v.isoformat()} has no time zone; datetimes must be aware")
+        raise _Bad(DataCode.NAIVE_DATETIME, f"{v.isoformat()} has no time zone; datetimes must be aware")
     return v.astimezone(UTC).isoformat()
 
 
@@ -353,9 +357,9 @@ def _dec_datetime(v: Any) -> Any:
     try:
         made = datetime.fromisoformat(v)
     except ValueError:
-        raise _Bad("bad_value", f"{_show(v)} is not an ISO 8601 datetime") from None
+        raise _Bad(DataCode.BAD_VALUE, f"{_show(v)} is not an ISO 8601 datetime") from None
     if made.tzinfo is None or made.utcoffset() is None:
-        raise _Bad("naive_datetime", f"{_show(v)} has no time zone; datetimes must be aware")
+        raise _Bad(DataCode.NAIVE_DATETIME, f"{_show(v)} has no time zone; datetimes must be aware")
     return made if made.tzinfo is UTC else made.astimezone(UTC)
 
 
@@ -371,9 +375,9 @@ def _dec_date(v: Any) -> Any:
     try:
         made = date.fromisoformat(v)
     except ValueError:
-        raise _Bad("bad_value", f"{_show(v)} is not an ISO 8601 date") from None
+        raise _Bad(DataCode.BAD_VALUE, f"{_show(v)} is not an ISO 8601 date") from None
     if made.isoformat() != v:
-        raise _Bad("bad_value", f"{_show(v)} is not written as YYYY-MM-DD")
+        raise _Bad(DataCode.BAD_VALUE, f"{_show(v)} is not written as YYYY-MM-DD")
     return made
 
 
@@ -430,46 +434,47 @@ def _quick_datetime(v: Any) -> datetime:
 
 #: Decoders of the plain case, used by the generated row decoders; each raises when the value is anything else,
 #: and the strict decoder then judges it.
-_FAST_SCALARS: Final[dict[str, Callable[[Any], Any]]] = {
-    "float": _quick_float, "decimal": _quick_decimal, "datetime": _quick_datetime,
+_FAST_SCALARS: Final[dict[ScalarKind, Callable[[Any], Any]]] = {
+    ScalarKind.FLOAT: _quick_float, ScalarKind.DECIMAL: _quick_decimal, ScalarKind.DATETIME: _quick_datetime,
 }
 
-_SCALARS: Final[dict[str, tuple[_Enc, _Dec]]] = {
-    "str": (_enc_str, _dec_str), "int": (_enc_int, _dec_int), "float": (_enc_float, _dec_float),
-    "bool": (_enc_bool, _dec_bool), "none": (_enc_none, _dec_none), "decimal": (_enc_decimal, _dec_decimal),
-    "datetime": (_enc_datetime, _dec_datetime), "date": (_enc_date, _dec_date), "uuid": (_enc_uuid, _dec_uuid),
+_SCALARS: Final[dict[ScalarKind, tuple[_Enc, _Dec]]] = {
+    ScalarKind.STR: (_enc_str, _dec_str), ScalarKind.INT: (_enc_int, _dec_int),
+    ScalarKind.FLOAT: (_enc_float, _dec_float), ScalarKind.BOOL: (_enc_bool, _dec_bool),
+    ScalarKind.NONE: (_enc_none, _dec_none), ScalarKind.DECIMAL: (_enc_decimal, _dec_decimal),
+    ScalarKind.DATETIME: (_enc_datetime, _dec_datetime), ScalarKind.DATE: (_enc_date, _dec_date),
+    ScalarKind.UUID: (_enc_uuid, _dec_uuid),
 }
 
 
-def check_scalar(kind: str, value: Any) -> tuple[str, str] | None:
+def check_scalar(kind: ScalarKind, value: Any) -> tuple[DataCode, str] | None:
     """Check a data value against a scalar kind, with the same rules and messages as the decoder.
 
     Parameters
     ----------
-    kind : str
-        A scalar kind of ``fieldtypes.ScalarType``: ``"str"``, ``"int"``, ``"float"``, ``"bool"``, ``"none"``,
-        ``"decimal"``, ``"datetime"``, ``"date"`` or ``"uuid"``.
+    kind : ScalarKind
+        A scalar kind of ``fieldtypes.ScalarType``.
     value : Any
         The data value (a JSON value).
 
     Returns
     -------
-    tuple[str, str] | None
-        ``None`` when the value is valid; otherwise ``(problem kind, detail)`` (see ``DataProblem.kind``).
+    tuple[DataCode, str] | None
+        ``None`` when the value is valid; otherwise ``(problem code, detail)`` (see ``DataProblem.code``).
     """
     try:
         _SCALARS[kind][1](value)
     except _Bad as bad:
-        return bad.kind, bad.detail
+        return bad.code, bad.detail
     return None
 
 
-def decode_scalar(kind: str, value: Any) -> Any:
+def decode_scalar(kind: ScalarKind, value: Any) -> Any:
     """The Python value of a data value of a scalar kind (the migration engine runs constraints on it).
 
     Parameters
     ----------
-    kind : str
+    kind : ScalarKind
         A scalar kind of ``fieldtypes.ScalarType``.
     value : Any
         The data value (a JSON value).
@@ -491,12 +496,12 @@ def decode_scalar(kind: str, value: Any) -> Any:
         raise ValueError(bad.detail) from None
 
 
-def check_uuid_text(value: Any) -> tuple[str, str] | None:
+def check_uuid_text(value: Any) -> tuple[DataCode, str] | None:
     """Check that a data value is a canonical UUID string; same result shape as ``check_scalar``."""
     try:
         parse_uuid_text(value)
     except _Bad as bad:
-        return bad.kind, bad.detail
+        return bad.code, bad.detail
     return None
 
 
@@ -650,7 +655,7 @@ class Codec:
                 raise _wrong("a member name", v)
             found = members.get(v)
             if found is None:
-                raise _Bad("unknown_member", f"{_show(v)} is not a member of {label}")
+                raise _Bad(DataCode.UNKNOWN_MEMBER, f"{_show(v)} is not a member of {label}")
             return found
 
         return enc, dec
@@ -687,11 +692,11 @@ class Codec:
                 raise _wrong("an id or an enum member", v)
             kind = v.kind if isinstance(v, Id) else (k(v) if k is not None else None)
             if kind is None:
-                raise _Bad("wrong_type", f"{v} does not say what it refers to (a plain UUID in a union "
+                raise _Bad(DataCode.WRONG_TYPE, f"{v} does not say what it refers to (a plain UUID in a union "
                                          f"reference needs the graph to find its kind)")
             name = allowed.get(kind)
             if name is None:
-                raise _Bad("unknown_kind", f"{v} refers to a {getattr(kind, '__qualname__', kind)}, which this "
+                raise _Bad(DataCode.UNKNOWN_KIND, f"{v} refers to a {getattr(kind, '__qualname__', kind)}, which this "
                                            f"field cannot hold")
             return {"kind": name, "id": str(v)}
 
@@ -701,7 +706,7 @@ class Codec:
             if v.keys() == {"kind", "id"}:
                 found = kinds.get(v["kind"]) if isinstance(v["kind"], str) else None
                 if found is None:
-                    raise _Bad("unknown_kind", f"{_show(v['kind'])} is not a kind this reference may hold",
+                    raise _Bad(DataCode.UNKNOWN_KIND, f"{_show(v['kind'])} is not a kind this reference may hold",
                                "kind")
                 try:
                     return self._make_id(found, v["id"], memos[found])
@@ -711,14 +716,14 @@ class Codec:
             if v.keys() == {"enum", "member"}:
                 table = enums.get(v["enum"]) if isinstance(v["enum"], str) else None
                 if table is None:
-                    raise _Bad("unknown_kind", f"{_show(v['enum'])} is not an enum this reference may hold",
+                    raise _Bad(DataCode.UNKNOWN_KIND, f"{_show(v['enum'])} is not an enum this reference may hold",
                                "enum")
                 member = table.get(v["member"]) if isinstance(v["member"], str) else None
                 if member is None:
-                    raise _Bad("unknown_member", f"{_show(v['member'])} is not a member of {v['enum']}",
+                    raise _Bad(DataCode.UNKNOWN_MEMBER, f"{_show(v['member'])} is not a member of {v['enum']}",
                                "member")
                 return member
-            raise _Bad("wrong_type", f"a union reference has the keys kind and id, or enum and member, not "
+            raise _Bad(DataCode.WRONG_TYPE, f"a union reference has the keys kind and id, or enum and member, not "
                                      f"{sorted(map(str, v))}")
 
         return enc, dec
@@ -751,11 +756,11 @@ class Codec:
             if not isinstance(v, dict):
                 raise _wrong("an object with a type tag", v)
             if TAG not in v:
-                raise _Bad("missing_field", f"the {TAG!r} tag is missing", TAG)
+                raise _Bad(DataCode.MISSING_FIELD, f"the {TAG!r} tag is missing", TAG)
             tag = v[TAG]
             cls = by_name.get(tag) if isinstance(tag, str) else None
             if cls is None:
-                raise _Bad("unknown_tag", f"{_show(tag)} is not one of {', '.join(sorted(by_name))}", TAG)
+                raise _Bad(DataCode.UNKNOWN_TAG, f"{_show(tag)} is not one of {', '.join(sorted(by_name))}", TAG)
             return self._decode_value_fields(values[cls], v, TAG)
 
         return enc, dec
@@ -817,7 +822,7 @@ class Codec:
                     raise
             made = frozenset(out)
             if len(made) != len(out):
-                raise _Bad("duplicate_item", "a set holds the same item twice")
+                raise _Bad(DataCode.DUPLICATE_ITEM, "a set holds the same item twice")
             return made
 
         return enc, dec
@@ -849,7 +854,7 @@ class Codec:
         try:
             return codec.cls(**values)
         except Exception as error:  # the class's own checks (``__post_init__``) refused the values
-            raise _Bad("rejected", f"{codec.cls.__qualname__} refuses these values: {error}") from error
+            raise _Bad(DataCode.REJECTED, f"{codec.cls.__qualname__} refuses these values: {error}") from error
 
     # ---- the public operations --------------------------------------------------------------------
 
@@ -878,14 +883,14 @@ class Codec:
         codec = self._nodes.get(type(record))
         if codec is None:
             raise EncodingError(describe_problem(
-                "unknown_type", getattr(type(record), "__qualname__", "?"), str(getattr(record, "id", "")), "",
+                DataCode.UNKNOWN_TYPE, getattr(type(record), "__qualname__", "?"), str(getattr(record, "id", "")), "",
                 "this type is not registered in the schema"))
         out: dict[str, Any] = {}
         for each in codec.fields:
             try:
                 out[each.name] = each.enc(getattr(record, each.name), kind_of)
             except _Bad as bad:
-                raise EncodingError(describe_problem(bad.kind, codec.name, str(record.id),
+                raise EncodingError(describe_problem(bad.code, codec.name, str(record.id),
                                                      join_path(each.name, bad.path), bad.detail)) from None
         return out
 
@@ -914,12 +919,12 @@ class Codec:
         """
         codec = self._by_name.get(type_name)
         if codec is None:
-            raise EncodingError(describe_problem("unknown_type", type_name, id, "",
+            raise EncodingError(describe_problem(DataCode.UNKNOWN_TYPE, type_name, id, "",
                                                  f"{type_name!r} is not a node type of this schema"))
         try:
             number = parse_uuid_text(id)
         except _Bad as bad:
-            raise EncodingError(describe_problem("bad_id", type_name, id, "", bad.detail)) from None
+            raise EncodingError(describe_problem(DataCode.BAD_ID, type_name, id, "", bad.detail)) from None
         try:
             if not isinstance(data, dict):
                 raise _wrong("an object of fields", data)
@@ -936,14 +941,14 @@ class Codec:
                         raise
                 raise
         except _Bad as bad:
-            raise EncodingError(describe_problem(bad.kind, type_name, id, bad.path, bad.detail)) from None
+            raise EncodingError(describe_problem(bad.code, type_name, id, bad.path, bad.detail)) from None
         try:
             made: Id[Any] = Id.from_int(number, codec.cls)
             if codec.positional:
                 return codec.cls(*values, id=made)  # type: ignore[no-any-return]
             return codec.cls(**dict(zip((f.name for f in codec.fields), values, strict=True)), id=made)  # type: ignore[no-any-return]
         except Exception as error:  # the class's own checks (``__post_init__``) refused the values
-            raise EncodingError(describe_problem("rejected", type_name, id, "",
+            raise EncodingError(describe_problem(DataCode.REJECTED, type_name, id, "",
                                                  f"the record refuses these values: {error}")) from error
 
     def decode_rows(self, rows: Iterable[tuple[str, str, str]]) -> tuple[list[Node], list[DataProblem]]:
@@ -1028,7 +1033,7 @@ class Codec:
             base, optional = ft.unwrap_optional(decls[each.name].type)
             key = repr(each.name)
             namespace[f"D{position}"] = each.dec
-            scalar = {"str": "str", "int": "int", "bool": "bool"}.get(base.kind) if isinstance(base, ft.ScalarType) else None
+            scalar = {ft.ScalarKind.STR: "str", ft.ScalarKind.INT: "int", ft.ScalarKind.BOOL: "bool"}.get(base.kind) if isinstance(base, ft.ScalarType) else None
             if scalar is not None:
                 guard = f"type(v{position}) is not {scalar}"
                 if optional:
@@ -1137,7 +1142,7 @@ class Codec:
             try:
                 out.append((entry, _LOADS(entry[1])))
             except ValueError as error:
-                problems.append(describe_problem("not_an_object", type_name, entry[0], "",
+                problems.append(describe_problem(DataCode.NOT_AN_OBJECT, type_name, entry[0], "",
                                                  f"the stored fields are not valid JSON ({error})"))
         return out
 
@@ -1178,12 +1183,12 @@ class Codec:
         Raises
         ------
         EncodingError
-            As for ``decode_fields``, and ``kind="not_an_object"`` when the text is not JSON at all.
+            As for ``decode_fields``, and ``DataCode.NOT_AN_OBJECT`` when the text is not JSON at all.
         """
         try:
             data = _LOADS(text)
         except ValueError as error:
-            raise EncodingError(describe_problem("not_an_object", type_name, id, "",
+            raise EncodingError(describe_problem(DataCode.NOT_AN_OBJECT, type_name, id, "",
                                                  f"the stored fields are not valid JSON ({error})")) from None
         return self.decode_fields(type_name, id, data)
 
@@ -1212,7 +1217,7 @@ class Codec:
         try:
             return self._compile(ftype)[0](value, kind_of)
         except _Bad as bad:
-            raise EncodingError(describe_problem(bad.kind, "?", "", bad.path, bad.detail)) from None
+            raise EncodingError(describe_problem(bad.code, "?", "", bad.path, bad.detail)) from None
 
 
 def _check_keys(codec: _TypeCodec, data: dict[str, Any], tag: str | None) -> None:
@@ -1222,9 +1227,9 @@ def _check_keys(codec: _TypeCodec, data: dict[str, Any], tag: str | None) -> Non
         return
     for each in codec.fields:
         if each.name not in data:
-            raise _Bad("missing_field", f"the field {each.name!r} is missing", each.name)
+            raise _Bad(DataCode.MISSING_FIELD, f"the field {each.name!r} is missing", each.name)
     extra = sorted(str(key) for key in data.keys() - expected)
-    raise _Bad("unknown_field", f"the data has the unknown key {extra[0]!r}", extra[0])
+    raise _Bad(DataCode.UNKNOWN_FIELD, f"the data has the unknown key {extra[0]!r}", extra[0])
 
 
 _CODECS: weakref.WeakKeyDictionary[Schema, Codec] = weakref.WeakKeyDictionary()

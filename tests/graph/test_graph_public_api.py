@@ -6,10 +6,12 @@ import budgie.graph as kernel
 
 #: The public API. Adding or removing a name is a decision: change this list in the same commit.
 PUBLIC = frozenset("""
-Blocker CacheInfo Change ClassConstraint CommitRejected Constraint DeletePlan Delta Derived Edge EdgeHandle EdgeRef
-EnumType FieldConstraint FieldDecl FieldType FrozenSetType Graph Id Index KeyPart NORMALIZERS Node NodeDecl Norm
-Normalize Normalizer OnDelete OptionalType Ref RefType Removal ScalarType Schema SchemaError TupleType Tx TypeDelta UniqueKey
-Unlink ValueDecl ValueType ValueUnionType Violation check_record constraints derive_edges derived describe_node
+Blocker CacheInfo Change ClassConstraint CommitRejected ConflictingWrites Constraint ConstraintBroken DataCode
+DeletePlan DeleteRestricted Delta Derived DuplicateKey Edge EdgeHandle EdgeRef EnumType FieldConstraint FieldDecl
+FieldType FrozenSetType Graph Id IdentityMismatch IdReused Index KernelViolation KeyPart NORMALIZERS Node NodeDecl
+Norm Normalize Normalizer OnDelete OptionalType Ref ReferenceCycle ReferenceDangling ReferenceInvalid
+ReferenceMissing ReferenceWrongType RefType Removal RuleBroken ScalarType Schema SchemaError TupleType Tx TypeDelta
+TypeUnknown UniqueKey Unlink ValueDecl ValueType ValueUnionType Violation ViolationCode WriteConflict check_record constraints derive_edges derived describe_node
 describe_value diff edge exactly_one_of field get_normalizer in_range node non_blank non_negative norm
 ordered_before parse_type positive ref
 """.split())

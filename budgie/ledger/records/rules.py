@@ -20,6 +20,9 @@ from typing import Optional, Union
 from budgie.graph import Node, Ref, node
 from budgie.ledger.ids import CategoryId, RuleId
 from budgie.ledger.records.categories import CategoryRecord
+from budgie.ledger.violations import (
+    AmountLimitInvalid, AmountProblem, ConfidenceOutOfRange, DateLimitInvalid, DateProblem, LedgerRefused,
+)
 
 
 class MatchField(str, Enum):
@@ -108,8 +111,8 @@ class AmountConstraint:
 
     Raises
     ------
-    ValueError
-        If a limit is not a finite number, ``minimum`` is negative, ``maximum`` is below ``minimum``, or
+    LedgerRefused
+        (a ``ValueError``) If a limit is not a finite number, ``minimum`` is negative, ``maximum`` is below ``minimum``, or
         the constraint lets every amount through.
     """
 
@@ -119,13 +122,13 @@ class AmountConstraint:
 
     def __post_init__(self) -> None:
         if not self.minimum.is_finite() or (self.maximum is not None and not self.maximum.is_finite()):
-            raise ValueError("an amount limit must be a number")
+            raise LedgerRefused([AmountLimitInvalid(AmountProblem.NOT_A_NUMBER, self.minimum, self.maximum)])
         if self.minimum < 0:
-            raise ValueError("the smallest amount cannot be negative; the direction picks expenses or income")
+            raise LedgerRefused([AmountLimitInvalid(AmountProblem.NEGATIVE_MINIMUM, self.minimum, self.maximum)])
         if self.maximum is not None and self.maximum < self.minimum:
-            raise ValueError(f"the largest amount ({self.maximum}) is below the smallest ({self.minimum})")
+            raise LedgerRefused([AmountLimitInvalid(AmountProblem.MAXIMUM_BELOW_MINIMUM, self.minimum, self.maximum)])
         if self.minimum == 0 and self.maximum is None and self.direction is Direction.ANY:
-            raise ValueError("this amount limit lets every amount through")
+            raise LedgerRefused([AmountLimitInvalid(AmountProblem.LETS_EVERYTHING_THROUGH, self.minimum, self.maximum)])
 
 
 @dataclass(frozen=True)
@@ -143,8 +146,8 @@ class DateConstraint:
 
     Raises
     ------
-    ValueError
-        If a weekday or day of the month is out of range, ``end`` is before ``start``, or nothing is set.
+    LedgerRefused
+        (a ``ValueError``) If a weekday or day of the month is out of range, ``end`` is before ``start``, or nothing is set.
     """
 
     weekdays: frozenset[int] = frozenset()
@@ -154,13 +157,18 @@ class DateConstraint:
 
     def __post_init__(self) -> None:
         if not self.weekdays <= frozenset(range(7)):
-            raise ValueError(f"weekdays must be 0 (Monday) to 6 (Sunday), got {sorted(self.weekdays)}")
+            raise LedgerRefused([self._invalid(DateProblem.WEEKDAY_OUT_OF_RANGE)])
         if not self.days_of_month <= frozenset(range(1, 32)):
-            raise ValueError(f"days of the month must be 1 to 31, got {sorted(self.days_of_month)}")
+            raise LedgerRefused([self._invalid(DateProblem.DAY_OF_MONTH_OUT_OF_RANGE)])
         if self.start is not None and self.end is not None and self.end < self.start:
-            raise ValueError(f"the last day ({self.end}) is before the first day ({self.start})")
+            raise LedgerRefused([self._invalid(DateProblem.END_BEFORE_START)])
         if not (self.weekdays or self.days_of_month or self.start or self.end):
-            raise ValueError("this date limit lets every day through")
+            raise LedgerRefused([self._invalid(DateProblem.LETS_EVERYTHING_THROUGH)])
+
+    def _invalid(self, problem: DateProblem) -> DateLimitInvalid:
+        """The violation of this limit, with what it was given."""
+        return DateLimitInvalid(problem, tuple(sorted(self.weekdays)), tuple(sorted(self.days_of_month)),
+                                self.start, self.end)
 
 
 #: A condition on something other than text. A rule holds these beside its spec; all of them must pass.
@@ -168,9 +176,9 @@ Constraint = Union[AmountConstraint, DateConstraint]
 
 
 def _check_confidence(confidence: float) -> None:
-    """Raise ``ValueError`` unless ``confidence`` is a percentage."""
+    """Raise ``LedgerRefused`` (a ``ValueError``) unless ``confidence`` is a percentage."""
     if not 0.0 <= confidence <= 100.0:
-        raise ValueError(f"confidence must be between 0 and 100, got {confidence}")
+        raise LedgerRefused([ConfidenceOutOfRange(confidence)])
 
 
 @dataclass(frozen=True)

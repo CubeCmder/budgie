@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from budgie.graph.violations import Violation
+from budgie.graph.violations import Violation, listed
 
 
 class SchemaError(Exception):
@@ -23,7 +23,7 @@ class CommitRejected(Exception):
     Parameters
     ----------
     violations : Sequence[Violation]
-        The failed checks, in a deterministic order (kind, type, id, field, message).
+        The failed checks, in a deterministic order (code, type, id, sentence).
 
     Attributes
     ----------
@@ -33,11 +33,5 @@ class CommitRejected(Exception):
 
     def __init__(self, violations: Sequence[Violation]) -> None:
         self.violations: tuple[Violation, ...] = tuple(violations)
-        shown = "; ".join(v.message for v in self.violations[:3])
-        more = len(self.violations) - 3
-        suffix = f" (and {more} more)" if more > 0 else ""
-        super().__init__(f"commit rejected, {len(self.violations)} violation(s): {shown}{suffix}")
-
-    def kinds(self) -> frozenset[str]:
-        """The distinct ``kind`` values among the violations (handy in tests and for grouping)."""
-        return frozenset(v.kind for v in self.violations)
+        shown = listed([v.render() for v in self.violations])
+        super().__init__(f"commit rejected, {len(self.violations)} violation(s): {shown}")

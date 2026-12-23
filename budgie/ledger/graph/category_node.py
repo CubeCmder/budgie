@@ -6,6 +6,7 @@ from budgie.ledger.ids import CategoryId, Id
 from budgie.ledger.graph.node import Node, PATH_SEP, LabeledChange, CreateChange
 from budgie.ledger.graph.transaction_node import TransactionNode
 from budgie.ledger.records.categories import CategoryRecord, CategoryLevel, CategoryType
+from budgie.ledger.violations import CategoryTooDeep, LedgerRefused
 
 
 class CategoryNode(Node[CategoryId, CategoryRecord]):
@@ -93,11 +94,11 @@ class CategoryNode(Node[CategoryId, CategoryRecord]):
 
         Raises
         ------
-        ValueError
-            Immediately, if this node is already at the deepest level.
+        LedgerRefused
+            (a ``ValueError``) Immediately, if this node is already at the deepest level.
         """
         if self.level >= max(CategoryLevel):
-            raise ValueError(f"Cannot add a child below {self.path!r}: level {self.level.name} is the deepest level.")
+            raise LedgerRefused([CategoryTooDeep(self.path, self.level.name)])
         return _add_category(name, CategoryLevel(self.level + 1), self._id)
 
 

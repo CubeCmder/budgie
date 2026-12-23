@@ -8,7 +8,7 @@ from graph_testmodel import (
     Person, Transaction, build_schema,
 )
 
-from budgie.graph import Id, Node, Ref, Schema, node
+from budgie.graph import Id, IdentityMismatch, Node, Ref, Schema, node
 
 
 @node
@@ -236,7 +236,8 @@ class TestCompleteAndCheck(TestCase):
     def test_check_id_reports_a_wrong_or_missing_id(self):
         self.assertIsNone(self.schema.check_id(self.schema.complete(self.record)))
         unassigned = self.schema.check_id(self.record)
-        self.assertEqual((unassigned.kind, unassigned.node_type), ("identity", Membership))
+        self.assertIsInstance(unassigned, IdentityMismatch)
+        self.assertEqual((unassigned.node_type, unassigned.expected), (Membership, self.schema.derive_id(self.record)))
         wrong = Membership(Id(G, Group), Id(T, Transaction), id=Id.new(Membership))
-        self.assertEqual(self.schema.check_id(wrong).target, self.schema.derive_id(self.record))
+        self.assertEqual(self.schema.check_id(wrong).expected, self.schema.derive_id(self.record))
         self.assertIsNone(self.schema.check_id(Person("a", "b")))

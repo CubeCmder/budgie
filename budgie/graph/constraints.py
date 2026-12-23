@@ -18,10 +18,14 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, ClassVar, Final
 
+from budgie.graph.fieldtypes import ScalarKind
+
 #: Scalar kinds (see ``fieldtypes.ScalarType``) on which the numeric constraints are defined.
-NUMBER_KINDS: Final = frozenset({"int", "float", "decimal"})
+NUMBER_KINDS: Final = frozenset({ScalarKind.INT, ScalarKind.FLOAT, ScalarKind.DECIMAL})
 #: Scalar kinds that have a total order, for ``ordered_before``.
-ORDERED_KINDS: Final = frozenset({"int", "float", "decimal", "datetime", "date", "str"})
+ORDERED_KINDS: Final = frozenset({
+    ScalarKind.INT, ScalarKind.FLOAT, ScalarKind.DECIMAL, ScalarKind.DATETIME, ScalarKind.DATE, ScalarKind.STR,
+})
 
 
 def _finite(value: Any) -> bool:
@@ -60,7 +64,7 @@ class FieldConstraint(Constraint):
     __slots__ = ()
 
     #: Scalar kinds the constraint may be put on (the field may also be ``X | None``).
-    applies_to: ClassVar[frozenset[str]]
+    applies_to: ClassVar[frozenset[ScalarKind]]
 
     def siblings(self) -> tuple[str, ...]:
         """The other fields of the same class that this check reads."""
@@ -102,7 +106,7 @@ class ClassConstraint(Constraint):
 class _Positive(FieldConstraint):
     name: ClassVar[str] = "positive"
     version: ClassVar[int] = 1
-    applies_to: ClassVar[frozenset[str]] = NUMBER_KINDS
+    applies_to: ClassVar[frozenset[ScalarKind]] = NUMBER_KINDS
 
     def params(self) -> dict[str, Any]:
         return {}
@@ -117,7 +121,7 @@ class _Positive(FieldConstraint):
 class _NonNegative(FieldConstraint):
     name: ClassVar[str] = "non_negative"
     version: ClassVar[int] = 1
-    applies_to: ClassVar[frozenset[str]] = NUMBER_KINDS
+    applies_to: ClassVar[frozenset[ScalarKind]] = NUMBER_KINDS
 
     def params(self) -> dict[str, Any]:
         return {}
@@ -132,7 +136,7 @@ class _NonNegative(FieldConstraint):
 class _NonBlank(FieldConstraint):
     name: ClassVar[str] = "non_blank"
     version: ClassVar[int] = 1
-    applies_to: ClassVar[frozenset[str]] = frozenset({"str"})
+    applies_to: ClassVar[frozenset[ScalarKind]] = frozenset({ScalarKind.STR})
 
     def params(self) -> dict[str, Any]:
         return {}
@@ -147,7 +151,7 @@ class Range(FieldConstraint):
 
     name: ClassVar[str] = "range"
     version: ClassVar[int] = 1
-    applies_to: ClassVar[frozenset[str]] = NUMBER_KINDS
+    applies_to: ClassVar[frozenset[ScalarKind]] = NUMBER_KINDS
 
     lo: int | float | Decimal | None
     hi: int | float | Decimal | None
@@ -179,7 +183,7 @@ class OrderedBefore(FieldConstraint):
 
     name: ClassVar[str] = "ordered_before"
     version: ClassVar[int] = 1
-    applies_to: ClassVar[frozenset[str]] = ORDERED_KINDS
+    applies_to: ClassVar[frozenset[ScalarKind]] = ORDERED_KINDS
 
     other: str
 

@@ -1,5 +1,5 @@
 """Commits: what a transaction does, and every check it runs on the end state."""
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from unittest import TestCase
 from uuid import UUID, uuid4
@@ -11,11 +11,16 @@ from graph_testmodel import (
 )
 from graph_world import day, make_world
 
-from budgie.graph import CommitRejected, Graph, Id, Node, Schema, Violation, node
+from budgie.graph import (
+    CommitRejected, ConflictingWrites, ConstraintBroken, DuplicateKey, Graph, Id, IdentityMismatch, IdReused, Node,
+    ReferenceCycle, ReferenceDangling, ReferenceInvalid, ReferenceMissing, ReferenceWrongType, RuleBroken, Schema,
+    TypeUnknown, Violation, ViolationCode, WriteConflict, node,
+)
 
 
 def kinds_of(error: CommitRejected) -> list[str]:
-    return sorted(v.kind for v in error.violations)
+    """The class names of the violations, sorted (a test says what arose without parsing a sentence)."""
+    return sorted(type(v).__name__ for v in error.violations)
 
 
 class TestBasics(TestCase):
@@ -186,23 +191,23 @@ class TestRejections(TestCase):
         ghost = Transaction(Id.new(Account), day(0), Decimal(1), "x")
         error = self.refused(w.graph, put=[ghost])
         (violation,) = error.violations
-        self.assertEqual((violation.kind, violation.node_type, violation.id, violation.field),
-                         ("dangling", Transaction, ghost.id, "account"))
+        self.assertIsInstance(violation, ReferenceDangling)
+        self.assertEqual((violation.node_type, violation.id, violation.field), (Transaction, ghost.id, "account"))
         self.assertEqual(violation.target, ghost.account)
 
     def test_a_reference_to_a_node_of_the_wrong_type(self):
         w = make_world()
         wrong = Transaction(Id(w.person.id, Account), day(0), Decimal(1), "x")  # a person's id as an account
         error = self.refused(w.graph, put=[wrong])
-        self.assertEqual(kinds_of(error), ["wrong_kind"])
+        self.assertEqual(kinds_of(error), ["ReferenceWrongType"])
         plain = Transaction(UUID(int=w.person.id.int), day(0), Decimal(1), "x")  # a plain UUID: the field says Account
-        self.assertEqual(kinds_of(self.refused(w.graph, put=[plain])), ["wrong_kind"])
+        self.assertEqual(kinds_of(self.refused(w.graph, put=[plain])), ["ReferenceWrongType"])
 
     def test_a_union_reference_must_name_an_allowed_type(self):
         w = make_world()
         bad = Categorization(w.t3.id, Id(w.person.id, Person))  # a Person is no Category
         error = self.refused(w.graph, put=[bad])
-        self.assertEqual(kinds_of(error), ["wrong_kind"])
+        self.assertEqual(kinds_of(error), ["ReferenceWrongType"])
         good = Categorization(w.t3.id, w.groceries.id)
         ok, _ = w.graph.commit(put=[good])
         self.assertTrue(ok.has(Categorization, w.schema.derive_id(good)))
@@ -213,24 +218,24 @@ class TestRejections(TestCase):
         ok, _ = w.graph.commit(put=[rule])
         self.assertEqual(ok.get(Rule, rule.id).category, w.groceries.id)
         stranger = Rule(UUID(int=w.person.id.int), RegexSpec("x"))
-        self.assertEqual(kinds_of(self.refused(w.graph, put=[stranger])), ["wrong_kind"])
+        self.assertEqual(kinds_of(self.refused(w.graph, put=[stranger])), ["ReferenceWrongType"])
 
     def test_an_enum_member_must_be_of_an_allowed_enum(self):
         w = make_world()
         bad = Categorization(w.t3.id, AccountType.CARD)  # type: ignore[arg-type]
-        self.assertEqual(kinds_of(self.refused(w.graph, put=[bad])), ["bad_reference"])
+        self.assertEqual(kinds_of(self.refused(w.graph, put=[bad])), ["ReferenceInvalid"])
         ok, _ = w.graph.commit(put=[Categorization(w.t3.id, CategoryKind.INCOME)])
         self.assertEqual(ok.count(Categorization), 3)
 
     def test_a_reference_that_is_not_an_id(self):
         w = make_world()
         bad = replace(w.t1, account="not an id")  # type: ignore[arg-type]
-        self.assertEqual(kinds_of(self.refused(w.graph, put=[bad])), ["bad_reference"])
+        self.assertEqual(kinds_of(self.refused(w.graph, put=[bad])), ["ReferenceInvalid"])
 
     def test_none_in_a_required_reference(self):
         w = make_world()
         bad = replace(w.t1, account=None)  # type: ignore[arg-type]
-        self.assertEqual(kinds_of(self.refused(w.graph, put=[bad])), ["required"])
+        self.assertEqual(kinds_of(self.refused(w.graph, put=[bad])), ["ReferenceMissing"])
 
     def test_a_type_missing_from_the_schema(self):
         w = make_world()
@@ -240,9 +245,9 @@ class TestRejections(TestCase):
             name: str
 
         error = self.refused(w.graph, put=[Stranger("x")])
-        self.assertEqual(kinds_of(error), ["unknown_type"])
+        self.assertEqual(kinds_of(error), ["TypeUnknown"])
         error = self.refused(w.graph, delete=[(Stranger, uuid4())])
-        self.assertEqual(kinds_of(error), ["unknown_type"])
+        self.assertEqual(kinds_of(error), ["TypeUnknown"])
         with self.assertRaises(TypeError):
             w.graph.begin().put("a string")  # type: ignore[arg-type]
 
@@ -250,7 +255,7 @@ class TestRejections(TestCase):
         w = make_world()
         forged = Categorization(w.t3.id, w.food.id, id=Id.new(Categorization))
         error = self.refused(w.graph, put=[forged])
-        self.assertEqual(kinds_of(error), ["identity"])
+        self.assertEqual(kinds_of(error), ["IdentityMismatch"])
         self.assertEqual(error.violations[0].node_type, Categorization)
 
     def test_two_puts_with_one_identity_in_one_transaction(self):
@@ -258,7 +263,7 @@ class TestRejections(TestCase):
         one = Categorization(w.t3.id, w.food.id)
         two = Categorization(w.t3.id, w.groceries.id)
         error = self.refused(w.graph, put=[one, two])
-        self.assertEqual(kinds_of(error), ["duplicate_identity"])
+        self.assertEqual(kinds_of(error), ["ConflictingWrites"])
         # the same put twice says the same thing twice and is no conflict
         ok, delta = w.graph.commit(put=[one, replace(one)])
         self.assertEqual(len(delta.of(Categorization).added), 1)
@@ -266,27 +271,29 @@ class TestRejections(TestCase):
     def test_two_different_puts_of_one_random_id_are_refused_too(self):
         w = make_world()
         error = self.refused(w.graph, put=[replace(w.t1, description="a"), replace(w.t1, description="b")])
-        self.assertEqual(kinds_of(error), ["duplicate_identity"])
+        self.assertEqual(kinds_of(error), ["ConflictingWrites"])
 
     def test_the_same_id_put_and_deleted_in_one_transaction(self):
         w = make_world()
         error = self.refused(w.graph, put=[replace(w.t1, description="a")], delete=[w.t1])
-        self.assertEqual(kinds_of(error), ["conflicting_ops"])
+        self.assertEqual(kinds_of(error), ["ConflictingWrites"])
 
     def test_one_uuid_in_two_types(self):
         w = make_world()
         clash = Group("clash", id=Id(w.t1.id, Group))
         error = self.refused(w.graph, put=[clash])
-        self.assertEqual(kinds_of(error), ["id_collision"])
+        self.assertEqual(kinds_of(error), ["IdReused"])
         same_tx = [Group("a", id=Id(UUID(int=77), Group)), Person("b", "c", id=Id(UUID(int=77), Person))]
-        self.assertEqual(kinds_of(self.refused(w.graph, put=same_tx)), ["id_collision"])
+        self.assertEqual(kinds_of(self.refused(w.graph, put=same_tx)), ["IdReused"])
 
     def test_a_field_constraint(self):
         w = make_world()
         bad = replace(w.goal, amount=Decimal(-1))
         error = self.refused(w.graph, put=[bad])
         (violation,) = error.violations
-        self.assertEqual((violation.kind, violation.field, violation.target), ("constraint", "amount", "positive"))
+        self.assertIsInstance(violation, ConstraintBroken)
+        self.assertEqual((violation.node_type, violation.id, violation.field, violation.constraint),
+                         (type(bad), bad.id, "amount", "positive"))
 
     def test_a_constraint_inside_a_value(self):
         w = make_world()
@@ -298,8 +305,10 @@ class TestRejections(TestCase):
         twin = Account("CHEQUING ", AccountType.CARD, True, None, w.person.id)  # same owner, same name folded
         error = self.refused(w.graph, put=[twin])
         (violation,) = error.violations
-        self.assertEqual((violation.kind, violation.id, violation.field), ("unique", twin.id, "owner, name"))
-        self.assertEqual(violation.target, (w.person.id, "chequing"))
+        self.assertIsInstance(violation, DuplicateKey)
+        self.assertEqual((violation.id, violation.fields), (twin.id, ("owner", "name")))
+        self.assertEqual(violation.key, (w.person.id, "chequing"))
+        self.assertEqual((violation.written, violation.existing), ((twin.id,), (w.account.id,)))
         # another owner is fine
         ok, _ = w.graph.commit(put=[replace(twin, owner=None)])
         self.assertEqual(ok.count(Account), 3)
@@ -307,21 +316,23 @@ class TestRejections(TestCase):
     def test_none_is_a_value_of_its_own_in_a_unique_key(self):
         w = make_world()
         twin = Account("joint", AccountType.CARD, True, None, None)  # also shared, same name folded
-        self.assertEqual(kinds_of(self.refused(w.graph, put=[twin])), ["unique"])
+        self.assertEqual(kinds_of(self.refused(w.graph, put=[twin])), ["DuplicateKey"])
 
     def test_two_new_records_with_one_key_are_both_reported(self):
         w = make_world()
         a = Category("Fun", "", CategoryKind.EXPENSE)
         b = Category("fun", "", CategoryKind.EXPENSE)
         error = self.refused(w.graph, put=[a, b])
-        self.assertEqual(sorted(v.id for v in error.violations), sorted([a.id, b.id]))
+        (violation,) = error.violations       # one clash is one violation, whoever wrote it
+        self.assertIsInstance(violation, DuplicateKey)
+        self.assertEqual((violation.written, violation.existing), ((a.id, b.id), ()))
 
     def test_a_rename_into_a_folded_name_is_refused(self):
         w = make_world()
         other = Account("Spare", AccountType.CARD, True, None, w.person.id)
         base, _ = w.graph.commit(put=[other])
         error = self.refused(base, put=[replace(other, name="chequing")])
-        self.assertEqual(kinds_of(error), ["unique"])
+        self.assertEqual(kinds_of(error), ["DuplicateKey"])
 
     def test_a_cycle(self):
         w = make_world()
@@ -330,13 +341,14 @@ class TestRejections(TestCase):
         looped = replace(w.food, parent=kid.id)  # food -> kid -> groceries -> food
         error = self.refused(base, put=[looped])
         (violation,) = error.violations
-        self.assertEqual((violation.kind, violation.node_type, violation.field), ("cycle", Category, "parent"))
-        self.assertEqual(set(violation.target), {w.food.id, w.groceries.id, kid.id})
+        self.assertIsInstance(violation, ReferenceCycle)
+        self.assertEqual((violation.node_type, violation.field), (Category, "parent"))
+        self.assertEqual(set(violation.members), {w.food.id, w.groceries.id, kid.id})
 
     def test_a_record_that_is_its_own_parent(self):
         w = make_world()
         error = self.refused(w.graph, put=[replace(w.food, parent=w.food.id)])
-        self.assertEqual(kinds_of(error), ["cycle"])
+        self.assertEqual(kinds_of(error), ["ReferenceCycle"])
 
     def test_a_cycle_made_of_two_new_records_is_reported_once(self):
         w = make_world()
@@ -344,7 +356,7 @@ class TestRejections(TestCase):
         b = Category("B", "", a.id)
         a = replace(a, parent=b.id)
         error = self.refused(w.graph, put=[a, b])
-        self.assertEqual(kinds_of(error), ["cycle"])
+        self.assertEqual(kinds_of(error), ["ReferenceCycle"])
 
     def test_a_tree_is_not_a_cycle(self):
         w = make_world()
@@ -362,10 +374,10 @@ class TestRejections(TestCase):
             replace(w.food, parent=w.food.id),
         ]
         error = self.refused(w.graph, put=puts)
-        self.assertEqual(kinds_of(error), ["constraint", "cycle", "dangling", "unique"])
-        self.assertEqual([v.kind for v in error.violations], sorted(v.kind for v in error.violations))
+        self.assertEqual(kinds_of(error), ["ConstraintBroken", "DuplicateKey", "ReferenceCycle", "ReferenceDangling"])
+        codes = [v.code.value for v in error.violations]
+        self.assertEqual(codes, sorted(codes))
         self.assertIn("violation(s)", str(error))
-        self.assertEqual(error.kinds(), {"constraint", "cycle", "dangling", "unique"})
         again = self.refused(w.graph, put=list(reversed(puts)))
         self.assertEqual(error.violations, again.violations)
 
@@ -373,7 +385,8 @@ class TestRejections(TestCase):
         w = make_world()
         error = self.refused(w.graph, put=[Transaction(Id.new(Account), day(0), Decimal(1), "x")])
         self.assertIsInstance(error.violations[0], Violation)
-        self.assertIsInstance(error.violations[0].message, str)
+        self.assertIsInstance(error.violations[0].render(), str)
+        self.assertIs(error.violations[0].code, ViolationCode.REFERENCE_DANGLING)
 
     def test_a_refused_transaction_leaves_the_session_usable(self):
         w = make_world()
@@ -384,6 +397,14 @@ class TestRejections(TestCase):
             tx.commit()  # a transaction is used once
         ok, _ = w.graph.commit(put=[replace(w.t1, description="fine")])
         self.assertEqual(ok.get(Transaction, w.t1.id).description, "fine")
+
+
+@dataclass(frozen=True, slots=True)
+class OneGroupAtMost(RuleBroken):
+    """A rule of a test schema: what a schema's author subclasses ``RuleBroken`` for."""
+
+    def render(self) -> str:
+        return "one group at most"
 
 
 class TestRules(TestCase):
@@ -407,13 +428,15 @@ class TestRules(TestCase):
     def test_a_rule_can_refuse_and_its_violations_are_raised(self):
         def at_most_one_group(before, after, delta):
             if after.count(Group) > 1:
-                return [Violation("rule", Group, None, None, None, "one group at most")]
+                return [OneGroupAtMost(Group, Id.new(Group))]
             return ()
 
         graph, _ = Graph.empty(self.rule_schema(at_most_one_group)).commit(put=[Group("a")])
         with self.assertRaises(CommitRejected) as caught:
             graph.commit(put=[Group("b")])
-        self.assertEqual(kinds_of(caught.exception), ["rule"])
+        self.assertEqual(kinds_of(caught.exception), ["OneGroupAtMost"])
+        self.assertIs(caught.exception.violations[0].code, ViolationCode.RULE_BROKEN)
+        self.assertIn("one group at most", str(caught.exception))
         self.assertEqual(graph.count(Group), 1)
 
     def test_rules_do_not_run_on_a_graph_the_built_in_checks_refused(self):

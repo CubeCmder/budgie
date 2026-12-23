@@ -28,6 +28,8 @@ from typing import Any, Final
 from uuid import UUID, uuid5
 
 from budgie.graph.constraints import ClassConstraint, FieldConstraint, constraint_from_data
+from budgie.graph.fieldtypes import ScalarKind
+from budgie.graph.violations import DataCode
 from budgie.graph.encoding import (
     TAG, DataProblem, canonical_json, decode_scalar, describe_problem, join_path,
 )
@@ -50,7 +52,7 @@ def _identity_element(manifest: Manifest, entry: dict[str, Any], value: Any) -> 
     if value is None:
         return None
     note = entry["type"]
-    if scalar_kind(note) == "str":
+    if scalar_kind(note) is ScalarKind.STR:
         return value
     what = note["type"] if isinstance(note, dict) else ""
     if what == "enum":
@@ -114,7 +116,7 @@ class _FieldPlan:
     def __init__(self, entry: dict[str, Any], failures: list[str]) -> None:
         self.name: str = entry["name"]
         self.note: Any = entry["type"]
-        self.kind: str | None = scalar_kind(self.note)
+        self.kind: ScalarKind | None = scalar_kind(self.note)
         built: list[FieldConstraint] = []
         for data in entry["constraints"]:
             try:
@@ -170,8 +172,8 @@ class _Validator:
         self.type_name = ""
         self.id = ""
 
-    def add(self, kind: str, path: str, detail: str) -> None:
-        self.problems.append(describe_problem(kind, self.type_name, self.id, path, detail))
+    def add(self, code: DataCode, path: str, detail: str) -> None:
+        self.problems.append(describe_problem(code, self.type_name, self.id, path, detail))
 
     # ---- one record -------------------------------------------------------------------------------
 
@@ -188,10 +190,10 @@ class _Validator:
             try:
                 expected = derived_id(self.manifest, type_name, fields)
             except ValueError as error:
-                self.add("identity", _RECORD, str(error))
+                self.add(DataCode.IDENTITY, _RECORD, str(error))
             else:
                 if expected != id:
-                    self.add("identity", _RECORD, f"the id of a record with an identity must be {expected}")
+                    self.add(DataCode.IDENTITY, _RECORD, f"the id of a record with an identity must be {expected}")
         return True
 
     def object(self, plan: _TypePlan, obj: dict[str, Any], path: str) -> None:
@@ -209,14 +211,14 @@ class _Validator:
             for constraint in field.constraints:
                 message = constraint.failure(self.python(field, value), owner)
                 if message is not None:
-                    self.add("constraint", where, f"{constraint.name}: {message}")
+                    self.add(DataCode.CONSTRAINT, where, f"{constraint.name}: {message}")
             if field.kind is None:
                 self.descend(field.note, value, where)
         if owner is not None:
             for check in plan.class_checks:
                 message = check.failure(owner)
                 if message is not None:
-                    self.add("constraint", path, f"{check.name}: {message}")
+                    self.add(DataCode.CONSTRAINT, path, f"{check.name}: {message}")
 
     @staticmethod
     def python(field: _FieldPlan, value: Any) -> Any:
@@ -275,13 +277,11 @@ def validate_data(manifest: Manifest, data: Data) -> tuple[DataProblem, ...]:
     tuple[DataProblem, ...]
         Every problem found, record by record in the order of (type name, id), then the problems that need the
         whole graph (a dangling or mis-typed reference, a repeated unique key, an id used in two types). Empty
-        when the data is valid. The ``kind`` of a problem is one of those of ``DataProblem`` or ``"constraint"``,
-        ``"identity"``, ``"dangling"``, ``"wrong_kind"``, ``"unique"``, ``"id_collision"`` or
-        ``"unknown_constraint"`` (the manifest names a constraint this code does not have).
+        when the data is valid. The ``code`` of a problem is a ``DataCode``.
     """
     run = _Validator(manifest, data)
     for failure in run.failures:
-        run.problems.append(describe_problem("unknown_constraint", "?", "", "", failure))
+        run.problems.append(describe_problem(DataCode.UNKNOWN_CONSTRAINT, "?", "", "", failure))
     owners: dict[str, str] = {}
     seen_keys: dict[tuple[str, int, str], str] = {}
     for type_name in sorted(data):
@@ -297,21 +297,21 @@ def validate_data(manifest: Manifest, data: Data) -> tuple[DataProblem, ...]:
             earlier = owners.setdefault(id, type_name)
             if earlier != type_name:
                 run.type_name, run.id = type_name, id
-                run.add("id_collision", _RECORD, f"the id is also used by a {earlier}")
+                run.add(DataCode.ID_COLLISION, _RECORD, f"the id is also used by a {earlier}")
             for position, text in enumerate(_unique_values(plan, fields)):
                 held = seen_keys.setdefault((type_name, position, text), id)
                 if held != id:
                     run.type_name, run.id = type_name, id
                     names = ", ".join(name for name, _ in plan.unique[position])
-                    run.add("unique", names, f"the same {names} as {held}")
+                    run.add(DataCode.UNIQUE, names, f"the same {names} as {held}")
     for type_name, id, path, target, target_id in run.refs:
         if target_id in data.get(target, ()):
             continue
         run.type_name, run.id = type_name, id
         actual = owners.get(target_id)
         if actual is None:
-            run.add("dangling", path, f"points at {target_id}, which does not exist")
+            run.add(DataCode.DANGLING, path, f"points at {target_id}, which does not exist")
         else:
-            run.add("wrong_kind", path, f"points at {target_id}, a {actual}, where a {target} is expected")
+            run.add(DataCode.WRONG_KIND, path, f"points at {target_id}, a {actual}, where a {target} is expected")
     return tuple(run.problems)
 

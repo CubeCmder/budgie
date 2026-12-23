@@ -1,16 +1,25 @@
-"""A refused commit of the kernel, said the way ``LedgerState`` always said it: a ``ValueError``.
+"""A refused commit of the kernel, said in the ledger's words: the translation of the kernel's primitives.
 
-The kernel refuses a change with ``CommitRejected`` and a list of structured violations. The ledger's callers (the
-interface, the importers, the tests) read the ``ValueError`` of its ``with_*`` methods, whose text names the kind of
-reference or rule that failed and the ids at fault, so the translation lives here, in one table.
+The kernel refuses a change with ``CommitRejected`` and a list of typed violations that speak of records, fields and
+unique keys. The ledger knows what an owner is and what a category path is, so ``refusal`` turns each primitive into
+a violation of ``budgie.ledger.violations`` and wraps them in ``LedgerRefused``, a ``ValueError`` and a ``Refused``.
+No kernel violation leaves the ledger. The translation is one total ``match`` that ends in ``assert_never``: a
+primitive that is added to ``KernelViolation`` and not translated here fails mypy.
+
+Names and paths are captured here, at translation time, so a violation can be drawn after the state is gone.
 """
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Final, Optional
+from enum import Enum
+from typing import Final, Optional, assert_never, cast
 from uuid import UUID
 
-from budgie.graph import CommitRejected, Graph, Node, Violation
+from budgie.graph import (
+    CommitRejected, ConflictingWrites, ConstraintBroken, DeleteRestricted, DuplicateKey, Graph, IdentityMismatch,
+    IdReused, KernelViolation, Node, ReferenceCycle, ReferenceDangling, ReferenceInvalid, ReferenceMissing,
+    ReferenceWrongType, RuleBroken, TypeUnknown,
+)
 from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.categorization import Categorization
@@ -19,192 +28,203 @@ from budgie.ledger.records.groups import MembershipRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
-from budgie.ledger.schema import LEVEL_INCONSISTENT
-
-#: ``(record type, field)`` of a reference to the text that says it points nowhere, in the order the refusals are
-#: reported when a write breaks several (the first one found is the one raised).
-DANGLING: Final[tuple[tuple[type, str, str], ...]] = (
-    (AccountRecord, "owner_id", "Accounts reference unknown owners"),
-    (TransactionRecord, "account_id", "Transactions reference unknown accounts"),
-    (CategoryRecord, "parent_id", "Categories reference unknown parents"),
-    (Categorization, "transaction_id", "Categorizations reference unknown transactions"),
-    (Categorization, "target_id", "Categorizations reference unknown categories"),
-    (Categorization, "matched_rule_id", "Categorizations reference unknown rules"),
-    (MembershipRecord, "group_id", "Memberships reference unknown groups"),
-    (MembershipRecord, "transaction_id", "Memberships reference unknown transactions"),
-    (GoalRecord, "category_id", "Goals reference unknown categories"),
-    (GoalRecord, "group_id", "Goals reference unknown groups"),
-    (RuleRecord, "category_id", "Rules reference unknown categories"),
+from budgie.utils.errors import Violation
+from budgie.ledger.violations import (
+    AccountNameTaken, CategoryNameTaken, Dangling, DeleteBlocked, KeyTaken, LedgerRefused, LevelInconsistent,
+    LedgerMisused, RecordInvalid, RecordMissing, ReferenceLoop, RootNotAKind,
 )
 
-_LEVELS: Final = "Categories have a level inconsistent with their parent"
+#: ``(record type, field)`` of a reference to what is said when it points nowhere (``RecordMissing``). The order is the
+#: order the sentences are given when a write breaks several.
+DANGLING: Final[tuple[tuple[type, str, Dangling], ...]] = (
+    (AccountRecord, "owner_id", Dangling.ACCOUNT_OWNER),
+    (TransactionRecord, "account_id", Dangling.TRANSACTION_ACCOUNT),
+    (CategoryRecord, "parent_id", Dangling.CATEGORY_PARENT),
+    (Categorization, "transaction_id", Dangling.CATEGORIZATION_TRANSACTION),
+    (Categorization, "target_id", Dangling.CATEGORIZATION_TARGET),
+    (Categorization, "matched_rule_id", Dangling.CATEGORIZATION_RULE),
+    (MembershipRecord, "group_id", Dangling.MEMBERSHIP_GROUP),
+    (MembershipRecord, "transaction_id", Dangling.MEMBERSHIP_TRANSACTION),
+    (GoalRecord, "category_id", Dangling.GOAL_CATEGORY),
+    (GoalRecord, "group_id", Dangling.GOAL_GROUP),
+    (RuleRecord, "category_id", Dangling.RULE_CATEGORY),
+)
 
-#: What a violation says about a reference that does not resolve.
-_REFERENCE_KINDS: Final = frozenset({"dangling", "wrong_kind"})
+_DANGLING_OF: Final[dict[tuple[type, str], Dangling]] = {(cls, field): what for cls, field, what in DANGLING}
 
 
-def refusal(error: CommitRejected, before: Optional[Graph] = None, written: Iterable[Node] = ()) -> ValueError:
-    """The ``ValueError`` a ``LedgerState`` method raises for a commit the kernel refused.
+def refusal(error: CommitRejected, before: Graph, written: Iterable[Node] = ()) -> LedgerRefused:
+    """The ``LedgerRefused`` a ``LedgerState`` method raises for a commit the kernel refused.
 
     Parameters
     ----------
     error : CommitRejected
         The refusal, with every violation found.
-    before : Graph, optional
-        The graph the commit started from, to find the record that a clashing name belongs to and the owner or the
-        parent it is under. Without it a clash is told in the kernel's words (ids).
+    before : Graph
+        The graph the commit started from, to find the record that a clashing name belongs to, the owner or the
+        parent it is under, and the names of the records held already.
     written : Iterable[Node], optional
         The records the commit wrote (``put``), which may clash with each other and hold the name that was refused.
 
     Returns
     -------
-    ValueError
-        For a reference that points at nothing (or at the wrong kind): ``"<what>: ['<id>', ...]"``, naming the
-        missing ids, for the first kind of reference that failed (the order of ``DANGLING``). For a level that
-        does not follow its parent: the same shape, naming the categories. For anything else, the sentences of the
-        violations joined with ``"; "``: a name that an owner or a parent already has is said by the names of the
-        owner or the parent (see ``_name_clash``), and the other violations in the kernel's own sentences (a root
-        that is not one of the four kinds, a categorization that names no transaction yet, two ids that clash ...).
+    LedgerRefused
+        One violation of the ledger for each fact: the references that point at nothing are said together for one kind
+        of reference (``RecordMissing``, in the order of ``DANGLING``, first), a clash of names once for each clash
+        (``AccountNameTaken``, ``CategoryNameTaken``), the rest in the order the kernel reported them.
+
+    Raises
+    ------
+    LedgerMisused
+        When the commit was a mistake of the program and not something to refuse (see ``translate``).
     """
-    violations = error.violations
-    for cls, field, message in DANGLING:
-        missing = {str(v.target) for v in violations
-                   if v.kind in _REFERENCE_KINDS and v.node_type is cls and v.field == field}
-        if missing:
-            return ValueError(f"{message}: {sorted(missing)}")
-    levels = {str(v.id) for v in violations if v.kind == "rule" and v.target == LEVEL_INCONSISTENT}
-    if levels:
-        return ValueError(f"{_LEVELS}: {sorted(levels)}")
-    if before is None:
-        return ValueError("; ".join(_sentence(v) for v in violations))
     kept: dict[UUID, Node] = {each.id: each for each in written}
-    sentences: list[str] = []
-    for violation in violations:
-        text = _name_clash(violation, before, kept) if violation.kind == "unique" else None
-        text = text if text is not None else _sentence(violation)
-        if text and text not in sentences:
-            sentences.append(text)
-    return ValueError("; ".join(sentences))
+    missing: dict[Dangling, set[UUID]] = {}
+    others: list[Violation] = []
+    for violation in error.violations:
+        said = translate(cast(KernelViolation, violation), before, kept, missing)
+        if said is not None:
+            others.append(said)
+    first = [RecordMissing(what, tuple(sorted(missing[what], key=str))) for _, _, what in DANGLING
+             if what in missing]
+    return LedgerRefused([*first, *others])
 
 
-def _sentence(violation: Violation) -> str:
-    """The kernel's own sentence for a violation."""
-    return violation.message
-
-
-def _name_clash(violation: Violation, before: Graph, written: dict[UUID, Node]) -> Optional[str]:
-    """Say a refused name by the owner or the parent it clashes under.
+def translate(violation: KernelViolation, before: Graph, kept: dict[UUID, Node],
+              missing: dict[Dangling, set[UUID]]) -> Optional[Violation]:
+    """One kernel primitive in the ledger's words.
 
     Parameters
     ----------
-    violation : Violation
-        A ``"unique"`` violation.
+    violation : KernelViolation
+        What the kernel reported.
     before : Graph
         The graph the commit started from.
-    written : dict[UUID, Node]
+    kept : dict[UUID, Node]
+        The records of the commit, by id, in the order they were written.
+    missing : dict[Dangling, set[UUID]]
+        Where the targets of references that point at nothing are gathered, to be said together; the function adds to
+        it and returns ``None`` for such a violation.
+
+    Returns
+    -------
+    Violation or None
+        The violation of the ledger; ``None`` when ``violation`` was added to ``missing``.
+
+    Raises
+    ------
+    LedgerMisused
+        For a mistake of the caller (``is_misuse``): a bug of the program, which must not look like a refusal.
+    TypeError
+        For a rule of the schema that is not one of the ledger's (there is none).
+    """
+    match violation:
+        case ReferenceDangling() | ReferenceWrongType():
+            what = _DANGLING_OF.get((violation.node_type, violation.field))
+            if what is None:
+                return RecordInvalid(violation.node_type.__qualname__, violation.id, violation.field,
+                                     _unreadable(violation))
+            missing.setdefault(what, set()).add(violation.target)
+            return None
+        case DuplicateKey():
+            return _key_taken(violation, before, kept)
+        case LevelInconsistent() | RootNotAKind():
+            return violation
+        case RuleBroken():
+            raise TypeError(f"a rule of the schema yielded {violation!r}, which the ledger does not translate")
+        case ConstraintBroken():
+            return RecordInvalid(violation.node_type.__qualname__, violation.id, violation.field, violation.detail)
+        case ReferenceMissing():
+            return RecordInvalid(violation.node_type.__qualname__, violation.id, violation.field,
+                                 "is required and holds None")
+        case ReferenceInvalid():
+            return RecordInvalid(violation.node_type.__qualname__, violation.id, violation.field,
+                                 _unreadable(violation))
+        case ReferenceCycle():
+            return ReferenceLoop(violation.node_type.__qualname__, violation.id, violation.field,
+                                 len(violation.members))
+        case DeleteRestricted():
+            return DeleteBlocked(violation.node_type.__qualname__, violation.id, violation.field, violation.target)
+        case IdentityMismatch() | IdReused() | ConflictingWrites() | TypeUnknown():
+            raise LedgerMisused(violation.render())
+        case _:
+            assert_never(violation)
+
+
+def _unreadable(violation: ReferenceDangling | ReferenceWrongType | ReferenceInvalid) -> str:
+    """The phrase that says what a reference field holds that it cannot (a reference that no table of ``DANGLING`` names)."""
+    match violation:
+        case ReferenceDangling():
+            return f"points at {violation.target}, which does not exist"
+        case ReferenceWrongType():
+            return f"points at {violation.target}, a {violation.target_type.__qualname__}, which this field cannot hold"
+        case ReferenceInvalid():
+            value = violation.value
+            if isinstance(value, Enum):
+                return f"cannot hold the member {value!r}: {type(value).__qualname__} is not allowed here"
+            return f"holds {value!r}, which is not an id"
+        case _:
+            assert_never(violation)
+
+
+def _key_taken(violation: DuplicateKey, before: Graph, kept: dict[UUID, Node]) -> Violation:
+    """A clash of a unique key: by the names of an owner or a parent when it is a name, else by the key itself.
+
+    Parameters
+    ----------
+    violation : DuplicateKey
+        The clash, with every holder.
+    before : Graph
+        The graph the commit started from.
+    kept : dict[UUID, Node]
         The records of the commit by id.
 
     Returns
     -------
-    str or None
-        For an account: ``"Ana already has an account called 'Chequing'"``, or ``"There is already a shared account
-        called 'Chequing'"``. For a category: ``"'Expense > Food' already has a category called 'Coffee'"`` (a
-        subcategory below level Two) or ``"There is already a level-One category called 'Expense'"``. When the name
-        held differs only by case or surrounding spaces, the held spelling is named and the new one is said to be the
-        same name. ``""`` (to be left out) when the holder was written by the same commit and was written after it:
-        the kernel reports both records of a clash, and the sentence is said once, by the one written later, so the one
-        written first is the one that holds the name. ``None`` when the violation is of
-        another type, or the record that holds the name is not found.
+    Violation
+        ``AccountNameTaken`` or ``CategoryNameTaken``; ``KeyTaken`` for any other key.
     """
     cls = violation.node_type
-    record = written.get(violation.id) if violation.id is not None else None
-    if record is None or cls not in (AccountRecord, CategoryRecord):
-        return None
-    holder: Optional[Node]
-    if isinstance(record, AccountRecord):
-        holder = _holder(AccountRecord, record, before, written)
-        if holder is None or not isinstance(holder, AccountRecord):
-            return None
-        if _comes_later(holder, record, written):
-            return ""
-        where = _owner_clause(record.owner_id, before, written)
-        return f"{where} account called {_said(holder.name, record.name)}"
-    if not isinstance(record, CategoryRecord):  # pragma: no cover - narrowed above
-        return None
-    holder = _holder(CategoryRecord, record, before, written)
-    if holder is None or not isinstance(holder, CategoryRecord):
-        return None
-    if _comes_later(holder, record, written):
-        return ""
-    said = _said(holder.name, record.name)
-    if record.parent_id is None:
-        return f"There is already a level-One category called {said}"
-    noun = "category" if holder.level == CategoryLevel.Two else "subcategory"
-    return f"{_path(record.parent_id, before, written)!r} already has a {noun} called {said}"
+    holders = [_record(each, cls, before, kept) for each in violation.holders]
+    found = [each for each in holders if each is not None]
+    if cls is AccountRecord and len(found) >= 2 and all(isinstance(each, AccountRecord) for each in found):
+        held, asked = cast(AccountRecord, found[0]), cast(AccountRecord, found[1])
+        return AccountNameTaken(_owner_name(asked.owner_id, before, kept), held.name, asked.name, violation.holders)
+    if cls is CategoryRecord and len(found) >= 2 and all(isinstance(each, CategoryRecord) for each in found):
+        held_c, asked_c = cast(CategoryRecord, found[0]), cast(CategoryRecord, found[1])
+        parent = None if asked_c.parent_id is None else _path(asked_c.parent_id, before, kept)
+        return CategoryNameTaken(parent, held_c.name, asked_c.name, held_c.level != CategoryLevel.Two,
+                                 violation.holders)
+    return KeyTaken(cls.__qualname__, violation.id, violation.fields, repr(violation.key), violation.holders)
 
 
-def _holder(cls: type, record: Node, before: Graph, written: dict[UUID, Node]) -> Optional[Node]:
-    """The other record that holds the key of ``record``: one written with it, else one the graph already had.
-
-    Parameters
-    ----------
-    cls : type
-        ``AccountRecord`` or ``CategoryRecord``.
-    record : Node
-        The record whose name was refused.
-    before : Graph
-        The graph the commit started from.
-    written : dict[UUID, Node]
-        The records of the commit by id.
-
-    Returns
-    -------
-    Node or None
-        The holder, or ``None`` when none is found (the holder was itself rewritten by the commit to another key).
-    """
-    key = before.schema.unique(cls)[0]
-    wanted = key.of(record)
-    for each in written.values():       # in the order the caller wrote them
-        if isinstance(each, cls) and each.id != record.id and key.of(each) == wanted:
-            return each
-    owner_field, name_field = key.fields
-    found = before.find(cls, **{owner_field: getattr(record, owner_field), name_field: getattr(record, name_field)})
-    return found if found is not None and found.id not in written else None
+def _record(id: UUID, cls: type, before: Graph, kept: dict[UUID, Node]) -> Optional[Node]:
+    """The record of a holder: the one the commit wrote, else the one the graph already had."""
+    found = kept.get(id)
+    return found if found is not None else before.all(cls).get(id)
 
 
-def _comes_later(holder: Node, record: Node, written: dict[UUID, Node]) -> bool:
-    """Whether ``holder`` was written by the commit after ``record`` (a record of the graph is never later)."""
-    if holder.id not in written:
-        return False
-    order = list(written)
-    return order.index(holder.id) > order.index(record.id)
-
-
-def _said(held: str, asked: str) -> str:
-    """The name that is held, with the name asked for when it is spelt differently."""
-    if held == asked:
-        return repr(held)
-    return f"{held!r} ({asked!r} is the same name: case and the spaces around a name do not count)"
-
-
-def _owner_clause(owner_id: Optional[UUID], before: Graph, written: dict[UUID, Node]) -> str:
-    """``"Ana already has an"`` or ``"There is already a shared"``, the start of an account clash."""
+def _owner_name(owner_id: Optional[UUID], before: Graph, kept: dict[UUID, Node]) -> Optional[str]:
+    """The name of an owner, ``None`` for no owner, and the id as text for an owner that is nowhere to be found."""
     if owner_id is None:
-        return "There is already a shared"
-    owner = written.get(owner_id) or before.all(PersonRecord).get(owner_id)
-    return f"{owner.name if isinstance(owner, PersonRecord) else owner_id} already has an"
+        return None
+    owner = kept.get(owner_id) or before.all(PersonRecord).get(owner_id)
+    return owner.name if isinstance(owner, PersonRecord) else str(owner_id)
 
 
-def _path(category_id: UUID, before: Graph, written: dict[UUID, Node]) -> str:
+def _path(category_id: UUID, before: Graph, kept: dict[UUID, Node]) -> str:
     """The names of a category and its ancestors, ``"Expense > Food"``."""
     names: list[str] = []
     seen: set[UUID] = set()
     current: Optional[UUID] = category_id
     while current is not None and current not in seen:
         seen.add(current)
-        found = written.get(current) or before.all(CategoryRecord).get(current)
+        found = kept.get(current) or before.all(CategoryRecord).get(current)
         if not isinstance(found, CategoryRecord):
             break
         names.append(found.name)
         current = found.parent_id
     return " > ".join(reversed(names))
+
+
+__all__ = ["DANGLING", "refusal", "translate"]

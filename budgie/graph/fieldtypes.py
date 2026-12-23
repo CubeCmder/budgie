@@ -12,11 +12,11 @@ with ``describe_value``.
 ======================  ==============================================  ==================================
 Annotation              Tree                                            Notes
 ======================  ==============================================  ==================================
-``str int float bool``  ``ScalarType(kind)``                            kinds ``str int float bool``
-``Decimal``             ``ScalarType("decimal")``                       finite only (the encoding checks)
-``datetime``            ``ScalarType("datetime")``                      timezone-aware, kept in UTC
-``date``, ``UUID``      ``ScalarType("date")``, ``ScalarType("uuid")``
-``None``                ``ScalarType("none")``
+``str int float bool``  ``ScalarType(kind)``                            kinds ``STR INT FLOAT BOOL``
+``Decimal``             ``ScalarType(ScalarKind.DECIMAL)``                       finite only (the encoding checks)
+``datetime``            ``ScalarType(ScalarKind.DATETIME)``                      timezone-aware, kept in UTC
+``date``, ``UUID``      ``ScalarType(DATE)``, ``ScalarType(UUID)``
+``None``                ``ScalarType(ScalarKind.NONE)``
 ``Ref[A]``              ``RefType((A,), ())``                           one target
 ``Ref[A] | Ref[B]``     ``RefType((A, B), ())``                         a union reference
 ``Ref[A] | SomeEnum``   ``RefType((A,), (SomeEnum,))``                  an enum member as a target
@@ -37,13 +37,26 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Final, Literal
+from typing import Any, Final
 from uuid import UUID
 
 from budgie.graph.errors import SchemaError
 from budgie.graph.refs import Ref
 
-ScalarKind = Literal["str", "int", "float", "bool", "none", "decimal", "datetime", "date", "uuid"]
+class ScalarKind(Enum):
+    """The scalar kinds a field can hold. The values are the names the kernel's own messages use; the manifest has
+    its own notation for them (``manifest.type_notation``)."""
+
+    STR = "str"
+    INT = "int"
+    FLOAT = "float"
+    BOOL = "bool"
+    NONE = "none"
+    DECIMAL = "decimal"
+    DATETIME = "datetime"
+    DATE = "date"
+    UUID = "uuid"
+
 
 #: Class attribute that marks a node type (set by ``graph.nodes.Node``), so a node class used as a plain
 #: field type is refused with advice to write ``Ref[...]``.
@@ -52,8 +65,9 @@ NODE_MARKER: Final = "__graph_node__"
 #: The scalar annotations and their kinds. ``bool`` is separate from ``int`` and ``datetime`` from
 #: ``date`` because the lookup is by identity, never by subclass.
 SCALARS: Final[dict[Any, ScalarKind]] = {
-    str: "str", int: "int", float: "float", bool: "bool", type(None): "none",
-    Decimal: "decimal", datetime: "datetime", date: "date", UUID: "uuid",
+    str: ScalarKind.STR, int: ScalarKind.INT, float: ScalarKind.FLOAT, bool: ScalarKind.BOOL,
+    type(None): ScalarKind.NONE, Decimal: ScalarKind.DECIMAL, datetime: ScalarKind.DATETIME,
+    date: ScalarKind.DATE, UUID: ScalarKind.UUID,
 }
 
 
@@ -253,7 +267,7 @@ def parse_type(hint: Any, where: str, *, allow_refs: bool = True) -> FieldType:
     optional = type(None) in members
     members = [m for m in members if m is not type(None)]
     if not members:
-        return ScalarType("none")
+        return ScalarType(ScalarKind.NONE)
     inner = _parse_members(members, where, allow_refs)
     return OptionalType(inner) if optional else inner
 

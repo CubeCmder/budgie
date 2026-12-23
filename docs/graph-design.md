@@ -296,7 +296,8 @@ wrong, each with only the fields that make sense for it):
 - **One violation for one fact.** `DuplicateKey` is reported once for a clash and names every holder; today's kernel
   reports it once per record written, and the ledger has to undo that (`_comes_later`).
 - The last four are mistakes of the *caller* (or a damaged file), not of a person. They stay violations, because a load
-  and a migration must list them like the rest, and `is_misuse` tells them apart.
+  and a migration must list them like the rest, and `is_misuse` tells them apart. From an edit of the ledger they are a bug:
+  the ledger raises `LedgerMisused`, which is **not** a `Refused`.
 - **A schema rule yields the domain's own violations** (subclasses of the kernel's `RuleBroken`), typed from the start: the
   ledger's `LevelInconsistent` and `RootNotAKind`.
 - Raw data that cannot be decoded (`DataProblem`: a bad type, an unknown member) is another thing, found before there is a
@@ -810,7 +811,7 @@ spread the kernel over every package. Instead each layer knows only the ones bel
 
 **`LedgerState` stays.** It is the ledger's front, not a temporary facade: the stores, the questions, and the edits below.
 
-**6.1 Violations** as in §3.13: the primitives, the ledger's violations, `Refused`, and the interface's one helper
+**6.1 Violations (done 2026-12-23)** as in §3.13: the primitives, the ledger's violations, `Refused`, and the interface's one helper
 (`apply_or_warn`) catching it. That helper must also catch what is *not* a refusal, and say it differently ("something went
 wrong in Budgie, nothing was changed") with the traceback on stderr: an exception that leaves a PyQt5 slot ends the process.
 

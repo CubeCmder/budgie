@@ -4,6 +4,7 @@ from decimal import Decimal
 from unittest import TestCase
 
 from budgie.graph import (
+    ConstraintBroken,
     Node, SchemaError, check_record, constraints, describe_node, exactly_one_of, field, in_range, node,
     non_blank, non_negative, ordered_before, positive,
 )
@@ -29,7 +30,7 @@ class Either(Node, checks=[exactly_one_of("category_id", "group_id")]):
 
 def failed(record) -> set[tuple[str | None, str]]:
     """(field, constraint name) of every violation."""
-    return {(v.field, v.target) for v in check_record(record)}
+    return {(v.field, v.constraint) for v in check_record(record)}
 
 
 class TestFieldConstraints(TestCase):
@@ -65,9 +66,11 @@ class TestFieldConstraints(TestCase):
     def test_a_violation_is_structured(self):
         record = Priced(amount=Decimal(-2))
         (violation,) = check_record(record)
-        self.assertEqual((violation.kind, violation.node_type, violation.id, violation.field, violation.target),
-                         ("constraint", Priced, record.id, "amount", "positive"))
-        self.assertIn("-2", violation.message)
+        self.assertIsInstance(violation, ConstraintBroken)
+        self.assertEqual((violation.node_type, violation.id, violation.field, violation.constraint),
+                         (Priced, record.id, "amount", "positive"))
+        self.assertIn("-2", violation.detail)
+        self.assertEqual(violation.render(), f"Priced.amount {violation.detail}")
 
     def test_several_violations_come_in_a_stable_order(self):
         record = Priced(amount=Decimal(0), label=" ", stars=9)
@@ -89,7 +92,7 @@ class TestClassConstraint(TestCase):
         for bad in (Either(), Either(category_id=1, group_id=2)):
             with self.subTest(bad=bad):
                 (violation,) = check_record(bad)
-                self.assertEqual((violation.field, violation.target), (None, "exactly_one_of"))
+                self.assertEqual((violation.field, violation.constraint), (None, "exactly_one_of"))
 
     def test_it_needs_two_distinct_names(self):
         for names in (("a",), ("a", "a")):
@@ -170,4 +173,4 @@ class TestVocabularyData(TestCase):
     def test_the_schema_reports_a_record_through_check(self):
         schema = build_schema()
         record = Rule(None, RegexSpec(" "))
-        self.assertEqual({(v.field, v.target) for v in schema.check(record)}, {("spec.pattern", "non_blank")})
+        self.assertEqual({(v.field, v.constraint) for v in schema.check(record)}, {("spec.pattern", "non_blank")})

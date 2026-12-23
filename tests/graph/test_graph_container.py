@@ -14,7 +14,9 @@ from graph_testmodel import (
 )
 from graph_world import day, make_world
 
-from budgie.graph import Graph, Id
+from budgie.graph import (
+    ConstraintBroken, DataCode, DuplicateKey, Graph, Id, IdentityMismatch, ReferenceDangling,
+)
 from budgie.graph.container import (
     Container, ContainerError, ContainerSpec, LoadRefused, ManifestMismatch, NotAProject, Owner, OwnerError,
     RevisionConflict, VersionChanged, VersionTooNew, VersionTooOld, backup_path, read_data, read_header,
@@ -207,7 +209,7 @@ class TestTheHeaderIsChecked(FileCase):
                                enums={k: v for k, v in ENUMS.items() if k != "goal_unit"})
         with self.assertRaises(ManifestMismatch) as caught:
             Container.open(self.path, ContainerSpec(APP, smaller, 1))
-        self.assertTrue(any("category_goal" in line for line in caught.exception.changes), caught.exception.changes)
+        self.assertTrue(any("category_goal" in change.place for change in caught.exception.changes), caught.exception.changes)
         self.assertIn("another shape", str(caught.exception))
 
     def test_a_hash_that_does_not_match_its_own_manifest_is_a_damaged_header(self):
@@ -263,8 +265,8 @@ class TestALoadIsRefusedWithTheBadRecordNamed(FileCase):
         self.raw_write("UPDATE nodes SET fields = ? WHERE id = ?", (canonical_json(text), str(self.w.t1.id)))
         error = self.refused()
         (problem,) = error.problems
-        self.assertEqual((problem.kind, problem.type_name, problem.id, problem.field),
-                         ("missing_field", "transaction", str(self.w.t1.id), "amount"))
+        self.assertEqual((problem.code, problem.type_name, problem.id, problem.field),
+                         (DataCode.MISSING_FIELD, "transaction", str(self.w.t1.id), "amount"))
         self.assertIn(str(self.w.t1.id), str(error))
         self.assertIn("amount", str(error))
 
@@ -275,7 +277,8 @@ class TestALoadIsRefusedWithTheBadRecordNamed(FileCase):
         self.raw_write("INSERT INTO nodes VALUES ('person', ?, '{oops')", (str(Id.new(Person)),))
         error = self.refused()
         self.assertEqual(len(error.problems), 3 * 1 + 2)
-        self.assertEqual({p.kind for p in error.problems}, {"missing_field", "unknown_type", "not_an_object"})
+        self.assertEqual({p.code for p in error.problems},
+                         {DataCode.MISSING_FIELD, DataCode.UNKNOWN_TYPE, DataCode.NOT_AN_OBJECT})
         self.assertIn(str(self.w.t1.id), str(error))
 
     def test_a_value_of_the_wrong_type_in_a_stored_row(self):
@@ -283,7 +286,7 @@ class TestALoadIsRefusedWithTheBadRecordNamed(FileCase):
         text["amount"] = 12
         self.raw_write("UPDATE nodes SET fields = ? WHERE id = ?", (canonical_json(text), str(self.w.t2.id)))
         (problem,) = self.refused().problems
-        self.assertEqual((problem.kind, problem.field), ("wrong_type", "amount"))
+        self.assertEqual((problem.code, problem.field), (DataCode.WRONG_TYPE, "amount"))
 
     def test_a_dangling_reference_is_found_by_the_kernel_checks_and_names_the_record(self):
         text = json.loads(self.rows()[("transaction", str(self.w.t1.id))])
@@ -291,7 +294,7 @@ class TestALoadIsRefusedWithTheBadRecordNamed(FileCase):
         self.raw_write("UPDATE nodes SET fields = ? WHERE id = ?", (canonical_json(text), str(self.w.t1.id)))
         error = self.refused()
         self.assertEqual(error.problems, ())
-        self.assertEqual({v.kind for v in error.violations}, {"dangling"})
+        self.assertEqual({type(v) for v in error.violations}, {ReferenceDangling})
         self.assertEqual(error.violations[0].id, self.w.t1.id)
         self.assertIn("Transaction.account", str(error))
 
@@ -299,20 +302,20 @@ class TestALoadIsRefusedWithTheBadRecordNamed(FileCase):
         wrong = str(Id.new(Categorization))
         self.raw_write("UPDATE nodes SET id = ? WHERE id = ?", (wrong, str(self.w.c1.id)))
         error = self.refused()
-        self.assertEqual({v.kind for v in error.violations}, {"identity"})
+        self.assertEqual({type(v) for v in error.violations}, {IdentityMismatch})
 
     def test_a_uniqueness_clash_in_the_stored_data(self):
         twin = replace(self.w.account, id=Id.new(Account))
         self.raw_write("INSERT INTO nodes VALUES ('account', ?, ?)",
                        (str(twin.id), codec_of(self.w.schema).encode(twin)))
-        self.assertEqual({v.kind for v in self.refused().violations}, {"unique"})
+        self.assertEqual({type(v) for v in self.refused().violations}, {DuplicateKey})
 
     def test_a_constraint_that_fails_in_the_stored_data(self):
         goal = self.w.goal
         text = json.loads(self.rows()[("category_goal", str(goal.id))])
         text["amount"] = "-5"
         self.raw_write("UPDATE nodes SET fields = ? WHERE id = ?", (canonical_json(text), str(goal.id)))
-        self.assertEqual({v.kind for v in self.refused().violations}, {"constraint"})
+        self.assertEqual({type(v) for v in self.refused().violations}, {ConstraintBroken})
 
     def test_a_refused_file_is_not_changed(self):
         self.raw_write("UPDATE nodes SET fields = '{}' WHERE type = 'person'")

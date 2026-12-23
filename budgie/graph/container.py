@@ -46,10 +46,10 @@ from budgie.graph.encoding import FORMAT, DataProblem, KindOf, codec_of, from_js
 from budgie.graph.errors import CommitRejected
 from budgie.graph.graph import Graph
 from budgie.graph.manifest import (
-    Manifest, build_manifest, diff_manifests, load_manifest, manifest_hash, manifest_text,
+    Manifest, ManifestChange, build_manifest, diff_manifests, load_manifest, manifest_hash, manifest_text,
 )
 from budgie.graph.schema import Schema
-from budgie.graph.violations import Violation
+from budgie.graph.violations import Violation, listed
 
 if TYPE_CHECKING:
     from budgie.graph.migrate import MigrationPlan, MigrationReport
@@ -104,11 +104,11 @@ class ManifestMismatch(ContainerError):
 
     Attributes
     ----------
-    changes : tuple[str, ...]
-        What differs, one line each, when the file carries its manifest (empty otherwise).
+    changes : tuple[ManifestChange, ...]
+        What differs, when the file carries its manifest (empty otherwise).
     """
 
-    def __init__(self, message: str, changes: tuple[str, ...] = ()) -> None:
+    def __init__(self, message: str, changes: tuple[ManifestChange, ...] = ()) -> None:
         super().__init__(message)
         self.changes = changes
 
@@ -136,10 +136,8 @@ class LoadRefused(ContainerError):
                  violations: Sequence[Violation] = ()) -> None:
         self.problems = tuple(problems)
         self.violations = tuple(violations)
-        lines = [p.message for p in self.problems] or [v.message for v in self.violations]
-        more = len(lines) - 5
-        shown = "; ".join(lines[:5]) + (f" (and {more} more)" if more > 0 else "")
-        super().__init__(f"{path} holds data that is refused: {shown}")
+        lines = [p.render() for p in self.problems] or [v.render() for v in self.violations]
+        super().__init__(f"{path} holds data that is refused: {listed(lines)}")
 
 
 class OwnerError(ContainerError):
@@ -416,10 +414,10 @@ def check_header(header: Header, spec: ContainerSpec) -> None:
             f"{header.path} is version {header.version} and this program reads version {spec.version}; "
             f"it must be migrated first", header.version, spec.version)
     if header.manifest_hash != spec.manifest_hash:
-        changes: tuple[str, ...] = ()
+        changes: tuple[ManifestChange, ...] = ()
         if header.manifest is not None:
-            changes = tuple(c.describe() for c in diff_manifests(header.manifest, spec.manifest) if c.affects_data)
-        shown = "; ".join(changes[:5]) + (f" (and {len(changes) - 5} more)" if len(changes) > 5 else "")
+            changes = tuple(c for c in diff_manifests(header.manifest, spec.manifest) if c.affects_data)
+        shown = listed([c.describe() for c in changes])
         raise ManifestMismatch(
             f"{header.path} says it is version {spec.version}, but its data has another shape than this "
             f"program's version {spec.version}" + (f": {shown}" if shown else "")

@@ -15,6 +15,7 @@ from budgie.graph import Node, OnDelete, Ref, node, ref
 from budgie.ledger.ids import GoalId
 from budgie.ledger.records.categories import CategoryRecord
 from budgie.ledger.records.groups import GroupRecord
+from budgie.ledger.violations import GoalInvalid, GoalProblem, LedgerRefused
 
 
 class GoalUnit(str, Enum):
@@ -47,8 +48,8 @@ class GoalRecord(Node):
 
     Raises
     ------
-    ValueError
-        When the amount is not a positive number, when it is set on neither a category nor a group (or on both), or when
+    LedgerRefused
+        (a ``ValueError``) When the amount is not a positive number, when it is set on neither a category nor a group (or on both), or when
         a goal on a category has no unit.
     """
 
@@ -62,11 +63,11 @@ class GoalRecord(Node):
     def __post_init__(self) -> None:
         Node.__post_init__(self)   # settles the id (zero-argument super() does not work in a slotted dataclass)
         if not self.amount.is_finite() or self.amount <= 0:
-            raise ValueError(f"a goal needs a positive amount, got {self.amount}")
+            raise LedgerRefused([GoalInvalid(GoalProblem.AMOUNT_NOT_POSITIVE, self.amount)])
         if (self.category_id is None) == (self.group_id is None):
-            raise ValueError("a goal is set on a category or on a group, and on exactly one of them")
+            raise LedgerRefused([GoalInvalid(GoalProblem.TARGET_NOT_ONE, self.amount)])
         if self.category_id is not None and self.per is None:
-            raise ValueError("a goal on a category needs a unit of time (per week, month, quarter or year)")
+            raise LedgerRefused([GoalInvalid(GoalProblem.UNIT_MISSING, self.amount)])
 
 
 __all__ = ["GoalRecord", "GoalUnit"]

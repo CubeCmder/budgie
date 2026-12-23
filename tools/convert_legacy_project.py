@@ -775,8 +775,8 @@ def load_graph(records: Sequence[Node], namer: Namer) -> tuple[Graph | None, lis
     except CommitRejected as error:
         found = []
         for violation in error.violations:
-            what = namer.anything(violation.id) if violation.id is not None else "the ledger"
-            found.append(Problem("model", what, str(violation.id), f"the new model refuses it: {violation.message}",
+            what = namer.anything(violation.id)
+            found.append(Problem("model", what, str(violation.id), f"the new model refuses it: {violation.render()}",
                                  "In the app, correct what the message names, then run this tool again."))
         return None, found
 

@@ -11,7 +11,7 @@ from hypothesis import HealthCheck, given, settings
 from manifest_strategies import graphs
 from toy_golden_data import make_v1
 
-from budgie.graph import CommitRejected, Graph
+from budgie.graph import CommitRejected, DataCode, Graph
 from budgie.graph.datacheck import derived_id, validate_data
 from budgie.graph.encoding import codec_of
 from budgie.graph.identity import derive_id_reference
@@ -33,8 +33,8 @@ def world_data():
 MANIFEST = build_manifest(build_schema(), 1)
 
 
-def kinds(data) -> set[str]:
-    return {p.kind for p in validate_data(MANIFEST, data)}
+def kinds(data) -> set[DataCode]:
+    return {p.code for p in validate_data(MANIFEST, data)}
 
 
 class TestValidateData(TestCase):
@@ -76,34 +76,34 @@ class TestValidateData(TestCase):
 
         bad = copy.deepcopy(data)
         bad["transaction"][txn]["account"] = "00000000-0000-0000-0000-000000000abc"
-        cases["dangling"] = bad
+        cases[DataCode.DANGLING] = bad
         bad = copy.deepcopy(data)
         bad["transaction"][txn]["account"] = person  # a person where an account is expected
-        cases["wrong_kind"] = bad
+        cases[DataCode.WRONG_KIND] = bad
         bad = copy.deepcopy(data)
         bad["transaction"][txn]["amount"] = "twelve"
-        cases["bad_value"] = bad
+        cases[DataCode.BAD_VALUE] = bad
         bad = copy.deepcopy(data)
         copy_id = "00000000-0000-0000-0000-0000000000f1"
         bad["account"][copy_id] = {**bad["account"][account], "name": "  CHEQUING "}  # the same name, same owner
-        cases["unique"] = bad
+        cases[DataCode.UNIQUE] = bad
         bad = copy.deepcopy(data)
         key = next(iter(bad["categorization"]))
         bad["categorization"]["00000000-0000-0000-0000-0000000000f2"] = bad["categorization"].pop(key)
-        cases["identity"] = bad
+        cases[DataCode.IDENTITY] = bad
         bad = copy.deepcopy(data)
         bad["person"][txn] = {"name": "x", "color": "y"}  # an id that is already a transaction's
-        cases["id_collision"] = bad
+        cases[DataCode.ID_COLLISION] = bad
         bad = copy.deepcopy(data)
         bad["rule"][next(iter(bad["rule"]))]["spec"]["pattern"] = "   "  # non_blank
-        cases["constraint"] = bad
+        cases[DataCode.CONSTRAINT] = bad
         bad = copy.deepcopy(data)
         bad["ghost"] = {txn.replace("0", "1", 1): {}}
-        cases["unknown_type"] = bad
+        cases[DataCode.UNKNOWN_TYPE] = bad
         for expected, broken in cases.items():
             with self.subTest(expected=expected):
                 self.assertIn(expected, kinds(broken))
-        for expected in ("dangling", "wrong_kind", "unique", "identity", "constraint"):
+        for expected in (DataCode.DANGLING, DataCode.WRONG_KIND, DataCode.UNIQUE, DataCode.IDENTITY, DataCode.CONSTRAINT):
             with self.subTest(kernel=expected), self.assertRaises(CommitRejected):
                 records, problems = codec_of(world.schema).decode_rows(
                     (t, i, json.dumps(f)) for t, rows in cases[expected].items() for i, f in rows.items())
@@ -113,13 +113,13 @@ class TestValidateData(TestCase):
     def test_a_pair_that_the_constraint_orders_wrongly_is_found(self):
         world, data = world_data()
         data["rule"][next(iter(data["rule"]))]["limits"] = [{"minimum": "5", "maximum": "2"}]
-        self.assertEqual({p.kind for p in validate_data(MANIFEST, data)}, {"constraint"})
+        self.assertEqual({p.code for p in validate_data(MANIFEST, data)}, {DataCode.CONSTRAINT})
 
     def test_a_constraint_the_manifest_names_but_this_code_does_not_have_is_reported(self):
         manifest = copy.deepcopy(MANIFEST)
         manifest["nodes"]["transaction"]["fields"][2]["constraints"].append(
             {"name": "palindrome", "version": 1, "params": {}})
-        self.assertIn("unknown_constraint", {p.kind for p in validate_data(manifest, {})})
+        self.assertIn(DataCode.UNKNOWN_CONSTRAINT, {p.code for p in validate_data(manifest, {})})
 
     def test_data_that_passes_is_data_the_kernel_loads(self):
         schema = build_schema()

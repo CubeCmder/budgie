@@ -7,10 +7,10 @@ from typing import Any
 
 from budgie.graph import fieldtypes as ft
 from budgie.graph.nodes import FieldDecl, Node, describe_node, describe_value
-from budgie.graph.violations import Violation
+from budgie.graph.violations import ConstraintBroken
 
 
-def check_record(record: Node) -> tuple[Violation, ...]:
+def check_record(record: Node) -> tuple[ConstraintBroken, ...]:
     """Check a record against its field constraints and class constraints.
 
     Constraints are also checked on the fields of value types held anywhere inside the record (in a
@@ -24,24 +24,23 @@ def check_record(record: Node) -> tuple[Violation, ...]:
 
     Returns
     -------
-    tuple[Violation, ...]
-        One violation (``kind="constraint"``) per failed check, ordered by field path then constraint name so
-        the result does not depend on set iteration order; empty when the record is valid. ``target`` is the
-        constraint's stable name and ``field`` the path of the field (``"constraints[0].lo"``), or ``None``
-        for a class constraint.
+    tuple[ConstraintBroken, ...]
+        One ``ConstraintBroken`` per failed check, ordered by field path then constraint name so the result does
+        not depend on set iteration order; empty when the record is valid. ``constraint`` is the constraint's
+        stable name and ``field`` the path of the field (``"constraints[0].lo"``), or ``None`` for a class
+        constraint.
     """
     decl = describe_node(type(record))
-    found: list[Violation] = []
+    found: list[ConstraintBroken] = []
     _fields(decl.fields, record, "", record, found)
     for check in decl.checks:
         message = check.failure(record)
         if message is not None:
-            found.append(Violation("constraint", type(record), record.id, None, check.name,
-                                   f"{type(record).__qualname__}: {message}"))
-    return tuple(sorted(found, key=lambda v: (v.field or "", str(v.target), v.message)))
+            found.append(ConstraintBroken(type(record), record.id, None, check.name, message))
+    return tuple(sorted(found, key=lambda v: (v.field or "", v.constraint, v.detail)))
 
 
-def _fields(fields: Iterable[FieldDecl], owner: object, prefix: str, root: Node, found: list[Violation]) -> None:
+def _fields(fields: Iterable[FieldDecl], owner: object, prefix: str, root: Node, found: list[ConstraintBroken]) -> None:
     """Check the fields of ``owner`` (a record or a value inside one) and descend into its values."""
     for each in fields:
         value = getattr(owner, each.name)
@@ -51,12 +50,11 @@ def _fields(fields: Iterable[FieldDecl], owner: object, prefix: str, root: Node,
         for constraint in each.constraints:
             message = constraint.failure(value, owner)
             if message is not None:
-                found.append(Violation("constraint", type(root), root.id, path, constraint.name,
-                                       f"{type(root).__qualname__}.{path} {message}"))
+                found.append(ConstraintBroken(type(root), root.id, path, constraint.name, message))
         _descend(each.type, value, path, root, found)
 
 
-def _descend(ftype: ft.FieldType, value: Any, path: str, root: Node, found: list[Violation]) -> None:
+def _descend(ftype: ft.FieldType, value: Any, path: str, root: Node, found: list[ConstraintBroken]) -> None:
     """Find the value types inside ``value`` and check their fields."""
     base, _ = ft.unwrap_optional(ftype)
     if isinstance(base, ft.ValueType | ft.ValueUnionType):

@@ -18,7 +18,9 @@ from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import KeywordSpec, RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
+from budgie.graph import ReferenceWrongType
 from budgie.ledger.refusals import refusal
+from budgie.ledger.violations import LedgerRefused
 from budgie.ledger.state import LedgerState
 from budgie.utils.timeutil import as_utc
 from datetime import datetime
@@ -87,16 +89,16 @@ class TestIdsOfTheWrongKindAreRefusedAsAReference(TestCase):
     """A reference holds the id of a record of the field's kind; the ledger refuses another kind, whatever it names."""
 
     def refused(self, write):
-        """Run ``write``: it must raise ``ValueError``, and the kernel's reason must be the wrong kind."""
-        reasons: list[str] = []
+        """Run ``write``: it must raise ``LedgerRefused``, and the kernel's reason must be the wrong kind."""
+        reasons: list[type] = []
 
         def note(error, graph, records):
-            reasons.extend(violation.kind for violation in error.violations)
+            reasons.extend(type(violation) for violation in error.violations)
             return refusal(error, graph, records)
 
-        with patch("budgie.ledger.state.refusal", note), self.assertRaises(ValueError):
+        with patch("budgie.ledger.state.refusal", note), self.assertRaises(LedgerRefused):
             write()
-        self.assertEqual(reasons, ["wrong_kind"])
+        self.assertEqual(reasons, [ReferenceWrongType])
 
     def test_each_reference_of_each_record_type(self):
         a = Ledger()

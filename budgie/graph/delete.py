@@ -13,7 +13,7 @@ from uuid import UUID
 
 from budgie.graph.edges import Edge
 from budgie.graph.refs import OnDelete
-from budgie.graph.violations import Violation
+from budgie.graph.violations import DeleteRestricted
 
 if TYPE_CHECKING:
     from budgie.graph.graph import Graph
@@ -85,11 +85,9 @@ class Blocker:
     field: str
     target: UUID
 
-    def violation(self) -> Violation:
-        """This blocker as a ``Violation`` (``kind="restrict"``)."""
-        return Violation("restrict", self.node_type, self.id, self.field, self.target,
-                         f"{self.node_type.__qualname__} {self.id} holds {self.target} in {self.field!r}, "
-                         f"which forbids deleting it")
+    def violation(self) -> DeleteRestricted:
+        """This blocker as a ``DeleteRestricted`` violation."""
+        return DeleteRestricted(self.node_type, self.id, self.field, self.target)
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,7 +129,7 @@ class DeletePlan:
         """The ids of every deleted record."""
         return frozenset(each.id for each in self.deleted)
 
-    def violations(self) -> tuple[Violation, ...]:
+    def violations(self) -> tuple[DeleteRestricted, ...]:
         """The blockers as violations."""
         return tuple(each.violation() for each in self.blocked)
 

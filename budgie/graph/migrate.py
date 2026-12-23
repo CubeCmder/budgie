@@ -66,7 +66,7 @@ from budgie.graph.encoding import (
 )
 from budgie.graph.errors import CommitRejected
 from budgie.graph.graph import Graph
-from budgie.graph.manifest import Manifest, diff_manifests, manifest_hash, validate_manifest
+from budgie.graph.manifest import Manifest, ManifestChange, diff_manifests, manifest_hash, validate_manifest
 from budgie.graph.operations import (
     AddEnum, AddField, AddMember, AddType, AddValueField, AddValueType, Context, ConvertField, ConvertValueField,
     DeleteWhere, DropEnum, DropField, DropMember, DropType, DropValueField, DropValueType, MapRecords,
@@ -74,6 +74,7 @@ from budgie.graph.operations import (
     RenameValueType, SetConstraint, Tally, apply_transforms, fingerprint_data,
 )
 from budgie.graph.schema import Schema
+from budgie.graph.violations import listed
 
 __all__ = [
     "AddEnum", "AddField", "AddMember", "AddType", "AddValueField", "AddValueType", "ConvertField",
@@ -128,12 +129,6 @@ class MigrationError(ContainerError):
             f"{self.message}. The file was not changed; a backup of it is at {backup}", self.mechanism,
             from_version=self.from_version, to_version=self.to_version, operation=self.operation,
             problems=self.problems, backup=backup)
-
-
-def _listed(problems: Sequence[str], shown: int = 5) -> str:
-    """The first few problems as one text, with the count of the rest."""
-    more = len(problems) - shown
-    return "; ".join(problems[:shown]) + (f" (and {more} more)" if more > 0 else "")
 
 
 # ---- steps and plans ----------------------------------------------------------------------------------
@@ -408,19 +403,19 @@ def _account(before: dict[str, set[str]], tally: Tally, data: Data, step: Step, 
             problems.append(f"{name} {id} appeared and no operation declared it")
     raise MigrationError(
         f"step {step.from_version} -> {step.version}, {operation.describe()}: the records do not add up: "
-        f"{_listed(problems)}", "P3", from_version=step.from_version, to_version=step.version,
+        f"{listed(problems)}", "P3", from_version=step.from_version, to_version=step.version,
         operation=operation.describe(), problems=problems)
 
 
 def _problem_texts(problems: Iterable[DataProblem]) -> list[str]:
-    return [p.message for p in problems]
+    return [p.render() for p in problems]
 
 
 def _validate(manifest: Manifest, data: Data, where: str, mechanism: str, step: Step | None) -> None:
     """P2: the data is valid for this snapshot, or ``MigrationError`` with every problem."""
     problems = _problem_texts(validate_data(manifest, data))
     if problems:
-        raise MigrationError(f"{where} is not valid: {_listed(problems)}", mechanism,
+        raise MigrationError(f"{where} is not valid: {listed(problems)}", mechanism,
                              from_version=None if step is None else step.from_version,
                              to_version=None if step is None else step.version, problems=problems)
 
@@ -493,15 +488,15 @@ def graph_from_data(schema: Schema, data: Data) -> Graph:
             try:
                 records.append(codec.decode_fields(type_name, id, data[type_name][id]))
             except EncodingError as error:
-                problems.append(error.problem.message)
+                problems.append(error.problem.render())
     if problems:
-        raise MigrationError(f"the migrated data is refused by the current version: {_listed(problems)}", "P4",
+        raise MigrationError(f"the migrated data is refused by the current version: {listed(problems)}", "P4",
                              problems=problems)
     try:
         return Graph.load(schema, records)
     except CommitRejected as error:
-        texts = [v.message for v in error.violations]
-        raise MigrationError(f"the migrated data fails the checks of the current version: {_listed(texts)}",
+        texts = [v.render() for v in error.violations]
+        raise MigrationError(f"the migrated data fails the checks of the current version: {listed(texts)}",
                              "P4", problems=texts) from error
 
 
@@ -580,13 +575,13 @@ def _check_migratable(header: Header, spec: ContainerSpec, plan: MigrationPlan) 
             f"(version {plan.minimum}); it cannot be opened.{opens}", header.version, spec.version)
     snapshot = plan.snapshot(header.version)
     if manifest_hash(snapshot) != header.manifest_hash:
-        changes: tuple[str, ...] = ()
+        changes: tuple[ManifestChange, ...] = ()
         if header.manifest is not None:
-            changes = tuple(c.describe() for c in diff_manifests(header.manifest, snapshot) if c.affects_data)
+            changes = tuple(c for c in diff_manifests(header.manifest, snapshot) if c.affects_data)
         raise ManifestMismatch(
             f"{header.path} says it is version {header.version}, but its data has another shape than version "
             f"{header.version} (its manifest hash is not that of the snapshot)"
-            + (f": {_listed(changes, 3)}" if changes else "") + "; it is not migrated", changes)
+            + (f": {listed([c.describe() for c in changes])}" if changes else "") + "; it is not migrated", changes)
     if manifest_hash(plan.snapshot(spec.version)) != spec.manifest_hash:
         raise ManifestMismatch(f"this program's own schema is not the committed snapshot of version "
                                f"{spec.version}; run the snapshot check and write the snapshot")
@@ -603,7 +598,7 @@ def _rows_to_data(rows: Iterable[tuple[str, str, str]]) -> Data:
         except ValueError as error:
             bad.append(f"{type_name} {id}: the stored text is not JSON ({error})")
     if bad:
-        raise MigrationError(f"the file holds rows that cannot be read: {_listed(bad)}", "P2", problems=bad)
+        raise MigrationError(f"the file holds rows that cannot be read: {listed(bad)}", "P2", problems=bad)
     return data
 
 
@@ -631,7 +626,7 @@ def _read_back(connection: sqlite3.Connection, spec: ContainerSpec, graph: Graph
                  if meant[(t, i)] != stored[(t, i)]]
     if not problems:
         records, bad = codec_of(spec.schema).decode_rows(found)
-        problems = [p.message for p in bad]
+        problems = [p.render() for p in bad]
         by_type: dict[type, dict[Any, Any]] = {}
         for record in records:
             by_type.setdefault(type(record), {})[record.id] = record
@@ -639,7 +634,7 @@ def _read_back(connection: sqlite3.Connection, spec: ContainerSpec, graph: Graph
             if by_type.get(cls, {}) != dict(graph.all(cls)):
                 problems.append(f"the {spec.schema.name_of(cls)} records read back differ from the migrated ones")
     if problems:
-        raise MigrationError(f"what was written is not what was meant: {_listed(problems)}", "P5",
+        raise MigrationError(f"what was written is not what was meant: {listed(problems)}", "P5",
                              problems=problems)
 
 

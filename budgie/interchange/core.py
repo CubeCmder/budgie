@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Generic, NamedTuple, Optional, Protocol, TypeVar, Union
 
-from budgie.utils.errors import StalePlanError
+from budgie.utils.errors import PlannedWork, StalePlanError
 from budgie.ledger.state import LedgerState
 
 # Where something is in a source: a line number for line-based files, a path such as "Expense > Food" for trees.
@@ -310,7 +310,7 @@ class Resolution(Generic[R]):
             If ``state`` is not the plan's base state.
         """
         if state is not self.base:
-            raise StalePlanError("the ledger changed since this import was planned; plan it again")
+            raise StalePlanError(PlannedWork.IMPORT)
         return self.subject.apply(state, self.records) if self.records else state
 
 

@@ -4,11 +4,13 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Optional
+from enum import Enum
+from typing import TYPE_CHECKING, ClassVar, Optional
 
 from budgie.ledger.diff import StateDiff, diff
 from budgie.session.history import History, HistoryEntry, describe_diff, label_of
 from budgie.ledger.state import LedgerState
+from budgie.utils.errors import Refused
 
 if TYPE_CHECKING:
     from budgie.ledger.graph.ledger import Ledger
@@ -18,8 +20,27 @@ if TYPE_CHECKING:
 Change = Callable[[LedgerState], LedgerState]
 
 
-class StaleStateError(RuntimeError):
+class SessionCode(Enum):
+    """The kinds of violation of a session."""
+
+    PREVIEW_STALE = "preview_stale"
+
+
+@dataclass(frozen=True, slots=True)
+class PreviewStale:
+    """A preview was computed against a state that is no longer the session's current one."""
+
+    code: ClassVar[Enum] = SessionCode.PREVIEW_STALE
+
+    def render(self) -> str:
+        return "State changed since this preview was computed; preview again."
+
+
+class StaleStateError(Refused, RuntimeError):
     """Raised when committing a preview computed against a state that is no longer current."""
+
+    def __init__(self) -> None:
+        super().__init__([PreviewStale()])
 
 
 @dataclass(frozen=True)
@@ -155,7 +176,7 @@ class Session:
             If the state changed since the preview was computed.
         """
         if preview.before is not self._state:
-            raise StaleStateError("State changed since this preview was computed; preview again.")
+            raise StaleStateError()
         if preview.is_noop:
             return self._state
 

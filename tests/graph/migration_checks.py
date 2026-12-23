@@ -37,7 +37,7 @@ def outcome(plan: MigrationPlan, schema: Schema, version: int, data: Data) -> tu
         raise AssertionError(f"the migration failed in {error.mechanism}, which a valid graph must not meet: "
                              f"{error}") from error
     problems = validate_data(plan.snapshot(plan.latest), result.data)
-    assert not problems, f"the result is not valid for the newest snapshot: {[p.message for p in problems[:3]]}"
+    assert not problems, f"the result is not valid for the newest snapshot: {[p.render() for p in problems[:3]]}"
     assert result.graph is not None
     return "migrated", canonical_json(result.data)
 

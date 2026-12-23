@@ -21,7 +21,7 @@ from uuid import UUID
 
 from budgie.graph import Delta, Graph, Schema, Violation
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
-from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType, refuse_root_name
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
 from budgie.ledger.records.goals import GoalRecord, GoalUnit
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord, MembershipSource
@@ -30,6 +30,7 @@ from budgie.ledger.records.rules import (
     AllOf, AmountConstraint, AnyOf, DateConstraint, Direction, KeywordSpec, MatchField, Not, RegexSpec, RuleRecord,
 )
 from budgie.ledger.records.transaction import TransactionRecord
+from budgie.ledger.violations import LevelInconsistent, RootNotAKind
 
 #: The namespaces of the node types and the enums, written once and never changed (see the module note).
 NAMESPACES: Final[dict[str, UUID]] = {
@@ -55,9 +56,8 @@ NAMESPACES: Final[dict[str, UUID]] = {
 #: The four names a level-One category may have, in the form that is stored.
 KIND_NAMES: Final[frozenset[str]] = frozenset(kind.value for kind in CategoryType)
 
-#: What the ``target`` of a violation of ``category_rules`` says, so a caller can tell the refusals apart.
-LEVEL_INCONSISTENT: Final = "category_level"
-ROOT_NAME_NOT_A_KIND: Final = "root_name"
+#: The four names of a level-One category, in the order of ``CategoryType`` (what ``RootNotAKind`` lists).
+ROOT_KINDS: Final[tuple[str, ...]] = tuple(kind.value for kind in CategoryType)
 
 
 def category_rules(before: Graph, after: Graph, delta: Delta) -> Iterator[Violation]:
@@ -79,9 +79,8 @@ def category_rules(before: Graph, after: Graph, delta: Delta) -> Iterator[Violat
     Yields
     ------
     Violation
-        ``kind="rule"`` with ``target`` one of ``LEVEL_INCONSISTENT`` (a level that is not the parent's plus one, or
-        not One for a root) or ``ROOT_NAME_NOT_A_KIND`` (a root that is not named after one of the four kinds). A
-        ledger may hold fewer than four kinds.
+        ``LevelInconsistent`` (a level that is not the parent's plus one, or not One for a root) or ``RootNotAKind``
+        (a root that is not named after one of the four kinds). A ledger may hold fewer than four kinds.
     """
     part = delta.of(CategoryRecord)
     touched = [*part.added.values(), *(change.new for change in part.changed.values())]
@@ -91,16 +90,14 @@ def category_rules(before: Graph, after: Graph, delta: Delta) -> Iterator[Violat
         if each.parent_id is None:
             expected: int = CategoryLevel.One
             if each.name not in KIND_NAMES:
-                yield Violation("rule", CategoryRecord, each.id, "name", ROOT_NAME_NOT_A_KIND,
-                                refuse_root_name(each.name))
+                yield RootNotAKind(CategoryRecord, each.id, each.name, ROOT_KINDS)
         else:
             parent = after.all(CategoryRecord).get(each.parent_id)
             if parent is None:  # a dangling parent is the reference check's to report, and it ran first
                 continue
             expected = parent.level + 1
         if each.level != expected:
-            yield Violation("rule", CategoryRecord, each.id, "level", LEVEL_INCONSISTENT,
-                            f"category {each.id} has level {each.level!r}, which does not follow its parent")
+            yield LevelInconsistent(CategoryRecord, each.id, int(each.level))
 
 
 BUDGIE: Final[Schema] = Schema(
@@ -139,6 +136,6 @@ BUDGIE: Final[Schema] = Schema(
 )
 
 __all__ = [
-    "BUDGIE", "KIND_NAMES", "LEVEL_INCONSISTENT", "NAMESPACES", "ROOT_NAME_NOT_A_KIND",
+    "BUDGIE", "KIND_NAMES", "NAMESPACES", "ROOT_KINDS",
     "category_rules",
 ]

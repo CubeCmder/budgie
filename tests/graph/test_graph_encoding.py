@@ -13,7 +13,7 @@ from graph_kitchen import (
     Box, Color, Dot, Gadget, Label, Mood, Owner, Span, Thing, build_kitchen,
 )
 
-from budgie.graph import Graph, Id, SchemaError, edge
+from budgie.graph import DataCode, Graph, Id, SchemaError, edge
 from budgie.graph.encoding import (
     FORMAT, EncodingError, canonical_json, codec_of, from_json,
 )
@@ -235,17 +235,17 @@ class TestRefusals(TestCase):
         problem = caught.exception.problem
         self.assertEqual(problem.type_name, "thing")
         self.assertEqual(problem.id, str(record.id))
-        self.assertIn("thing", problem.message)
-        self.assertIn(str(record.id), problem.message)
+        self.assertIn("thing", problem.render())
+        self.assertIn(str(record.id), problem.render())
         return problem
 
     def test_a_missing_field(self):
         problem = self.problem(lambda d: d.pop("i"))
-        self.assertEqual((problem.kind, problem.field), ("missing_field", "i"))
+        self.assertEqual((problem.code, problem.field), (DataCode.MISSING_FIELD, "i"))
 
     def test_an_unknown_key_is_refused_and_not_dropped(self):
         problem = self.problem(lambda d: d.update(extra=1))
-        self.assertEqual((problem.kind, problem.field), ("unknown_field", "extra"))
+        self.assertEqual((problem.code, problem.field), (DataCode.UNKNOWN_FIELD, "extra"))
 
     def test_a_value_of_the_wrong_type_for_each_kind_of_field(self):
         cases = {
@@ -255,62 +255,62 @@ class TestRefusals(TestCase):
         for name, bad in cases.items():
             with self.subTest(field=name):
                 problem = self.problem(lambda d: d.__setitem__(name, bad))
-                self.assertEqual((problem.kind, problem.field), ("wrong_type", name))
+                self.assertEqual((problem.code, problem.field), (DataCode.WRONG_TYPE, name))
 
     def test_a_bool_is_not_an_int_and_an_int_is_not_a_bool(self):
-        self.assertEqual(self.problem(lambda d: d.__setitem__("i", True)).kind, "wrong_type")
-        self.assertEqual(self.problem(lambda d: d.__setitem__("b", 0)).kind, "wrong_type")
-        self.assertEqual(self.problem(lambda d: d.__setitem__("f", True)).kind, "wrong_type")
+        self.assertEqual(self.problem(lambda d: d.__setitem__("i", True)).code, DataCode.WRONG_TYPE)
+        self.assertEqual(self.problem(lambda d: d.__setitem__("b", 0)).code, DataCode.WRONG_TYPE)
+        self.assertEqual(self.problem(lambda d: d.__setitem__("f", True)).code, DataCode.WRONG_TYPE)
 
     def test_none_for_a_field_that_is_not_optional(self):
-        self.assertEqual(self.problem(lambda d: d.__setitem__("s", None)).kind, "wrong_type")
-        self.assertEqual(self.problem(lambda d: d.__setitem__("color", None)).kind, "wrong_type")
+        self.assertEqual(self.problem(lambda d: d.__setitem__("s", None)).code, DataCode.WRONG_TYPE)
+        self.assertEqual(self.problem(lambda d: d.__setitem__("color", None)).code, DataCode.WRONG_TYPE)
 
     def test_a_non_finite_decimal_is_refused_on_decode(self):
         for text in ("NaN", "Infinity", "-inf", "sNaN"):
             with self.subTest(text=text):
                 problem = self.problem(lambda d: d.__setitem__("d", text))
-                self.assertEqual((problem.kind, problem.field), ("non_finite", "d"))
+                self.assertEqual((problem.code, problem.field), (DataCode.NON_FINITE, "d"))
 
     def test_a_non_finite_decimal_is_refused_on_encode(self):
         for value in (Decimal("NaN"), Decimal("Infinity"), Decimal("-Infinity")):
             with self.subTest(value=value), self.assertRaises(EncodingError) as caught:
                 CODEC.encode_fields(thing(d=value))
-            self.assertEqual((caught.exception.problem.kind, caught.exception.problem.field),
-                             ("non_finite", "d"))
+            self.assertEqual((caught.exception.problem.code, caught.exception.problem.field),
+                             (DataCode.NON_FINITE, "d"))
 
     def test_a_non_finite_float_is_refused_both_ways(self):
         for value in (float("nan"), float("inf"), -float("inf")):
             with self.subTest(value=value), self.assertRaises(EncodingError) as caught:
                 CODEC.encode_fields(thing(f=value))
-            self.assertEqual(caught.exception.problem.kind, "non_finite")
-        self.assertEqual(self.problem(lambda d: d.__setitem__("f", 1e999)).kind, "non_finite")
+            self.assertEqual(caught.exception.problem.code, DataCode.NON_FINITE)
+        self.assertEqual(self.problem(lambda d: d.__setitem__("f", 1e999)).code, DataCode.NON_FINITE)
         with self.assertRaises(EncodingError) as caught:
             CODEC.decode("thing", str(uuid4()), '{"f": NaN}')
-        self.assertEqual(caught.exception.problem.kind, "not_an_object")  # the JSON token itself is refused
+        self.assertEqual(caught.exception.problem.code, DataCode.NOT_AN_OBJECT)  # the JSON token itself is refused
 
     def test_malformed_decimal_text(self):
         for text in ("", " 1", "1 ", "1_0", "0x10", "1e", "\u0663", "--1"):
             with self.subTest(text=text):
-                self.assertEqual(self.problem(lambda d: d.__setitem__("d", text)).kind, "bad_value")
+                self.assertEqual(self.problem(lambda d: d.__setitem__("d", text)).code, DataCode.BAD_VALUE)
 
     def test_a_naive_datetime_is_refused_on_encode(self):
         with self.assertRaises(EncodingError) as caught:
             CODEC.encode_fields(thing(at=datetime(2026, 1, 1)))
-        self.assertEqual((caught.exception.problem.kind, caught.exception.problem.field), ("naive_datetime", "at"))
+        self.assertEqual((caught.exception.problem.code, caught.exception.problem.field), (DataCode.NAIVE_DATETIME, "at"))
         with self.assertRaises(EncodingError):
             CODEC.encode_fields(thing(opt_at=datetime(2026, 1, 1)))
 
     def test_a_naive_datetime_text_is_refused_on_decode(self):
         for text in ("2026-03-04T12:00:00", "2026-03-04"):
             with self.subTest(text=text):
-                self.assertEqual(self.problem(lambda d: d.__setitem__("at", text)).kind, "naive_datetime")
-        self.assertEqual(self.problem(lambda d: d.__setitem__("at", "tomorrow")).kind, "bad_value")
+                self.assertEqual(self.problem(lambda d: d.__setitem__("at", text)).code, DataCode.NAIVE_DATETIME)
+        self.assertEqual(self.problem(lambda d: d.__setitem__("at", "tomorrow")).code, DataCode.BAD_VALUE)
 
     def test_a_date_must_be_written_as_a_plain_date(self):
         for text in ("2026-3-4", "20260304", "2026-03-04T00:00:00", "04/03/2026"):
             with self.subTest(text=text):
-                self.assertEqual(self.problem(lambda d: d.__setitem__("day", text)).kind, "bad_value")
+                self.assertEqual(self.problem(lambda d: d.__setitem__("day", text)).code, DataCode.BAD_VALUE)
         with self.assertRaises(EncodingError):
             CODEC.encode_fields(thing(day=NOON))  # a datetime is not a date
 
@@ -318,70 +318,70 @@ class TestRefusals(TestCase):
         good = "abcdef01-2345-4789-abcd-ef0123456789"
         for text in (good.upper(), "{" + good + "}", good.replace("-", ""), good[:-1], "urn:uuid:" + good, ""):
             with self.subTest(text=text):
-                self.assertEqual(self.problem(lambda d: d.__setitem__("uid", text)).kind, "bad_value")
-                self.assertEqual(self.problem(lambda d: d.__setitem__("owner", text)).kind, "bad_value")
+                self.assertEqual(self.problem(lambda d: d.__setitem__("uid", text)).code, DataCode.BAD_VALUE)
+                self.assertEqual(self.problem(lambda d: d.__setitem__("owner", text)).code, DataCode.BAD_VALUE)
 
     def test_an_unknown_enum_member_and_an_alias_name(self):
-        self.assertEqual(self.problem(lambda d: d.__setitem__("color", "PURPLE")).kind, "unknown_member")
-        self.assertEqual(self.problem(lambda d: d.__setitem__("color", "CRIMSON")).kind, "unknown_member")
+        self.assertEqual(self.problem(lambda d: d.__setitem__("color", "PURPLE")).code, DataCode.UNKNOWN_MEMBER)
+        self.assertEqual(self.problem(lambda d: d.__setitem__("color", "CRIMSON")).code, DataCode.UNKNOWN_MEMBER)
 
     def test_union_references_refuse_what_they_cannot_hold(self):
         cases = {
-            "either": ({"kind": "thing", "id": str(uuid4())}, "unknown_kind", "either.kind"),
-            "tinted": ({"enum": "color", "member": "RED"}, "unknown_kind", "tinted.enum"),
-            "tinted ": ({"enum": "mood", "member": "BORED"}, "unknown_member", "tinted.member"),
-            "either ": ({"kind": "gadget", "id": "nope"}, "bad_value", "either.id"),
-            "either  ": ({"kind": "gadget"}, "wrong_type", "either"),
-            "either   ": (str(uuid4()), "wrong_type", "either"),
+            "either": ({"kind": "thing", "id": str(uuid4())}, DataCode.UNKNOWN_KIND, "either.kind"),
+            "tinted": ({"enum": "color", "member": "RED"}, DataCode.UNKNOWN_KIND, "tinted.enum"),
+            "tinted ": ({"enum": "mood", "member": "BORED"}, DataCode.UNKNOWN_MEMBER, "tinted.member"),
+            "either ": ({"kind": "gadget", "id": "nope"}, DataCode.BAD_VALUE, "either.id"),
+            "either  ": ({"kind": "gadget"}, DataCode.WRONG_TYPE, "either"),
+            "either   ": (str(uuid4()), DataCode.WRONG_TYPE, "either"),
         }
         for label, (value, kind, path) in cases.items():
             with self.subTest(case=label):
                 problem = self.problem(lambda d: d.__setitem__(label.strip(), value))
-                self.assertEqual((problem.kind, problem.field), (kind, path))
+                self.assertEqual((problem.code, problem.field), (kind, path))
 
     def test_a_value_union_needs_a_known_tag(self):
         def drop_tag(d):
             del d["shape"]["type"]
-        self.assertEqual(self.problem(drop_tag).kind, "missing_field")
+        self.assertEqual(self.problem(drop_tag).code, DataCode.MISSING_FIELD)
         problem = self.problem(lambda d: d["shape"].__setitem__("type", "circle"))
-        self.assertEqual((problem.kind, problem.field), ("unknown_tag", "shape.type"))
+        self.assertEqual((problem.code, problem.field), (DataCode.UNKNOWN_TAG, "shape.type"))
 
     def test_the_path_names_the_field_inside_nested_values(self):
         problem = self.problem(lambda d: d["shape"]["items"][1].__setitem__("text", 5))
-        self.assertEqual((problem.kind, problem.field), ("wrong_type", "shape.items[1].text"))
+        self.assertEqual((problem.code, problem.field), (DataCode.WRONG_TYPE, "shape.items[1].text"))
         problem = self.problem(lambda d: d["shapes"][0].pop("weight"))
-        self.assertEqual((problem.kind, problem.field), ("missing_field", "shapes[0].weight"))
+        self.assertEqual((problem.code, problem.field), (DataCode.MISSING_FIELD, "shapes[0].weight"))
         problem = self.problem(lambda d: d["owners"].__setitem__(1, "x"))
-        self.assertEqual((problem.kind, problem.field), ("bad_value", "owners[1]"))
+        self.assertEqual((problem.code, problem.field), (DataCode.BAD_VALUE, "owners[1]"))
         problem = self.problem(lambda d: d["dots"].append({"x": 1, "y": "2"}))
         self.assertEqual(problem.field, "dots[1].y")
 
     def test_a_set_with_a_repeated_item_is_refused(self):
         problem = self.problem(lambda d: d["tags"].append("a"))
-        self.assertEqual((problem.kind, problem.field), ("duplicate_item", "tags"))
+        self.assertEqual((problem.code, problem.field), (DataCode.DUPLICATE_ITEM, "tags"))
 
     def test_values_the_class_itself_refuses_are_reported_as_rejected(self):
         problem = self.problem(lambda d: d.__setitem__("span", {"low": 5, "high": 1}))
-        self.assertEqual(problem.kind, "rejected")
-        self.assertIn("low 5 is above high 1", problem.message)
+        self.assertEqual(problem.code, DataCode.REJECTED)
+        self.assertIn("low 5 is above high 1", problem.render())
 
     def test_data_that_is_not_an_object(self):
         record = thing()
         for data in ([], "x", 5, None):
             with self.subTest(data=data), self.assertRaises(EncodingError) as caught:
                 CODEC.decode_fields("thing", str(record.id), data)
-            self.assertEqual(caught.exception.problem.kind, "wrong_type")
+            self.assertEqual(caught.exception.problem.code, DataCode.WRONG_TYPE)
 
     def test_unknown_type_bad_id_and_text_that_is_not_json(self):
         with self.assertRaises(EncodingError) as caught:
             CODEC.decode_fields("widget", str(uuid4()), {})
-        self.assertEqual(caught.exception.problem.kind, "unknown_type")
+        self.assertEqual(caught.exception.problem.code, DataCode.UNKNOWN_TYPE)
         with self.assertRaises(EncodingError) as caught:
             CODEC.decode_fields("thing", "not-a-uuid", CODEC.encode_fields(thing()))
-        self.assertEqual(caught.exception.problem.kind, "bad_id")
+        self.assertEqual(caught.exception.problem.code, DataCode.BAD_ID)
         with self.assertRaises(EncodingError) as caught:
             CODEC.decode("thing", str(uuid4()), "{oops")
-        self.assertEqual(caught.exception.problem.kind, "not_an_object")
+        self.assertEqual(caught.exception.problem.code, DataCode.NOT_AN_OBJECT)
 
     def test_encoding_refuses_a_value_of_the_wrong_type_too(self):
         for name, bad in {"s": 5, "i": 1.5, "owner": "x", "tags": ["a"], "nums": [1], "color": "RED",
@@ -390,15 +390,15 @@ class TestRefusals(TestCase):
             with self.subTest(field=name), self.assertRaises(EncodingError) as caught:
                 CODEC.encode_fields(record)
             problem = caught.exception.problem
-            self.assertEqual((problem.kind, problem.type_name, problem.id, problem.field),
-                             ("wrong_type", "thing", str(record.id), name))
+            self.assertEqual((problem.code, problem.type_name, problem.id, problem.field),
+                             (DataCode.WRONG_TYPE, "thing", str(record.id), name))
 
     def test_an_unregistered_record_type_is_refused(self):
         class Stray:
             id = UUID(int=1)
         with self.assertRaises(EncodingError) as caught:
             CODEC.encode_fields(Stray())  # type: ignore[arg-type]
-        self.assertEqual(caught.exception.problem.kind, "unknown_type")
+        self.assertEqual(caught.exception.problem.code, DataCode.UNKNOWN_TYPE)
 
 
 class TestEveryProblemIsReportedByTheLoader(TestCase):
@@ -420,7 +420,7 @@ class TestEveryProblemIsReportedByTheLoader(TestCase):
         ]
         records, problems = CODEC.decode_rows(rows)
         self.assertEqual({r.id for r in records}, {good.id, OWNER.id})
-        self.assertEqual(sorted(p.kind for p in problems),
+        self.assertEqual(sorted(p.code.value for p in problems),
                          ["missing_field", "not_an_object", "unknown_type", "wrong_type"])
 
     def test_a_row_that_would_break_the_batch_parse_is_found_alone(self):

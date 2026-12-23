@@ -17,7 +17,7 @@ from graph_world import make_world
 from hypothesis import HealthCheck, find, given, settings
 from manifest_strategies import graphs
 
-from budgie.graph import Graph, Id
+from budgie.graph import DataCode, Graph, Id
 from budgie.graph.datacheck import Data, derived_id, validate_data
 from budgie.graph.encoding import codec_of
 from budgie.graph.identity import derive_id_reference
@@ -80,7 +80,7 @@ class Model:
 
     def valid(self, manifest: Manifest, data: Data) -> None:
         problems = validate_data(manifest, data)
-        assert not problems, [p.message for p in problems[:3]]
+        assert not problems, [p.render() for p in problems[:3]]
 
 
 class TestNodeAndFieldOperations(TestCase):
@@ -177,8 +177,8 @@ class TestNodeAndFieldOperations(TestCase):
         positive = {"name": "positive", "version": 1, "params": {}}
         after, data, _ = run(V1, golden_v1(), SetConstraint("book", "pages", "positive", positive))
         problems = validate_data(after, data)
-        self.assertEqual([p.kind for p in problems], ["constraint"])  # the book with no page: repair first
-        self.assertIn("positive", problems[0].message)
+        self.assertEqual([p.code for p in problems], [DataCode.CONSTRAINT])  # the book with no page: repair first
+        self.assertIn("positive", problems[0].render())
         gone = SetConstraint("book", "pages", "non_negative", None).transform(V1)
         self.assertEqual(next(e for e in gone["nodes"]["book"]["fields"] if e["name"] == "pages")["constraints"], [])
         replaced = SetConstraint("note", "stars", "range", {"name": "range", "version": 1,
@@ -193,7 +193,7 @@ class TestNodeAndFieldOperations(TestCase):
         data = encoded(world.schema, [world.person, world.account, world.shared])
         after = SetConstraint("account", None, "exactly_one_of", rule).transform(build_manifest(world.schema, 1))
         found = validate_data(after, data)
-        self.assertTrue(found and all(p.kind == "constraint" for p in found), found)
+        self.assertTrue(found and all(p.code is DataCode.CONSTRAINT for p in found), found)
         self.assertEqual(model.manifest["nodes"]["account"]["constraints"], [])
         with self.assertRaisesRegex(Refusal, "value type"):
             SetConstraint("note", None, "x", rule).transform(V1)
@@ -450,6 +450,6 @@ class TestOperationsOnGeneratedData(TestCase):
                     except Refusal:
                         return  # a named refusal (two ids that meet) is allowed; a wrong result is not
                     problems = validate_data(after, moved)
-                    assert not problems, [p.message for p in problems[:3]]
+                    assert not problems, [p.render() for p in problems[:3]]
 
                 check()

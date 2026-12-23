@@ -32,8 +32,10 @@ from budgie.graph.edges import Edge, EdgeRef
 from budgie.graph.errors import CommitRejected
 from budgie.graph.index import Index, IndexBuilder, rebuild
 from budgie.graph.nodes import Node
-from budgie.graph.schema import Schema
-from budgie.graph.violations import Violation
+from budgie.graph.schema import IdentityDisagrees, Schema
+from budgie.graph.violations import (
+    ConflictingWrites, IdentityMismatch, IdReused, TypeUnknown, Violation, WriteConflict,
+)
 
 
 class Graph:
@@ -116,7 +118,7 @@ class Graph:
         loaded = [record for each in by_type.values() for record in each]
         _checks.check_references(graph, loaded, plans, found)
         _checks.check_constraints(graph, loaded, plans, found)
-        _checks.check_unique(graph, loaded, plans, found)
+        _checks.check_unique(graph, loaded, plans, found, puts)
         _checks.check_cycles(graph, loaded, plans, found)
         if not found and schema.rules and loaded:
             delta = delta_from_pairs({each: {record.id: (None, record) for record in recs}
@@ -547,7 +549,7 @@ class Tx:
         if self._pending is None or self._pending[0] != len(self._ops):
             found: list[Violation] = []
             built = _build(self._base, self._ops, found)
-            shape = [v for v in found if v.kind in _SHAPE_KINDS]
+            shape = [v for v in found if v.is_misuse]
             if shape:
                 raise CommitRejected(_ordered(shape))
             self._pending = (len(self._ops), built[0])
@@ -576,14 +578,14 @@ class Tx:
         self._open()
         self._done = True
         found: list[Violation] = []
-        graph, delta = _build(self._base, self._ops, found)
-        if not any(v.kind in _SHAPE_KINDS for v in found) and delta:
+        graph, delta, written = _build(self._base, self._ops, found)
+        if not any(v.is_misuse for v in found) and delta:
             plans = self._base._plans
             records = [new for part in delta.parts.values()
                        for new in (*part.added.values(), *(c.new for c in part.changed.values()))]
             _checks.check_references(graph, records, plans, found)
             _checks.check_constraints(graph, records, plans, found)
-            _checks.check_unique(graph, records, plans, found)
+            _checks.check_unique(graph, records, plans, found, written)
             _checks.check_cycles(graph, records, plans, found)
             if not found:
                 for rule in self._base.schema.rules:
@@ -596,14 +598,14 @@ class Tx:
         return graph, delta
 
 
-#: Violations that mean a record could not be placed in the graph at all.
-_SHAPE_KINDS = frozenset({"unknown_type", "identity", "duplicate_identity", "id_collision", "conflicting_ops"})
-
-
 def _ordered(found: list[Violation]) -> list[Violation]:
-    """Sort violations so the error does not depend on set or map iteration order."""
-    return sorted(found, key=lambda v: (v.kind, v.node_type.__qualname__ if v.node_type else "",
-                                        v.id.int if v.id else 0, v.field or "", v.message))
+    """Sort violations so the error does not depend on set or map iteration order.
+
+    The order is the code (its enum, then its stable name), the type, the id and last the sentence, which holds
+    every other fact. It is computed only when a commit fails.
+    """
+    return sorted(found, key=lambda v: (type(v.code).__name__, str(v.code.value),
+                                        getattr(v.node_type, "__qualname__", ""), v.id.int, v.render()))
 
 
 # ---- building the end state ---------------------------------------------------------------------------
@@ -691,31 +693,27 @@ def _resolve(base: Graph, ops: Iterable[_Put | _Delete | Node], found: list[Viol
             cls = type(record)
             plan = plans.by_type.get(cls)
             if plan is None:
-                found.append(Violation("unknown_type", cls, record.id, None, None,
-                                       f"{cls.__qualname__} is not a node type of this schema"))
+                found.append(TypeUnknown(cls, record.id))
                 continue
             if plan.has_identity:
                 try:
                     record = schema.complete(record)
+                except IdentityDisagrees as error:
+                    found.append(IdentityMismatch(cls, record.id, error.expected))
+                    continue
                 except ValueError as error:
-                    found.append(Violation("identity", cls, record.id, None, None, str(error)))
+                    found.append(IdentityMismatch(cls, record.id, None, str(error)))
                     continue
             earlier = puts.setdefault(record.id, record)  # one hash for the lookup and the store
             if earlier is record:
                 continue
             if type(earlier) is not cls:
-                found.append(Violation("id_collision", cls, record.id, None, type(earlier),
-                                       f"id {record.id} is put as both {type(earlier).__qualname__} and "
-                                       f"{cls.__qualname__}"))
+                found.append(IdReused(cls, record.id, type(earlier)))
             elif earlier != record:
-                found.append(Violation("duplicate_identity", cls, record.id, None, None,
-                                       f"{cls.__qualname__} {record.id} is put twice with different "
-                                       f"content in one transaction"))
+                found.append(ConflictingWrites(cls, record.id, WriteConflict.DIFFERENT_PUTS))
         else:
             if op.node_type not in plans.by_type:
-                found.append(Violation("unknown_type", op.node_type, op.id, None, None,
-                                       f"{getattr(op.node_type, '__qualname__', op.node_type)} is not a node "
-                                       f"type of this schema"))
+                found.append(TypeUnknown(op.node_type, op.id))
                 continue
             held = base.index.kind_of(op.id)
             if held is not None and held is not op.node_type:
@@ -727,12 +725,9 @@ def _resolve(base: Graph, ops: Iterable[_Put | _Delete | Node], found: list[Viol
     for id, record in puts.items() if (check_stored or deletes) else ():
         stored = base.index.kind_of(id) if check_stored else None
         if stored is not None and stored is not type(record):
-            found.append(Violation("id_collision", type(record), id, None, stored,
-                                   f"id {id} already names a {stored.__qualname__}"))
+            found.append(IdReused(type(record), id, stored))
         if deletes and id in deletes:
-            found.append(Violation("conflicting_ops", type(record), id, None, None,
-                                   f"{type(record).__qualname__} {id} is both put and deleted in one "
-                                   f"transaction"))
+            found.append(ConflictingWrites(type(record), id, WriteConflict.PUT_AND_DELETE))
     return puts, deletes
 
 
@@ -747,7 +742,7 @@ def _unlinked(record: Node, edge: Edge, target: UUID) -> Node:
     return dataclasses.replace(record, **changes)
 
 
-def _build(base: Graph, ops: list[_Put | _Delete], found: list[Violation]) -> tuple[Graph, Delta]:
+def _build(base: Graph, ops: list[_Put | _Delete], found: list[Violation]) -> tuple[Graph, Delta, dict[UUID, Node]]:
     """Apply the operations to ``base`` without checking the result, and say what changed.
 
     Puts are applied first, then the delete closure is computed on that state (so a record re-pointed away
@@ -757,12 +752,13 @@ def _build(base: Graph, ops: list[_Put | _Delete], found: list[Violation]) -> tu
 
     Returns
     -------
-    tuple[Graph, Delta]
-        The end state and the delta against ``base``; ``(base, empty)`` when nothing changed.
+    tuple[Graph, Delta, dict[UUID, Node]]
+        The end state, the delta against ``base`` (``(base, empty)`` when nothing changed) and the records the
+        operations put, by id, in the order they were written.
     """
     puts, deletes = _resolve(base, ops, found)
     if found:
-        return base, Delta()
+        return base, Delta(), puts
     touched: dict[UUID, type] = {}
     current = base
     if puts:
@@ -805,7 +801,7 @@ def _build(base: Graph, ops: list[_Put | _Delete], found: list[Violation]) -> tu
         pairs.setdefault(cls, {})[id] = (base._maps[cls].get(id), current._maps[cls].get(id))
     delta = delta_from_pairs(pairs)
     if not delta:
-        return base, delta
+        return base, delta, puts
     # A type whose writes cancelled out keeps the base's own map object.
     restore = {cls: base._maps[cls] for cls in pairs if not delta.of(cls) and current._maps[cls] is not base._maps[cls]}
-    return (current._with_maps(restore) if restore else current), delta
+    return (current._with_maps(restore) if restore else current), delta, puts

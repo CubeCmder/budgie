@@ -7,7 +7,7 @@ the closure cascades, unlinks or refuses it).
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from enum import Enum
 from operator import attrgetter
 from typing import TYPE_CHECKING, Any
@@ -17,7 +17,10 @@ from budgie.graph._plans import Plans
 from budgie.graph.edges import Edge
 from budgie.graph.ids import Id
 from budgie.graph.nodes import Node
-from budgie.graph.violations import Violation
+from budgie.graph.violations import (
+    DuplicateKey, ReferenceCycle, ReferenceDangling, ReferenceInvalid, ReferenceMissing,
+    ReferenceWrongType, Violation,
+)
 
 if TYPE_CHECKING:
     from budgie.graph.graph import Graph
@@ -44,7 +47,8 @@ def check_references(graph: Graph, records: Iterable[Node], plans: Plans, found:
     plans : Plans
         The plans of the schema.
     found : list[Violation]
-        Where violations are appended (``required``, ``bad_reference``, ``dangling``, ``wrong_kind``).
+        Where violations are appended (``ReferenceMissing``, ``ReferenceInvalid``, ``ReferenceDangling`` and
+        ``ReferenceWrongType``).
     """
     kind_of = graph.index.kind_of
     by_type: dict[type, list[Node]] = {}
@@ -91,27 +95,18 @@ def _check_reference(kind_of: Callable[[UUID], type | None], cls: type, record: 
     """Check one value of a reference field of a record; append a violation when it is wrong."""
     if value is None:
         if not edge.optional:
-            found.append(Violation("required", cls, record.id, edge.field, None,
-                                   f"{cls.__qualname__}.{edge.field} is required and holds None"))
+            found.append(ReferenceMissing(cls, record.id, edge.field))
     elif isinstance(value, Enum):
         if type(value) not in edge.enums:
-            found.append(Violation("bad_reference", cls, record.id, edge.field, value,
-                                   f"{cls.__qualname__}.{edge.field} cannot hold the member "
-                                   f"{value!r}: {type(value).__qualname__} is not allowed here"))
+            found.append(ReferenceInvalid(cls, record.id, edge.field, value))
     elif isinstance(value, UUID):
         actual = kind_of(value)
         if actual is None:
-            found.append(Violation("dangling", cls, record.id, edge.field, value,
-                                   f"{cls.__qualname__}.{edge.field} points at {value}, which "
-                                   f"does not exist"))
+            found.append(ReferenceDangling(cls, record.id, edge.field, value))
         elif actual not in edge.targets or (isinstance(value, Id) and value.kind is not actual):
-            found.append(Violation("wrong_kind", cls, record.id, edge.field, value,
-                                   f"{cls.__qualname__}.{edge.field} points at {value}, a "
-                                   f"{actual.__qualname__}, which this field cannot hold"))
+            found.append(ReferenceWrongType(cls, record.id, edge.field, value, actual))
     else:
-        found.append(Violation("bad_reference", cls, record.id, edge.field, value,
-                               f"{cls.__qualname__}.{edge.field} holds {value!r}, which is not "
-                               f"an id"))
+        found.append(ReferenceInvalid(cls, record.id, edge.field, value))
 
 
 def check_constraints(graph: Graph, records: Iterable[Node], plans: Plans, found: list[Violation]) -> None:
@@ -121,24 +116,50 @@ def check_constraints(graph: Graph, records: Iterable[Node], plans: Plans, found
             found.extend(graph.schema.check(record))
 
 
-def check_unique(graph: Graph, records: Iterable[Node], plans: Plans, found: list[Violation]) -> None:
+def check_unique(graph: Graph, records: Sequence[Node], plans: Plans, found: list[Violation],
+                 written: Mapping[UUID, Node]) -> None:
     """No unique key is held by more than one record of the end state.
 
-    Only the keys of the touched records are looked at, through the key index; a key group that holds
-    two records is reported once for each touched record in it. ``None`` is a value like any other.
+    Only the keys of the touched records are looked at, through the key index. A key held by more than one record
+    is reported **once**, with every holder, however many of them the commit wrote. ``None`` is a value like any
+    other. Nothing is computed for a key held once (the whole success path), and the order of the writes is worked
+    out only when a clash is found.
+
+    Parameters
+    ----------
+    graph : Graph
+        The end state.
+    records : Sequence[Node]
+        The records the commit added or changed, as they are in ``graph``.
+    plans : Plans
+        The plans of the schema.
+    found : list[Violation]
+        Where ``DuplicateKey`` violations are appended.
+    written : Mapping[UUID, Node]
+        The records of the commit by id, in the order they were written (the order of a ``DuplicateKey``'s
+        ``written``).
     """
+    reported: set[tuple[type, int, Any]] = set()
+    touched: set[UUID] | None = None
+    rank: dict[UUID, int] | None = None
     for record in records:
         cls = type(record)
         for position, key in enumerate(plans.by_type[cls].keys):
             value = key.of(record)
             bucket = graph.index.lookup_key(cls, position, value)
-            if len(bucket) > 1:
-                others = sorted((each for each in bucket if each != record.id), key=lambda i: i.int)
-                shown = ", ".join(str(each) for each in others[:3])
-                found.append(Violation(
-                    "unique", cls, record.id, ", ".join(key.fields), value,
-                    f"{cls.__qualname__} {record.id}: {', '.join(key.fields)} = {value!r} is already held by "
-                    f"{shown}{' and more' if len(others) > 3 else ''}"))
+            if len(bucket) < 2:
+                continue
+            clash = (cls, position, value)
+            if clash in reported:
+                continue
+            reported.add(clash)
+            if touched is None or rank is None:  # first clash: pay for the order of the writes, once
+                touched = {each.id for each in records}
+                rank = {id: place for place, id in enumerate(written)}
+            holders = list(bucket)
+            mine = sorted((each for each in holders if each in touched), key=lambda i: (rank.get(i, len(rank)), i.int))
+            there = sorted((each for each in holders if each not in touched), key=lambda i: i.int)
+            found.append(DuplicateKey(cls, mine[0], key.fields, value, tuple(mine), tuple(there)))
 
 
 def check_cycles(graph: Graph, records: Iterable[Node], plans: Plans, found: list[Violation]) -> None:
@@ -172,9 +193,7 @@ def check_cycles(graph: Graph, records: Iterable[Node], plans: Plans, found: lis
                 members = [each[0] for each in path]
                 members = members[members.index(nxt):]
                 cls = graph.index.ids[current]
-                found.append(Violation(
-                    "cycle", cls, current, field, tuple(members),
-                    f"{cls.__qualname__} {current}: {field!r} closes a cycle through {len(members)} record(s)"))
+                found.append(ReferenceCycle(cls, current, field, tuple(members)))
 
 
 def _successors(graph: Graph, plans: Plans, node_id: UUID) -> list[tuple[UUID, str]]:

@@ -27,7 +27,7 @@ from enum import Enum
 from typing import Optional
 
 from budgie.ledger.records.categorization import Categorization, CategorizationSource, OverridePolicy
-from budgie.utils.errors import StalePlanError
+from budgie.utils.errors import PlannedWork, StalePlanError
 from budgie.ledger.ids import CategoryId, RuleId, TransactionId
 from budgie.utils.progress import ProgressCallback, report as report_progress
 from budgie.matching.matcher import (
@@ -219,7 +219,7 @@ class CategorizationRun:
             If ``state`` is not the state the run was computed for.
         """
         if state is not self.base:
-            raise StalePlanError("the ledger changed since this categorization run was computed; run it again")
+            raise StalePlanError(PlannedWork.CATEGORIZATION)
         assign = {d.transaction_id: d.assigned for d in self.decisions if d.assigned is not None}
         clear = [d.transaction_id for d in self.decisions if d.outcome is Outcome.CLEAR]
         return state.with_categorizations(assign).without_categorizations(clear)

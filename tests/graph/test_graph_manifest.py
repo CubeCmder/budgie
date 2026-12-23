@@ -13,11 +13,11 @@ from graph_testmodel import build_schema
 from test_graph_encoding import RandomRecords
 
 from budgie.graph import (
-    Node, Normalize, OnDelete, Ref, Schema, field, in_range, node, non_negative, norm, positive, ref,
+    DataCode, Node, Normalize, OnDelete, Ref, Schema, field, in_range, node, non_negative, norm, positive, ref,
 )
 from budgie.graph.encoding import FORMAT, EncodingError, codec_of
 from budgie.graph.manifest import (
-    ManifestError, build_manifest, check_data, diff_manifests, hash_projection, load_manifest, manifest_hash,
+    ChangeKind, ManifestError, build_manifest, check_data, diff_manifests, hash_projection, load_manifest, manifest_hash,
     manifest_text, validate_manifest,
 )
 
@@ -261,7 +261,7 @@ class TestTheDifference(TestCase):
         new["nodes"]["owner"]["fields"].append({"name": "email", "type": "string", "optional": False,
                                                 "constraints": [], "has_default": False})
         (change,) = diff_manifests(old, new)
-        self.assertEqual((change.kind, change.path), ("added", ("nodes", "owner", "fields", "email")))
+        self.assertEqual((change.kind, change.path), (ChangeKind.ADDED, ("nodes", "owner", "fields", "email")))
         self.assertTrue(change.affects_data)
         self.assertEqual(change.new["type"], "string")
         self.assertIsNone(change.old)
@@ -270,8 +270,8 @@ class TestTheDifference(TestCase):
         old = build_manifest(shop(member=True), 1)
         new = build_manifest(shop(b_type="int"), 1)
         paths = {(c.kind, c.path) for c in diff_manifests(old, new)}
-        self.assertIn(("removed", ("enums", "kind", "members", "C")), paths)
-        self.assertIn(("changed", ("nodes", "item", "fields", "b", "type")), paths)
+        self.assertIn((ChangeKind.REMOVED, ("enums", "kind", "members", "C")), paths)
+        self.assertIn((ChangeKind.CHANGED, ("nodes", "item", "fields", "b", "type")), paths)
 
     def test_nothing_differs_from_itself_and_the_description_reads_as_a_line(self):
         manifest = build_manifest(KITCHEN, 1)
@@ -285,7 +285,7 @@ class TestTheDifference(TestCase):
         new = json.loads(json.dumps(old))
         del new["nodes"]["other"]
         (change,) = diff_manifests(old, new)
-        self.assertEqual((change.kind, change.path), ("removed", ("nodes", "other")))
+        self.assertEqual((change.kind, change.path), (ChangeKind.REMOVED, ("nodes", "other")))
         self.assertEqual(change.old["namespace"], str(UUID(int=12)))
 
 
@@ -382,16 +382,16 @@ class TestTheRecordFreeCheckAgreesWithTheDecoder(TestCase):
                 except EncodingError as error:
                     refusal = error.problem
                 compared += 1
-                if refusal is not None and refusal.kind == "rejected":
+                if refusal is not None and refusal.code is DataCode.REJECTED:
                     continue  # the class's own check: the manifest cannot know it
-                if refusal is None and free and all(p.kind == "duplicate_item" for p in free):
+                if refusal is None and free and all(p.code is DataCode.DUPLICATE_ITEM for p in free):
                     continue
                 if refusal is None:
                     self.assertEqual(free, (), bad)
                 else:
                     refused += 1
                     self.assertTrue(free, (refusal, bad))
-                    self.assertEqual((free[0].kind, free[0].field), (refusal.kind, refusal.field), bad)
+                    self.assertEqual((free[0].code, free[0].field), (refusal.code, refusal.field), bad)
         self.assertEqual(compared, 10_000)
         self.assertGreater(refused, 4000)  # the mutations do refuse a good share, so the comparison means something
 
@@ -407,6 +407,6 @@ class TestTheRecordFreeCheckAgreesWithTheDecoder(TestCase):
 
     def test_unknown_type_and_bad_id(self):
         manifest = build_manifest(KITCHEN, 1)
-        self.assertEqual(check_data(manifest, "widget", str(UUID(int=1)), {})[0].kind, "unknown_type")
-        self.assertEqual(check_data(manifest, "owner", "nope", {"name": "x"})[0].kind, "bad_id")
+        self.assertEqual(check_data(manifest, "widget", str(UUID(int=1)), {})[0].code, DataCode.UNKNOWN_TYPE)
+        self.assertEqual(check_data(manifest, "owner", "nope", {"name": "x"})[0].code, DataCode.BAD_ID)
         self.assertEqual(check_data(manifest, "owner", str(UUID(int=1)), {"name": "x"}), ())

@@ -5,6 +5,7 @@ from typing import Optional
 
 from budgie.graph import Node, Normalize, OnDelete, Ref, get_normalizer, node, norm, ref
 from budgie.ledger.ids import CategoryId
+from budgie.ledger.violations import root_kind_sentence
 
 
 class CategoryLevel(IntEnum):
@@ -56,8 +57,7 @@ def canonical_kind(name: str) -> Optional[str]:
 
 def refuse_root_name(name: str) -> str:
     """The sentence that says a level-One category must be one of the four kinds."""
-    kinds = ", ".join(kind.value for kind in CategoryType)
-    return f"a level-One category is one of {kinds}, not {name!r}"
+    return root_kind_sentence(name, tuple(kind.value for kind in CategoryType))
 
 
 @node
