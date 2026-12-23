@@ -17,6 +17,8 @@ ALLOWED = {
     "project": {"utils", "ledger", "matching", "session", "graph"},
     "interchange": {"utils", "ledger", "analysis", "matching", "readers", "project"},
     "reports": {"utils", "ledger", "analysis", "interchange"},
+    # the application layer: the use cases over the whole domain, with no screen
+    "app": {"utils", "ledger", "analysis", "matching", "session", "project", "readers", "interchange", "reports"},
     "gui": {"utils", "ledger", "analysis", "matching", "session", "project", "readers", "interchange", "reports"},
 }
 
@@ -69,6 +71,50 @@ class TestLayers(TestCase):
         for path in (PACKAGE / "analysis").rglob("*.py"):
             with self.subTest(file=path.name):
                 self.assertFalse([m for m in imports_of(path) if m.startswith(("PyQt5", "budgie.gui"))])
+
+
+class TestTheApplicationLayerHasNoScreen(TestCase):
+    def test_app_imports_no_qt_and_nothing_of_the_gui(self):
+        for path in (PACKAGE / "app").rglob("*.py"):
+            with self.subTest(file=path.name):
+                self.assertFalse([m for m in imports_of(path) if m.startswith(("PyQt5", "PyQt6", "PySide", "budgie.gui"))])
+
+
+def kernel_imports(source: str) -> list[str]:
+    """The ``budgie.graph`` modules that a source text imports, in any spelling (``from budgie import graph`` too)."""
+    found: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found += [a.name for a in node.names if a.name == "budgie.graph" or a.name.startswith("budgie.graph.")]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module == "budgie.graph" or node.module.startswith("budgie.graph."):
+                found.append(node.module)
+            elif node.module == "budgie" and any(a.name == "graph" for a in node.names):
+                found.append("budgie.graph")
+    return found
+
+
+#: The packages that may import the kernel: the domain's two that persist and describe records.
+KERNEL_USERS = frozenset({"graph", "ledger", "project"})
+
+
+class TestOnlyTheLedgerAndTheProjectImportTheKernel(TestCase):
+    def test_the_detector_sees_every_spelling(self):
+        for source in ("import budgie.graph", "import budgie.graph.container", "from budgie.graph import Graph",
+                       "from budgie.graph.ids import Id", "from budgie import graph"):
+            with self.subTest(source=source):
+                self.assertTrue(kernel_imports(source))
+        for source in ("from budgie.ledger.ids import Id", "import budgie", "from budgie import ledger", "import graphlib"):
+            with self.subTest(source=source):
+                self.assertFalse(kernel_imports(source))
+
+    def test_no_other_package_of_budgie_imports_the_kernel(self):
+        for path in PACKAGE.rglob("*.py"):
+            owner = path.relative_to(PACKAGE).parts[0]
+            if owner in KERNEL_USERS:
+                continue
+            with self.subTest(file=str(path.relative_to(PACKAGE))):
+                self.assertEqual(kernel_imports(path.read_text(encoding="utf-8")), [])
 
 
 class TestKernelPrivacy(TestCase):

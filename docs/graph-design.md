@@ -3,8 +3,7 @@
 Status: design final; phases 0 to 3 are built on the branch `graph-kernel` (the speed gate of phase 3 is open). Revision 4 (2026-12-21): includes the first architecture review,
 decision B (four fixed category kinds), a check of the persistence and migration design against prior art
 (§15), the second review (§16), and the one-time conversion that replaces in-app migration of the old format (§17).
-Package: `budgie/graph` (called "the kernel" below). The node API in `budgie/ledger/graph/` keeps its path
-until phase 6 retires it. Until then, `budgie.graph` and `budgie.ledger.graph` must not be confused.
+Package: `budgie/graph` (called "the kernel" below).
 
 ## 1. Goals
 
@@ -421,7 +420,7 @@ class GroupGoal(Node, identity=("group", "per")):                   # one goal p
 
 - **Fixed kinds (decision B).** A top-level category is a `Category` whose `parent` is a `CategoryKind`.
   There is no stored record for a kind, and no top-level category can exist outside the four kinds.
-  The importer and the node API refuse any other root from phase 3 on, and they match a kind name without
+  The importer refuses any other root from phase 3 on, and it matches a kind name without
   regard to case. The existing project is converted once by the tool (§10.1).
 - **Identity of `GroupGoal`:** `per` is an enum or `None`. `None` is a valid identity value (a total).
 - **Overrides:** one, on `Account.owner`. It points at a modelling question: an `Ownership` link node
@@ -856,7 +855,7 @@ wrong in Budgie, nothing was changed") with the traceback on stderr: an exceptio
 - Gate: the scaling table again. One edit through `Session` and its save must not grow with the ledger; undo memory no more than
   10% above phase 4.
 
-**6.3 The API** (`budgie/app/`), without Qt and without words of a screen beyond the labels of the history:
+**6.3 The API (done 2026-12-23)** (`budgie/app/`), without Qt and without words of a screen beyond the labels of the history:
 - `Workspace`: one open project (session, file, autosave): create, open (split in `read`, which may run on a worker, and
   `activate`), save, close, undo, redo, jump, history, subscribe. It does what `ProjectManager` does, without Qt.
 - `commands`: one function for each edit a person can make, taking plain values and ids, returning a labelled change. The label
@@ -865,7 +864,7 @@ wrong in Budgie, nothing was changed") with the traceback on stderr: an exceptio
 - `queries`: only what a page works out by hand today (the names that are taken, what a delete would take with it).
   Figures stay in `analysis`.
 - `settings`: the project's own settings (saved filters, layouts) behind an interface.
-- The node API (`ledger/graph/`) goes: nothing but its tests uses it, and its change builders are the commands.
+- The node API (`ledger/graph/`) is gone (done): nothing but its tests used it, and its change builders are the commands.
 
 Until the pages move, `ProjectManager` keeps working as it does. The two exist side by side for that time.
 
@@ -1041,7 +1040,7 @@ against the schema. Ranges are not a primitive: sort once with `@derived`, then 
 - Filtering: `Scope` stays in `analysis`. Saved filters stay frontend (§9).
 - Pages pull: they redraw from the graph on `stateChanged`, and pages that are not visible wait. Invalidation
   from deltas can come later, page by page.
-- The node API (`ledger/graph/`) is retired in phase 6.3.
+- The node API (`ledger/graph/`) was retired in phase 6.3.
 
 ### 14.3 Completeness check (phase 1 gate)
 

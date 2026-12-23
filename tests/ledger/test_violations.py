@@ -211,22 +211,14 @@ class TestRealRefusals(TestCase):
         (violation,) = error.violations
         self.assertIsInstance(violation, AccountNameTaken)
 
-    def test_adding_a_category_through_the_node_api_is_refused_in_the_same_words(self):
+    def test_a_second_root_of_a_kind_and_a_root_that_is_no_kind_are_refused_in_the_ledgers_words(self):
         state = LedgerState().with_(root("Expense"))
-        error = self.refused(lambda: state.ledger.categories.add("expense"))
+        error = self.refused(lambda: state.with_(root("Expense")))
         (violation,) = error.violations
         self.assertIsInstance(violation, CategoryNameTaken)
         self.assertEqual(violation.render(), "There is already a level-One category called 'Expense'")
-        (kind,) = self.refused(lambda: state.ledger.categories.add("Food")).violations
+        (kind,) = self.refused(lambda: state.with_(root("Food"))).violations
         self.assertIsInstance(kind, RootNotAKind)
-
-    def test_a_child_below_the_deepest_level_is_refused(self):
-        food = root("Expense")
-        kid = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, food.id)
-        leaf = CategoryRecord(uuid4(), "Coffee", CategoryLevel.Three, kid.id)
-        state = LedgerState().with_(food, kid, leaf)
-        error = self.refused(lambda: state.ledger.categories[leaf.id].add_child("Beans"))
-        self.assertEqual(str(error), "Cannot add a child below 'Expense > Food > Coffee': level Three is the deepest level.")
 
 
 class TestRecordsRefuseWithTypedViolations(TestCase):

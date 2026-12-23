@@ -5,15 +5,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import TYPE_CHECKING, ClassVar, Optional
+from typing import ClassVar, Optional
 
 from budgie.ledger.diff import StateDiff, diff
 from budgie.session.history import History, HistoryEntry, describe_diff, label_of
 from budgie.ledger.state import LedgerState
 from budgie.utils.errors import Refused
-
-if TYPE_CHECKING:
-    from budgie.ledger.graph.ledger import Ledger
 
 # A change is any pure function from one state to the next, e.g.
 #   lambda s: s.without(acct.id)
@@ -110,11 +107,6 @@ class Session:
         return self._state
 
     @property
-    def ledger(self) -> Ledger:
-        """Root of the node API for the current state (see ``budgie.ledger.graph``)."""
-        return self._state.ledger
-
-    @property
     def can_undo(self) -> bool:
         """True when there is a commit to undo."""
         return bool(self._undo)
@@ -151,7 +143,7 @@ class Session:
             ``commit`` to apply.
         """
         after = change(self._state)
-        # Rich changes (nodes.LabeledChange) carry their own label
+        # A change may carry its own label (a Command of budgie.app does)
         label = label or getattr(change, "label", "")
         return Preview(label, self._state, after, diff(self._state, after), getattr(change, "report", None),
                        datetime.now(timezone.utc))

@@ -273,15 +273,3 @@ class TestChangesThatWereSeveralCommits(Ledger):
         after = create_group_with(self.group, [self.t1.id, self.t2.id])(self.state)
         self.assertEqual(2, len([m for m in after.memberships.values() if m.group_id == self.group.id]))
         self.assertEqual(self.member, after.memberships[self.member.id])
-
-    def test_the_node_api_clears_a_category_but_keeps_the_transaction(self):
-        node = self.state.ledger.transactions[self.t1.id]
-        cleared = node.uncategorize()(self.state)
-        self.assertIn(self.t1.id, cleared.transactions)
-        self.assertNotIn(self.t1.id, cleared.categorizations)
-        self.assertTrue(made_in_one_commit(self.state, cleared))
-
-    def test_the_node_api_deletes_and_edits_by_the_records_own_id(self):
-        node = self.state.ledger.transactions[self.t2.id]
-        self.assertNotIn(self.t2.id, node.delete()(self.state).transactions)
-        self.assertEqual("again", node.edit(description="again")(self.state).transactions[self.t2.id].description)

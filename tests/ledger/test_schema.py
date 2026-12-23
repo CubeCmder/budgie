@@ -149,28 +149,6 @@ class TestFixedKinds(TestCase):
             self.assertIsNone(canonical_kind(other))
 
 
-class TestNodeApiRoots(TestCase):
-    def test_adding_a_root_stores_the_canonical_name(self):
-        change = LedgerState().ledger.categories.add("  income ")
-        state = change(LedgerState())
-        self.assertEqual(["Income"], [c.name for c in state.categories.values()])
-
-    def test_a_root_that_is_not_a_kind_is_refused_with_a_clear_message(self):
-        with self.assertRaisesRegex(ValueError, "Income, Savings, Expense, Transfer"):
-            LedgerState().ledger.categories.add("Hobbies")
-
-    def test_a_second_root_of_a_kind_is_refused(self):
-        state = LedgerState().ledger.categories.add("Expense")(LedgerState())
-        with self.assertRaisesRegex(ValueError, "already"):
-            state.ledger.categories.add("expense")
-
-    def test_a_child_may_be_named_freely(self):
-        state = LedgerState().ledger.categories.add("Expense")(LedgerState())
-        (root,) = state.categories.values()
-        child = state.ledger.categories.add("Hobbies", root.id)(state)
-        self.assertEqual(2, len(child.categories))
-
-
 class TestDetachedRules(TestCase):
     def setUp(self) -> None:
         self.root = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)

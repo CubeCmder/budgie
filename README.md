@@ -140,22 +140,24 @@ Budgie without using your own data.
 
 ```
 budgie/                     the package
-├── ledger/                 the immutable model: state, links, records, node API
+├── graph/                  the graph kernel: typed records, checks, deltas and the file format; knows nothing of money
+├── ledger/                 the immutable model: schema, state, records, violations
 ├── analysis/               entries (a transaction with its account and category), scopes, totals, audit checks
 ├── matching/               rule matching and the categorization engine
 ├── session/                undo / redo, preview / commit, history
 ├── readers/                CSV parsing: delimiters, dates, money, column mapping
-├── project/                the SQLite project file: tables, migrations, autosave
+├── project/                the SQLite project file, autosave
 ├── interchange/            import and export: formats, subjects, plans
 ├── reports/                Excel report
+├── app/                    the use cases without a screen: the open project, one command for each edit
 ├── gui/                    the desktop app (PyQt5)
 └── utils/                  errors, progress callback, time helpers
 tests/                      the test suite, in folders that mirror the packages
 samples/                    made-up statements and categories, for demos and tests
 ```
 
-A package imports only from the ones above it in the stack (`utils`, `ledger`, `analysis`, then `matching`, `session`
-and `readers`, then `project`, `interchange`, `reports` and `gui`), and a test checks it. Nothing outside `gui` knows
+A package imports only from the ones above it in the stack (`graph` and `utils`, `ledger`, `analysis`, then `matching`,
+`session` and `readers`, then `project`, `interchange`, `reports`, `app` and `gui`), and a test checks it. Nothing outside `gui` knows
 about Qt.
 
 ## Developing

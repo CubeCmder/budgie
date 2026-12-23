@@ -3,8 +3,8 @@
 The records live in a ``budgie.graph.Graph`` bound to ``budgie.ledger.schema.BUDGIE``; the state gives the rest of the
 application the shape it has always had: the stores as attributes, three methods to change them (``with_``,
 ``without`` and ``edit``: each is one kernel commit, so every integrity check of the schema runs and a refused change raises
-``LedgerRefused``, a ``ValueError``, with the state untouched), the reverse ``index`` and the ``ledger`` node API. Callers that want the kernel itself read
-``state.graph``.
+``LedgerRefused``, a ``ValueError``, with the state untouched) and the reverse ``index``. Callers that want the kernel
+itself read ``state.graph``.
 
 Invariants that callers rely on:
 
@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Iterable, Mapping
-from typing import TYPE_CHECKING, Any, NoReturn, Optional
+from typing import Any, NoReturn, Optional
 
 from immutables import Map
 
@@ -37,9 +37,6 @@ from budgie.ledger.records.rules import RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.refusals import refusal
 from budgie.ledger.schema import BUDGIE
-
-if TYPE_CHECKING:
-    from budgie.ledger.graph.ledger import Ledger
 
 #: Any record of the ledger: what ``LedgerState.with_`` and ``edit(put=)`` accept.
 type LedgerRecord = (PersonRecord | AccountRecord | TransactionRecord | CategoryRecord | Categorization | RuleRecord
@@ -69,12 +66,11 @@ class LedgerState:
         The kernel graph to wrap; it must be bound to ``budgie.ledger.schema.BUDGIE``. Default: an empty one.
     """
 
-    __slots__ = ("__weakref__", "_graph", "_index", "_ledger", "persons", "accounts", "transactions", "categories",
+    __slots__ = ("__weakref__", "_graph", "_index", "persons", "accounts", "transactions", "categories",
                  "categorizations", "rules", "groups", "memberships", "goals")
 
     _graph: Graph
     _index: Optional[LedgerIndex]
-    _ledger: Optional[Ledger]
     persons: Map[PersonId, PersonRecord]
     accounts: Map[AccountId, AccountRecord]
     transactions: Map[TransactionId, TransactionRecord]
@@ -102,7 +98,6 @@ class LedgerState:
         put = object.__setattr__
         put(self, "_graph", graph)
         put(self, "_index", None)
-        put(self, "_ledger", None)
         put(self, "persons", graph.all(PersonRecord))
         put(self, "accounts", graph.all(AccountRecord))
         put(self, "transactions", graph.all(TransactionRecord))
@@ -161,22 +156,6 @@ class LedgerState:
     def graph(self) -> Graph:
         """The kernel graph this state wraps, for code that reads the kernel directly."""
         return self._graph
-
-    @property
-    def ledger(self) -> Ledger:
-        """The root of the node API over this state (one per state).
-
-        Returns
-        -------
-        Ledger
-            Entry point to the node API; see ``budgie.ledger.graph``.
-        """
-        found = self._ledger
-        if found is None:
-            from budgie.ledger.graph.ledger import Ledger  # local import: nodes depend on this module
-            found = Ledger(self)
-            object.__setattr__(self, "_ledger", found)
-        return found
 
     def has_person(self, person: PersonRecord) -> bool:
         return self.persons.get(person.id, None) == person

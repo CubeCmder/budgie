@@ -1,8 +1,8 @@
 """Names the ledger itself keeps unique: an account's name for one owner, a category's name below one parent.
 
 The kernel holds the keys (``AccountRecord``: ``(owner_id, name)``, ``CategoryRecord``: ``(parent_id, name)``, both
-through ``casefold_strip``), so every way to write a record is covered at once: ``with_``, ``LedgerState.load``, the node
-API and a change run by a ``Session``. The sentences a person reads are pinned here too.
+through ``casefold_strip``), so every way to write a record is covered at once: ``with_``, ``LedgerState.load`` and the
+commands of ``budgie.app`` (``tests/app/test_commands.py``). The sentences a person reads are pinned here too.
 """
 import dataclasses
 import itertools
@@ -16,7 +16,6 @@ from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, name_key
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.state import LedgerState
-from budgie.session.session import Session
 
 ANA = PersonRecord(uuid4(), "Ana", "#1D9E75")
 BEN = PersonRecord(uuid4(), "Ben", "#7F77DD")
@@ -250,65 +249,3 @@ class TestCategoryNames(TestCase):
     def test_a_loaded_file_with_the_clash_is_refused_in_the_same_words(self):
         with self.assertRaisesRegex(ValueError, "'Expense' already has a category called"):
             LedgerState.load([self.expense, self.food, category("FOOD", self.expense)])
-
-
-class TestNodeApi(TestCase):
-    """The node API builds changes; a clash is refused when the change runs, and the session carries on."""
-
-    def setUp(self) -> None:
-        self.session = Session(LedgerState())
-        self.session.apply(self.session.ledger.persons.add("Ana"), "Add Ana")
-        self.ana = self.session.ledger.persons.by_name("Ana")
-        self.session.apply(self.session.ledger.accounts.add("Chequing", AccountType.CHECKING, self.ana), "Add chequing")
-        self.session.apply(self.session.ledger.categories.add("Expense"), "Add Expense")
-        self.expense = self.session.ledger.categories.roots[0]
-        self.session.apply(self.expense.add_child("Food"), "Add Food")
-
-    def test_adding_an_account_with_a_taken_name_is_refused_and_the_session_stays_usable(self):
-        before = self.session.state
-        with self.assertRaisesRegex(ValueError, "Ana already has an account called 'Chequing'"):
-            self.session.apply(self.session.ledger.accounts.add(" CHEQUING", AccountType.CASH, self.ana), "Add")
-        self.assertIs(before, self.session.state)
-        self.session.apply(self.session.ledger.accounts.add("Cash", AccountType.CASH, self.ana), "Add cash")
-        self.assertEqual(2, len(self.session.state.accounts))
-
-    def test_the_same_account_name_for_another_owner_or_for_none_is_fine(self):
-        self.session.apply(self.session.ledger.accounts.add("Chequing", AccountType.CHECKING), "Add shared")
-        self.assertEqual(2, len(self.session.state.accounts))
-
-    def test_renaming_an_account_to_a_taken_name_is_refused_but_to_its_own_name_in_another_case_is_not(self):
-        self.session.apply(self.session.ledger.accounts.add("Cash", AccountType.CASH, self.ana), "Add cash")
-        cash = self.session.ledger.accounts.by_name("Cash")
-        chequing = self.session.ledger.accounts.by_name("Chequing")
-        with self.assertRaisesRegex(ValueError, "Ana already has an account called 'Chequing'"):
-            self.session.apply(cash.rename("chequing"), "Rename")
-        self.session.apply(chequing.rename("CHEQUING"), "Rename")
-        self.assertEqual("CHEQUING", self.session.state.accounts[chequing.id].name)
-
-    def test_adding_a_subcategory_with_a_taken_name_is_refused_and_the_session_stays_usable(self):
-        before = self.session.state
-        food = self.session.ledger.categories.by_path("Expense > Food")
-        with self.assertRaisesRegex(ValueError, "'Expense' already has a category called 'Food'"):
-            self.session.apply(self.expense.add_child("food"), "Add")
-        self.assertIs(before, self.session.state)
-        self.session.apply(food.add_child("Coffee"), "Add coffee")
-        self.assertEqual(3, len(self.session.state.categories))
-
-    def test_adding_a_root_of_a_kind_the_ledger_has_is_refused_at_once_in_the_same_words(self):
-        with self.assertRaisesRegex(ValueError, "There is already a level-One category called 'Expense'"):
-            self.session.ledger.categories.add("  expense")
-
-    def test_renaming_a_category_to_a_sibling_is_refused_but_to_its_own_name_in_another_case_is_not(self):
-        self.session.apply(self.expense.add_child("Rent"), "Add rent")
-        rent = self.session.ledger.categories.by_path("Expense > Rent")
-        food = self.session.ledger.categories.by_path("Expense > Food")
-        with self.assertRaisesRegex(ValueError, "already has a category called 'Food'"):
-            self.session.apply(rent.rename("FOOD"), "Rename")
-        self.session.apply(food.rename("FOOD"), "Rename")
-        self.assertEqual("FOOD", self.session.state.categories[food.id].name)
-
-    def test_a_refused_rename_is_not_in_the_history(self):
-        steps = len(self.session.history().entries)
-        with self.assertRaises(ValueError):
-            self.session.apply(self.expense.add_child("food"), "Add")
-        self.assertEqual(steps, len(self.session.history().entries))
