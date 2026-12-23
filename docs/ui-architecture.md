@@ -1,7 +1,8 @@
 # UI architecture: a view layer that knows nothing of the domain
 
-Status: **proposal, postponed** (2026-12-22, by the owner: not required for now). Nothing here is built, and the
-questions of §6 are open. It answers the owner's rule:
+Status: **agreed in outline** (2026-12-23). The application layer (`budgie/app`) is being built now, backend only
+(`docs/graph-design.md`, phase 6.3). The viewmodels and the pages wait: **the questions of §6 are answered with the
+owner first**, then one page (Groups) is moved as the pattern. This note answers the owner's rule:
 
 > A classic UI split. The view layer of the app has no idea of the domain. Everything is built on top of this
 > principle. A web app could be built on top of it without changing it.
@@ -73,15 +74,10 @@ related, if at all); `viewmodels` may import `app` and the domain but no Qt; `ap
 
 ## 5. How it fits the backend plan
 
-- **Phase 3** (port onto the kernel): backend only. The settings move to the owner tables behind
-  `ProjectSettings` in `budgie/app/`; the current pages keep working through the facade and a thin adapter.
-  No page is rewritten in phase 3.
-- **New phase 5** (now free): create `viewmodels/` and `app/`, the observable, the Qt adapter, and the layout
-  rules (initially as an allow-list of the files not yet moved). Port one small page end to end (Audit or
-  Groups) as the pattern.
-- **Phase 6** (callers leave the facade): each page moves onto its viewmodel, one at a time; `gui/logic/`
-  moves into `viewmodels/`; the allow-list shrinks to nothing. A page is done when its view imports nothing
-  of the domain.
+`docs/graph-design.md`, phase 6: 6.1 typed violations and `Refused`; 6.2 one write path; 6.3 `budgie/app`; 6.4 the views.
+In 6.4 `gui/logic/` moves into `viewmodels/` page by page, and an allow-list in `tests/test_layout.py` names the files not
+yet moved and shrinks to nothing. A page is done when its view imports nothing of the domain. Phase 7 (new shapes for
+categories and goals) comes after, so it changes viewmodels and not pages.
 
 ## 6. Questions for the owner
 
@@ -92,7 +88,5 @@ related, if at all); `viewmodels` may import `app` and the domain but no Qt; `ap
    typed values formatted by each view.
 3. **One viewmodel per page, or per part?** Proposed: a page viewmodel composed of part viewmodels (filter
    panel, each Overview card), with the shared filter as one viewmodel that both Ledger tabs hold.
-4. **Is the `app/` layer wanted as a separate layer**, or should viewmodels call the domain directly?
-   Proposed: separate, so a web server can run the same use cases without the viewmodels.
-5. **Order:** is the new phase 5 (pattern on one page) before phase 6 right, or should the viewmodel layer
-   come before the backend port (phase 3)?
+4. ~~Is the `app/` layer wanted as a separate layer?~~ Yes (2026-12-23).
+5. ~~Order?~~ The API, then one page as the pattern, then the others (2026-12-23).

@@ -165,8 +165,10 @@ stays within the types of that component. In Budgie the only one is `Category.pa
 
 ### 3.8 Graph (a version of the data)
 
-- An immutable value: one persistent `Map[UUID, record]` per type, plus the index. It has **no pointer to its
-  parent**: history is kept by `Session`.
+- An immutable value: one persistent `Map[UUID, record]` per type, plus the index. History is kept by `Session`,
+  not by the graph: a graph only remembers the delta of the commit that made it and a **weak** reference to the
+  graph it was made from, so `g.changes_since(base)` can answer from what the commits recorded and never keeps an old
+  version alive (phase 6.2).
 - **The unit of writing is a transaction.** `tx = g.begin()`; `tx.put(...)`, `tx.delete(...)`; reads on
   `tx` (`get`, `referrers`, `find`, ...) see the pending state; `tx.commit() -> (Graph, Delta)`. All checks
   run once, at the end, over the whole transaction. A user-level change (a `Change` in Budgie) builds **one**
@@ -180,8 +182,7 @@ stays within the types of that component. In Budgie the only one is `Category.pa
     keeps **the same `Map` object**.
   - The **delta** is exactly what the commit did, per type: added, removed, changed (old, new). It costs
     nothing extra, because the commit computes it anyway.
-  - A failure raises `CommitRejected(violations)`. Each violation is structured (kind, type, id, field,
-    target), so the GUI can list blockers without parsing text.
+  - A failure raises `CommitRejected(violations)`. Each violation is a type of its own (§3.13).
 - Queries: see §14.
 - **Derived values** are never stored (§3.10). A derived function is declared with `@derived` and memoized
   per graph in a **bounded** cache keyed weakly by graph, safe across threads. It is never cached *on* the
@@ -257,6 +258,58 @@ min_amount: Decimal | None = field(check=ordered_before("max_amount"))
   Such a check is outside the manifest, so T2 tolerates it: a generated record that the class refuses must
   give a named refusal, never corrupt data (§6.2). Keep these checks rare; when one becomes common, add it
   to the vocabulary.
+
+### 3.13 Violations: the kernel's primitives and the layer above
+
+The kernel says what is wrong **in the graph's terms** and nothing more: it does not know what an owner is, so it
+cannot write "Ana already has an account called 'Chequing'". The layer above catches the primitives and turns them
+into its own. Both follow one small protocol, structurally, with no import between them:
+
+```python
+class Violation(Protocol):
+    @property
+    def code(self) -> Enum: ...      # stable: for a form, a test, a web client
+    def render(self) -> str: ...     # one sentence, made from the violation's own fields
+```
+
+A violation holds every fact its sentence needs. `render()` never looks at a graph or a state, so it can be drawn later,
+elsewhere, or after the state is gone. Text is never parsed and never the only place a fact lives.
+
+**The kernel's primitives** (frozen dataclasses in `budgie/graph/violations.py`, one class for each thing that can be
+wrong, each with only the fields that make sense for it):
+
+| Class | Says | Carries, beside the type and the id of the record |
+|---|---|---|
+| `ConstraintBroken` | a field or a record fails a declared constraint | the path of the field (none for a class check), the constraint's name, what it says |
+| `ReferenceMissing` | a required reference is `None` | the field |
+| `ReferenceDangling` | a reference to a record that does not exist | the field, the target |
+| `ReferenceWrongType` | a reference to a record of a type the field cannot hold | the field, the target, the target's type |
+| `ReferenceInvalid` | a value that is not an id, or an enum member the field cannot hold | the field, the value |
+| `DuplicateKey` | two or more records hold one unique key | the fields, the normalized key, **every** holder, split into those the commit wrote (in the order written) and those already there |
+| `ReferenceCycle` | references form a circle | the field, the members in order |
+| `DeleteRestricted` | a delete that a referrer forbids | the referrer, its field, the target |
+| `IdentityMismatch` | an id that is missing, or is not the one the identity gives | the id expected, when there is one |
+| `IdReused` | one id for records of two types | the other type |
+| `ConflictingWrites` | one transaction writes one record twice, differently, or writes and deletes it | which of the two |
+| `TypeUnknown` | a type the schema does not have | |
+
+- **One violation for one fact.** `DuplicateKey` is reported once for a clash and names every holder; today's kernel
+  reports it once per record written, and the ledger has to undo that (`_comes_later`).
+- The last four are mistakes of the *caller* (or a damaged file), not of a person. They stay violations, because a load
+  and a migration must list them like the rest, and `is_misuse` tells them apart.
+- **A schema rule yields the domain's own violations** (subclasses of the kernel's `RuleBroken`), typed from the start: the
+  ledger's `LevelInconsistent` and `RootNotAKind`.
+- Raw data that cannot be decoded (`DataProblem`: a bad type, an unknown member) is another thing, found before there is a
+  record. It keeps its class and follows the same protocol, with `DataCode` for its kinds.
+
+**The ledger's side** (`budgie/ledger/violations.py`): `AccountNameTaken(owner, held, asked)`,
+`CategoryNameTaken(parent, held, asked)`, `RecordMissing(what, ids)`, ... `refusals.py` maps each kernel primitive to one
+of these, with a total `match` that ends in `assert_never`, so a new primitive that nobody translated fails mypy. No
+kernel type passes the ledger.
+
+**One exception for all of it:** `Refused(violations)` in `budgie/utils/errors.py`. A refused edit, a stale plan, and a project
+file that cannot be used are all `Refused`; `str(error)` is the violations rendered. The top of an application needs one
+`except Refused`. Anything else that is raised is a bug and must look like one.
 
 ## 4. Persistence
 
@@ -724,8 +777,7 @@ these speeds for now (2026-12-22).**
 
 Everything is linear and no ratio to the old code grows. The kernel's own commit does not depend on the size (one edit
 0.02 to 0.08 ms; 500 rows with their categories 6 to 10 ms). What grows for an everyday edit is the structural `diff`,
-run twice (for `Session` and for the save). Phase 6 replaces the first by the commit's delta; **do the same for the
-save there**, by composing deltas since the last save, with the structural diff kept for undo and `jump_to`.
+run twice (for `Session` and for the save). Phase 6.2 replaces both by the deltas the commits recorded.
 
 ### Phase 4: remodels that keep the facade's shapes
 No migration step is needed: the format is a draft, and the tool converts into the current model.
@@ -742,14 +794,68 @@ No migration step is needed: the format is a draft, and the tool converts into t
 There is no phase 5: the old persistence cutover is gone (persistence moves in phase 3), and the remodels that
 keep the facade's shapes are phase 4. The numbers of phases 6 and 7 are unchanged.
 
-### Phase 6: callers leave the facade
-- Pages, analysis, matching, interchange and reports move to kernel queries and handles, file by file.
-  The node API (`ledger/graph/`) is retired.
-- `Change` functions are rewritten against kernel transactions: one transaction per change, one delta, which
-  `Session` keeps beside the preview. History text and, later, invalidation use it.
-- When nothing uses the facade any more, `LedgerState` becomes an alias of Budgie's graph type.
+### Phase 6: one way to refuse, one way to write, and an API (revised 2026-12-23)
 
-### Phase 7: remodels that change shapes (directly on the kernel API)
+**What changed.** The plan was that pages, analysis, matching, import and reports would call the kernel directly, and that
+`LedgerState` would become an alias of the graph. The owner refused that coupling, and it was right to: it would have
+spread the kernel over every package. Instead each layer knows only the ones below it:
+
+| Layer | Package | Knows |
+|---|---|---|
+| Views | `gui` (or a web client) | viewmodels only (`docs/ui-architecture.md`) |
+| Viewmodels | `viewmodels` | the API; no Qt |
+| API | `app` | the domain; no Qt |
+| Domain | `ledger`, `analysis`, `matching`, `session`, `readers`, `project`, `interchange`, `reports` | each other, in today's order |
+| Kernel | `graph` | nothing of Budgie; imported by `ledger` and `project` only (a test checks it) |
+
+**`LedgerState` stays.** It is the ledger's front, not a temporary facade: the stores, the questions, and the edits below.
+
+**6.1 Violations** as in §3.13: the primitives, the ledger's violations, `Refused`, and the interface's one helper
+(`apply_or_warn`) catching it. That helper must also catch what is *not* a refusal, and say it differently ("something went
+wrong in Budgie, nothing was changed") with the traceback on stderr: an exception that leaves a PyQt5 slot ends the process.
+
+**6.2 One write path.**
+- The seventeen `with_<store>` / `without_<store>` methods become three, because a record and a typed id already say which
+  store they belong to:
+
+  ```python
+  state.with_(account, person)                  # `with` is a word of the language, so PEP 8's trailing underscore
+  state.without(account.id, rule.id)
+  state.edit(put=[...], delete=[...])           # both at once
+  ```
+
+  Each is one commit. An id that does not know its type (a plain `UUID`) is refused with a `TypeError`: nothing may guess
+  what to delete.
+- **The trap:** `without_categorizations` and `with_categorizations` are keyed by *transaction* id. `without(transaction.id)`
+  deletes the transaction. Those callers go through `state.categorizations.ids_of(transaction_ids)` and
+  `categorization.for_transaction(id)`; a test holds the difference.
+- A change is one `edit`, not a chain of commits. A name swap or a re-pointing is then checked as a whole.
+- The pages still call the old methods (22 calls in 4 files). Those the pages use stay, as one-line delegates in one marked
+  block, until each page moves onto the API; the rest go now. Nothing else may call them (a test checks it).
+- `Graph.changes_since(base) -> Delta`: the recorded deltas, composed, when `base` is this graph's ancestor and the steps
+  between are alive; the inverse when it is the other way round (an undo); the structural `diff` otherwise. The answer is
+  always equal to `diff(base, self)` (a property test). `Session` and the container's save both ask it, so neither knows how
+  it is found, and an everyday edit no longer costs O(ledger).
+- Gate: the scaling table again. One edit through `Session` and its save must not grow with the ledger; undo memory no more than
+  10% above phase 4.
+
+**6.3 The API** (`budgie/app/`), without Qt and without words of a screen beyond the labels of the history:
+- `Workspace`: one open project (session, file, autosave): create, open (split in `read`, which may run on a worker, and
+  `activate`), save, close, undo, redo, jump, history, subscribe. It does what `ProjectManager` does, without Qt.
+- `commands`: one function for each edit a person can make, taking plain values and ids, returning a labelled change. The label
+  is written there, once, not in a page. `Workspace.run(command)` applies one and raises `Refused`; `Workspace.preview`
+  says what it would do.
+- `queries`: only what a page works out by hand today (the names that are taken, what a delete would take with it).
+  Figures stay in `analysis`.
+- `settings`: the project's own settings (saved filters, layouts) behind an interface.
+- The node API (`ledger/graph/`) goes: nothing but its tests uses it, and its change builders are the commands.
+
+Until the pages move, `ProjectManager` keeps working as it does. The two exist side by side for that time.
+
+**6.4 The views** (with the owner: `docs/ui-architecture.md` §6 first). One page end to end as the pattern (Groups), judged by
+the owner; then the others one at a time. The delegates of 6.2 and `ProjectManager`'s own logic go with the last one.
+
+### Phase 7: remodels that change shapes (behind the API and the viewmodels)
 No migration step is needed; the tool converts into the final model.
 
 1. **Category tree:** kinds become `CategoryKind` values: a top-level category's `parent` is the enum
@@ -800,8 +906,8 @@ No migration step is needed; the tool converts into the final model.
 - **The UI layer (decided 2026-12-21: ask the owner before any UI work).** The GUI is to be decoupled from the
   backend by a viewmodel layer. Its design comes before any phase step that touches `budgie/gui/`: the move
   of the settings code to the owner tables (phase 3) and the pages leaving the facade (phase 6). Pages are not
-  ported straight onto kernel queries. **Postponed by the owner on 2026-12-22;** the proposal is
-  `docs/ui-architecture.md`.
+  ported straight onto kernel queries. The proposal is `docs/ui-architecture.md`. Postponed on 2026-12-22, taken up again on
+  2026-12-23: the API first (phase 6.3), then one page as the pattern, after its open questions are answered.
 
 ## 13. Performance expectations (measured 2026-12-21, synthetic 20k transactions, today's code)
 
@@ -918,7 +1024,7 @@ against the schema. Ranges are not a primitive: sort once with `@derived`, then 
 - Filtering: `Scope` stays in `analysis`. Saved filters stay frontend (§9).
 - Pages pull: they redraw from the graph on `stateChanged`, and pages that are not visible wait. Invalidation
   from deltas can come later, page by page.
-- The node API (`ledger/graph/`) is retired in phase 6.
+- The node API (`ledger/graph/`) is retired in phase 6.3.
 
 ### 14.3 Completeness check (phase 1 gate)
 

@@ -237,12 +237,16 @@ In other words, only when the code is trivially obvious that we can omit comment
 
 Always provide extensive but clean type hints.
 
-## No Magic Strings
-A string that picks a behavior or is compared somewhere else (a kind, a mode, a status, the name of a registered function) is a member of an `Enum`, a type, or at least one named `Final` constant. Never write the literal where it is used, and let a function that takes one accept only the enum, so mypy refuses a misspelling: `norm("name", Normalize.CASEFOLD_STRIP)`, not `norm("name", "casefold_strip")`.
+## No Magic Values
+Magic values are forbidden, text and numbers alike. A value that picks a behavior, is compared somewhere else, or carries a meaning that its reader must guess has a name:
+- a **choice** (a kind, a mode, a status, the name of a registered function) is a member of an `Enum`, or a type of its own. A function that takes one accepts only the enum, never "the enum or its text", so mypy refuses a misspelling: `norm("name", Normalize.CASEFOLD_STRIP)`, not `norm("name", "casefold_strip")`;
+- a **quantity** (a limit, a threshold, a size, a timeout, a code of a file format) is a `Final` constant with a comment that says what it is and, when it is not obvious, why it has that value;
+- "nothing" is `None` or a type that says so, never a special number or text (`-1`, `""`).
 
-Literals are right in these places only:
-- where a name is defined, once: the value of an enum member, the stable names in `BUDGIE`, a table of a file format;
+A literal is right in these places only:
+- where a name is defined, once: the value of an enum member, a constant, the stable names in `BUDGIE`, the columns of a file format;
 - the name of a field in a class header (`identity=`, `unique=`), because the header is read before the fields exist. The kernel checks it when the schema is built, so a wrong one stops the import;
+- `0`, `1`, `True`, `None` and `""` in their plain sense (an empty start, the first item, "one more");
 - text for a person (labels, messages), and tests that pin a released value.
 
-Older code still breaks this rule; bring a module in line when you work on it.
+New and changed code follows this without exception. Older code still breaks it in places; bring a module in line when you work on it.
