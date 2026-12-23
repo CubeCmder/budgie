@@ -907,6 +907,8 @@ No migration step is needed; the tool converts into the final model.
    construction. The "edit the one that exists" logic goes, and so do the two delete overrides and the checks of "exactly one
    target" and "a category needs a unit". The amount is `field(check=positive)`.
    The tool refuses duplicate goals (§10.1) and gives each goal the id its identity derives.
+   No page makes or shows a goal on a group yet, in the old app either. The type stays all the same: the owner has plans for it
+   (2026-12-23), so it is kept complete (record, commands, analysis, export) and tested below the pages.
 
 The optional `Ownership` link node is not built: the override on `Account.owner_id` says what it means in one word.
 
