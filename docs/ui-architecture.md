@@ -94,3 +94,43 @@ categories and goals) comes after, so it changes viewmodels and not pages.
    rule about when to ask lives in one place and is tested without a window.
 5. **The application layer is a layer of its own** (`budgie/app`), so a web server can run the same use cases.
 6. **Order:** the API, one page as the pattern, the other pages one at a time.
+
+## 7. The pattern (stage 1: the Groups page)
+
+What every page will copy. It is judged on the Groups page before any other page moves.
+
+**One open project.** `ProjectManager` becomes a thin Qt adapter over `budgie.app.Workspace`: the same public methods and
+signals for the pages that have not moved, no logic of its own. `gui/settings.py` gives `MachineSettings` its Qt
+implementation. Viewmodels take the `Workspace`, never the manager.
+
+**`budgie/viewmodels/`** (plain Python; imports `app` and the domain, never Qt, `gui` or `budgie.graph`):
+
+- `base.py`, `ViewModel[S]`: `state -> S`, the immutable snapshot, **built when it is read** after something changed and kept
+  until the next change; `subscribe(callback) -> unsubscribe`, where the callback is told *that* something changed, not what.
+  So a hidden page costs nothing: it is told, and reads the snapshot when it is shown (what `ReloadingPage` does now).
+- `keys.py`, `Key`: the opaque text a view names things by. Only a viewmodel turns it into an id. A key that names nothing any
+  more is ignored by an intent that only looks, and refused by one that edits.
+- `prompts.py`: `Notice(title, text)` ("this could not be done") and `Question(title, text, choices)`, both data in the
+  snapshot (`prompt`). A `Refused` from a command becomes a `Notice` in one place, the base class. Any other exception is a
+  bug and goes through: the Qt adapter catches it, tells the person and prints the traceback, as `apply_or_warn` does.
+- One module for a page (`groups.py`), one class for each dialog that a page opens (`GroupForm`, `TransactionPicker`): an intent that
+  needs a dialog returns the dialog's viewmodel, and the view shows it. A form keeps what was typed when it is refused.
+- Words shared by pages (`money.py`, `text.py`) move here from `gui/logic/`, where a one-line re-export stays for the pages that have
+  not moved.
+
+**What is whose.**
+
+| The viewmodel | The view |
+|---|---|
+| which group is chosen, what is checked in the picker, the search text | which table rows are highlighted, scroll position, focus |
+| every sentence about the data, formatted money and dates | words about using the device ("Right-click ..."), button captions, tooltips |
+| raw values beside the text where a view colours or sorts (`amount`) | the colour of a sign, fonts, spacing |
+| the colour a person's data holds (a group's dot), from the list of colours it was given | the palette that list comes from |
+
+**The Qt side.** One adapter (`gui/binding.py`) turns a viewmodel's callback into a signal on the interface thread, ends the subscription
+with the widget, and shows prompts. A page is given its viewmodel in its constructor; `gui/app.py`, the composition root, makes
+both. Going to another page is a callback the composition root gives the viewmodel, until there is a shell viewmodel.
+
+**What keeps it so.** `tests/test_layout.py`: `viewmodels` imports no Qt, no `gui`, no kernel; a file of `gui/` imports nothing of the
+domain or of `app` unless it is on the list of files not yet moved, and that list must be exact, so it can only shrink.
+A viewmodel is tested without Qt; the page keeps its smoke tests and must look the same, pixel for pixel.
