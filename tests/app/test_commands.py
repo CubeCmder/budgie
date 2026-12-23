@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from budgie.app import commands
 from budgie.app.violations import (
-    GoalNotAvailable, GroupNameTaken, PersonNameTaken, PersonOwnsAccounts, RecordGone, RecordKind,
+    GoalNotAvailable, PersonOwnsAccounts, RecordGone, RecordKind,
 )
 from budgie.ledger.goals import goals_on_category
 from budgie.ledger.ids import Id
@@ -22,7 +22,8 @@ from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import KeywordSpec, RuleBody, RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.violations import (
-    AccountNameTaken, CategoryNameTaken, CategoryTooDeep, GoalInvalid, LevelInconsistent, RecordMissing, RootNotAKind,
+    AccountNameTaken, CategoryNameTaken, CategoryTooDeep, GoalInvalid, GroupNameTaken, LevelInconsistent, PersonNameTaken,
+    RecordMissing, RootNotAKind,
 )
 from budgie.session.session import StaleStateError
 from budgie.utils.errors import Refused

@@ -666,6 +666,17 @@ class TestProblems(Case):
         out = self.assert_stops(self.old(b), "account_name", "2 shared accounts", "rename all but one of these accounts,")
         self.assertNotIn("of no owner", out)
 
+    def test_two_persons_or_two_groups_with_one_name_are_a_problem_each(self):
+        b, ids = basic()
+        for name in ("Sam Roy", " SAM roy "):
+            b.person(name)
+        for name in ("Wedding", "wedding", "Wedding "):
+            b.group(name)
+        path = self.old(b)
+        self.assertEqual(["group_name", "person_name"], self.codes_of(path))
+        self.assert_stops(path, "person_name", "2 persons", "Accounts & Persons", '" SAM roy "')
+        self.assert_stops(path, "group_name", "3 groups", "open Groups and rename all but one of them")
+
     def test_one_account_name_for_two_owners_or_for_an_owner_and_none_is_fine(self):
         b, ids = basic()
         sam = b.person("Sam Roy")

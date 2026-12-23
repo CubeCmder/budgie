@@ -14,16 +14,12 @@ from pathlib import Path
 from typing import ClassVar
 from uuid import UUID
 
-from budgie.ledger.violations import said
-
 
 class AppCode(Enum):
     """Which violation of the application layer it is. The values are stable names."""
 
     NO_PROJECT_OPEN = "no_project_open"
     FILE_UNUSABLE = "file_unusable"
-    PERSON_NAME_TAKEN = "person_name_taken"
-    GROUP_NAME_TAKEN = "group_name_taken"
     RECORD_GONE = "record_gone"
     PERSON_OWNS_ACCOUNTS = "person_owns_accounts"
     GOAL_NOT_AVAILABLE = "goal_not_available"
@@ -71,46 +67,6 @@ class FileUnusable:
 
     def render(self) -> str:
         return f"{self.path} cannot be used: {self.reason}"
-
-
-@dataclass(frozen=True, slots=True)
-class PersonNameTaken:
-    """Another person already has the name (without regard to case and the spaces around it).
-
-    Attributes
-    ----------
-    held : str
-        The name that is held.
-    asked : str
-        The name that was asked for.
-    """
-
-    held: str
-    asked: str
-    code: ClassVar[Enum] = AppCode.PERSON_NAME_TAKEN
-
-    def render(self) -> str:
-        return f"There is already a person called {said(self.held, self.asked)}"
-
-
-@dataclass(frozen=True, slots=True)
-class GroupNameTaken:
-    """Another group already has the name (without regard to case and the spaces around it).
-
-    Attributes
-    ----------
-    held : str
-        The name that is held.
-    asked : str
-        The name that was asked for.
-    """
-
-    held: str
-    asked: str
-    code: ClassVar[Enum] = AppCode.GROUP_NAME_TAKEN
-
-    def render(self) -> str:
-        return f"There is already a group called {said(self.held, self.asked)}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,8 +128,7 @@ class GoalNotAvailable:
 
 
 #: Every violation of this module, for a test that proves each one follows the protocol.
-ALL: tuple[type, ...] = (NoProjectOpen, FileUnusable, PersonNameTaken, GroupNameTaken, RecordGone, PersonOwnsAccounts,
-                         GoalNotAvailable)
+ALL: tuple[type, ...] = (NoProjectOpen, FileUnusable, RecordGone, PersonOwnsAccounts, GoalNotAvailable)
 
-__all__ = ["ALL", "AppCode", "FileUnusable", "GoalNotAvailable", "GroupNameTaken", "NoProjectOpen",
-           "PersonNameTaken", "PersonOwnsAccounts", "RecordGone", "RecordKind"]
+__all__ = ["ALL", "AppCode", "FileUnusable", "GoalNotAvailable", "NoProjectOpen",
+           "PersonOwnsAccounts", "RecordGone", "RecordKind"]

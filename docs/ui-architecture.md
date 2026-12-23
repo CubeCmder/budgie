@@ -1,8 +1,8 @@
 # UI architecture: a view layer that knows nothing of the domain
 
-Status: **decided** (2026-12-23; the answers are in §6). The application layer (`budgie/app`) is being built now, backend
-only (`docs/graph-design.md`, phase 6.3). Then one page (Groups) is moved as the pattern, for the owner to judge before any
-other page. This note answers the owner's rule:
+Status: **decided, one page done** (2026-12-23). The application layer (`budgie/app`) and the pattern (§7, the Groups page) are
+built. **The other pages are not being moved now** (the owner, 2026-12-23): they edit through the API's commands, and move onto a
+viewmodel when there is a second front end or when they are reworked anyway. This note answers the owner's rule:
 
 > A classic UI split. The view layer of the app has no idea of the domain. Everything is built on top of this
 > principle. A web app could be built on top of it without changing it.

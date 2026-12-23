@@ -8,13 +8,13 @@ from __future__ import annotations
 from enum import Enum
 from typing import Optional
 
-from budgie.graph import Node, Ref, node
+from budgie.graph import Node, Normalize, Ref, node, norm
 from budgie.ledger.ids import GroupId, MembershipId, TransactionId
 from budgie.ledger.records.transaction import TransactionRecord
 
 
 @node
-class GroupRecord(Node):
+class GroupRecord(Node, unique=[(norm("name", Normalize.CASEFOLD_STRIP),)]):
     """A named set of transactions.
 
     Attributes
@@ -22,7 +22,7 @@ class GroupRecord(Node):
     id : GroupId
         Identity.
     name : str
-        What the user calls it. Not required to be unique, but the app refuses duplicates when it creates one.
+        What the user calls it: unique in the ledger, ignoring case and the spaces around it.
     color : str or None
         A hex colour for the dot beside the name; ``None`` for the default.
     note : str

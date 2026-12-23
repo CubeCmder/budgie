@@ -11,8 +11,8 @@ refuses with ``RecordGone`` when the record it edits is no longer there. Ids tha
 built (not when it runs), so preview, commit and redo write the same ids; they are in ``Command.created``.
 
 **What refuses.** Every refusal is a ``Refused`` with typed violations: the ledger's (``budgie.ledger.violations``: a
-name taken by an account or a category, a reference to nothing, a category below the deepest level...) and the
-application's (``budgie.app.violations``: a person or a group name taken, a record gone, a person who still owns
+name taken by an account, a category, a person or a group, a reference to nothing, a category below the deepest level...) and the
+application's (``budgie.app.violations``: a record gone, a person who still owns
 accounts, a category that takes no goal). A refusal that can be seen from the arguments and the state given is raised when the command is built;
 the others when it runs.
 
@@ -29,9 +29,8 @@ from uuid import UUID
 
 from budgie.analysis.entries import CategoryView
 from budgie.analysis.goal_progress import GoalKind, kind_of
-from budgie.app.queries import group_named, person_named
 from budgie.app.violations import (
-    GoalNotAvailable, GroupNameTaken, PersonNameTaken, PersonOwnsAccounts, RecordGone, RecordKind,
+    GoalNotAvailable, PersonOwnsAccounts, RecordGone, RecordKind,
 )
 from budgie.interchange.category_sync import CategorySync
 from budgie.interchange.core import Resolution
@@ -115,20 +114,6 @@ def _money(amount: Decimal) -> str:
     return f"${amount:,.0f}" if amount == amount.to_integral_value() else f"${amount:,.2f}"
 
 
-def _free_person_name(state: LedgerState, name: str, keep: Optional[PersonId] = None) -> None:
-    """Refuse a person's name that another person has."""
-    held = person_named(state, name, keep)
-    if held is not None:
-        raise Refused([PersonNameTaken(held.name, name)])
-
-
-def _free_group_name(state: LedgerState, name: str, keep: Optional[GroupId] = None) -> None:
-    """Refuse a group's name that another group has."""
-    held = group_named(state, name, keep)
-    if held is not None:
-        raise Refused([GroupNameTaken(held.name, name)])
-
-
 # -- persons -----------------------------------------------------------------------------------------------------------
 
 
@@ -148,12 +133,7 @@ def add_person(name: str, color: str) -> Command[PersonId]:
         ``created`` holds the person's id. Refuses with ``PersonNameTaken`` when it runs.
     """
     person = PersonRecord(Id.new(PersonRecord), name, color)
-
-    def change(state: LedgerState) -> LedgerState:
-        _free_person_name(state, name)
-        return state.with_(person)
-
-    return Command(f"Add person {name}", change, (person.id,))
+    return Command(f"Add person {name}", lambda state: state.with_(person), (person.id,))
 
 
 def rename_person(state: LedgerState, person_id: PersonId, name: str) -> Command:
@@ -176,9 +156,7 @@ def rename_person(state: LedgerState, person_id: PersonId, name: str) -> Command
     old = _found(state.persons, person_id, RecordKind.PERSON).name
 
     def change(state: LedgerState) -> LedgerState:
-        current = _found(state.persons, person_id, RecordKind.PERSON)
-        _free_person_name(state, name, keep=person_id)
-        return state.with_(replace(current, name=name))
+        return state.with_(replace(_found(state.persons, person_id, RecordKind.PERSON), name=name))
 
     return Command(f"Rename {old} to {name}", change)
 
@@ -624,12 +602,7 @@ def add_group(name: str, color: Optional[str], note: str = "") -> Command[GroupI
         ``created`` holds the id. Refuses with ``GroupNameTaken`` when it runs.
     """
     group = GroupRecord(Id.new(GroupRecord), name, color, note)
-
-    def change(state: LedgerState) -> LedgerState:
-        _free_group_name(state, name)
-        return state.with_(group)
-
-    return Command(f"New group {name}", change, (group.id,))
+    return Command(f"New group {name}", lambda state: state.with_(group), (group.id,))
 
 
 def create_group_with(name: str, color: Optional[str], note: str,
@@ -650,13 +623,7 @@ def create_group_with(name: str, color: Optional[str], note: str,
     """
     group = GroupRecord(Id.new(GroupRecord), name, color, note)
     ids = _unique(transaction_ids)
-    fill = grouping.create_group_with(group, ids)
-
-    def change(state: LedgerState) -> LedgerState:
-        _free_group_name(state, name)
-        return fill(state)
-
-    return Command(f"New group {name} with {len(ids)} transaction(s)", change, (group.id,))
+    return Command(f"New group {name} with {len(ids)} transaction(s)", grouping.create_group_with(group, ids), (group.id,))
 
 
 def edit_group(group_id: GroupId, name: str, note: str) -> Command:
@@ -678,7 +645,6 @@ def edit_group(group_id: GroupId, name: str, note: str) -> Command:
     """
     def change(state: LedgerState) -> LedgerState:
         current = _found(state.groups, group_id, RecordKind.GROUP)
-        _free_group_name(state, name, keep=group_id)
         return state.with_(replace(current, name=name, note=note))
 
     return Command(f"Edit group {name}", change)

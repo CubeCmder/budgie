@@ -1,7 +1,7 @@
-"""Names the ledger itself keeps unique: an account's name for one owner, a category's name below one parent.
+"""Names the ledger itself keeps unique: an account's for one owner, a category's below one parent, a person's and a group's.
 
-The kernel holds the keys (``AccountRecord``: ``(owner_id, name)``, ``CategoryRecord``: ``(parent_id, name)``, both
-through ``casefold_strip``), so every way to write a record is covered at once: ``with_``, ``LedgerState.load`` and the
+The kernel holds the keys (``AccountRecord``: ``(owner_id, name)``, ``CategoryRecord``: ``(parent_id, name)``,
+``PersonRecord`` and ``GroupRecord``: ``(name,)``, all through ``casefold_strip``), so every way to write a record is covered at once: ``with_``, ``LedgerState.load`` and the
 commands of ``budgie.app`` (``tests/app/test_commands.py``). The sentences a person reads are pinned here too.
 """
 import dataclasses
@@ -14,8 +14,10 @@ from budgie.graph import Graph
 from budgie.ledger.accounts import account_name_taken
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, name_key
+from budgie.ledger.records.groups import GroupRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.state import LedgerState
+from budgie.ledger.violations import GroupNameTaken, LedgerRefused, PersonNameTaken
 
 ANA = PersonRecord(uuid4(), "Ana", "#1D9E75")
 BEN = PersonRecord(uuid4(), "Ben", "#7F77DD")
@@ -249,3 +251,48 @@ class TestCategoryNames(TestCase):
     def test_a_loaded_file_with_the_clash_is_refused_in_the_same_words(self):
         with self.assertRaisesRegex(ValueError, "'Expense' already has a category called"):
             LedgerState.load([self.expense, self.food, category("FOOD", self.expense)])
+
+
+class TestPersonAndGroupNames(TestCase):
+    """The two keys that are a name alone: the same facts are checked for both kinds of record."""
+
+    KINDS = (
+        ("person", lambda name: PersonRecord(uuid4(), name, "#1D9E75"), PersonNameTaken),
+        ("group", lambda name: GroupRecord(uuid4(), name), GroupNameTaken),
+    )
+
+    def test_a_name_is_taken_in_any_spelling_and_the_sentence_says_so(self):
+        for noun, make, violation in self.KINDS:
+            held = make("Straße")
+            state = LedgerState().with_(held)
+            for name in ("Straße", "STRASSE", " straße "):
+                with self.subTest(noun=noun, name=name), self.assertRaises(LedgerRefused) as caught:
+                    asked = make(name)
+                    state.with_(asked)
+                (found,) = caught.exception.violations
+                self.assertIs(violation, type(found))
+                self.assertEqual(("Straße", name, (held.id, asked.id)), (found.held, found.asked, found.holders))
+                self.assertTrue(str(caught.exception).startswith(f"There is already a {noun} called 'Straße'"))
+
+    def test_two_written_together_are_refused_with_one_sentence_also_when_loaded(self):
+        for noun, make, violation in self.KINDS:
+            pair = make("Condo"), make("condo")
+            for write in (lambda: LedgerState().with_(*pair), lambda: LedgerState.load(pair)):
+                with self.subTest(noun=noun), self.assertRaises(LedgerRefused) as caught:
+                    write()
+                self.assertEqual([violation], [type(each) for each in caught.exception.violations])
+
+    def test_a_record_may_change_the_case_of_its_name_and_two_may_swap(self):
+        for noun, make, _ in self.KINDS:
+            with self.subTest(noun=noun):
+                one, two = make("One"), make("Two")
+                state = LedgerState().with_(one, two)
+                state.with_(renamed(one, "ONE"))
+                swapped = state.with_(renamed(one, "Two"), renamed(two, "One"))
+                self.assertEqual({one.id: "Two", two.id: "One"},
+                                 {r.id: r.name for r in (*swapped.persons.values(), *swapped.groups.values())})
+                self.assertIsNot(state, state.without(one.id).with_(make("one")))      # a delete frees the name
+
+    def test_a_person_and_a_group_may_have_one_name(self):
+        state = LedgerState().with_(*(make("Alex") for _, make, _ in self.KINDS))
+        self.assertEqual((1, 1), (len(state.persons), len(state.groups)))

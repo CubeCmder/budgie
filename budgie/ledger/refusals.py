@@ -24,14 +24,14 @@ from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.categorization import Categorization
 from budgie.ledger.records.goals import GoalRecord
-from budgie.ledger.records.groups import MembershipRecord
+from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.utils.errors import Violation
 from budgie.ledger.violations import (
-    AccountNameTaken, CategoryNameTaken, Dangling, DeleteBlocked, KeyTaken, LedgerRefused, LevelInconsistent,
-    LedgerMisused, RecordInvalid, RecordMissing, ReferenceLoop, RootNotAKind,
+    AccountNameTaken, CategoryNameTaken, Dangling, DeleteBlocked, GroupNameTaken, KeyTaken, LedgerRefused, LevelInconsistent,
+    LedgerMisused, PersonNameTaken, RecordInvalid, RecordMissing, ReferenceLoop, RootNotAKind,
 )
 
 #: ``(record type, field)`` of a reference to what is said when it points nowhere (``RecordMissing``). The order is the
@@ -71,7 +71,7 @@ def refusal(error: CommitRejected, before: Graph, written: Iterable[Node] = ()) 
     LedgerRefused
         One violation of the ledger for each fact: the references that point at nothing are said together for one kind
         of reference (``RecordMissing``, in the order of ``DANGLING``, first), a clash of names once for each clash
-        (``AccountNameTaken``, ``CategoryNameTaken``), the rest in the order the kernel reported them.
+        (``AccountNameTaken``, ``GroupNameTaken`` ...), the rest in the order the kernel reported them.
 
     Raises
     ------
@@ -182,7 +182,8 @@ def _key_taken(violation: DuplicateKey, before: Graph, kept: dict[UUID, Node]) -
     Returns
     -------
     Violation
-        ``AccountNameTaken`` or ``CategoryNameTaken``; ``KeyTaken`` for any other key.
+        ``AccountNameTaken``, ``CategoryNameTaken``, ``PersonNameTaken`` or ``GroupNameTaken``; ``KeyTaken`` for any other
+        key.
     """
     cls = violation.node_type
     holders = [_record(each, cls, before, kept) for each in violation.holders]
@@ -195,6 +196,10 @@ def _key_taken(violation: DuplicateKey, before: Graph, kept: dict[UUID, Node]) -
         parent = None if asked_c.parent_id is None else _path(asked_c.parent_id, before, kept)
         return CategoryNameTaken(parent, held_c.name, asked_c.name, held_c.level != CategoryLevel.Two,
                                  violation.holders)
+    if len(found) >= 2 and isinstance(found[0], PersonRecord) and isinstance(found[1], PersonRecord):
+        return PersonNameTaken(found[0].name, found[1].name, violation.holders)
+    if len(found) >= 2 and isinstance(found[0], GroupRecord) and isinstance(found[1], GroupRecord):
+        return GroupNameTaken(found[0].name, found[1].name, violation.holders)
     return KeyTaken(cls.__qualname__, violation.id, violation.fields, repr(violation.key), violation.holders)
 
 

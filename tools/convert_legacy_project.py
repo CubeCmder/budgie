@@ -424,7 +424,8 @@ def check_roots(data: LegacyData, namer: Namer) -> list[Problem]:
 
 
 def check_names(data: LegacyData, namer: Namer) -> list[Problem]:
-    """Two accounts of one owner, or two categories under one parent, that have one name (the new model refuses them).
+    """Two accounts of one owner, two categories under one parent, two persons or two groups that have one name (the new
+    model refuses them).
 
     Names are compared as the new model does: without case and without the spaces around them. The accounts that have
     no owner are one group. A category is compared with the others under the same parent *as the file has it*: two
@@ -442,8 +443,8 @@ def check_names(data: LegacyData, namer: Namer) -> list[Problem]:
     Returns
     -------
     list[Problem]
-        One problem for each set of accounts, and for each set of categories, that share a name; ``"account_name"`` and
-        ``"category_name"``. The names are said as the person sees them, with the owner or the path of the parent.
+        One problem for each set of accounts, categories, persons and groups that share a name; ``"account_name"``,
+        ``"category_name"``, ``"person_name"`` and ``"group_name"``. The names are said as the person sees them, with the owner or the path of the parent.
     """
     found: list[Problem] = []
     accounts: dict[tuple[uuid.UUID | None, str], list[Row]] = defaultdict(list)
@@ -475,6 +476,19 @@ def check_names(data: LegacyData, namer: Namer) -> list[Problem]:
                 f"cannot share a name in the new model",
                 f"In the app, open Categories and rename all but one of them, or delete the ones that are not needed, then "
                 f"run this tool again."))
+    for table, code, noun, page in (("persons", "person_name", "persons", "Accounts & Persons"),
+                                    ("groups", "group_name", "groups", "Groups")):
+        named: dict[str, list[Row]] = defaultdict(list)
+        for row in data.rows[table]:
+            named[_fold(row["name"])].append(row)
+        for rows in named.values():
+            if len(rows) > 1:
+                shown = " and ".join(f'"{row["name"]}"' for row in sorted(rows, key=lambda r: (r["name"], str(r["id"]))))
+                found.append(Problem(
+                    code, f"{len(rows)} {noun}", ", ".join(sorted(str(r["id"]) for r in rows)),
+                    f"they have one name, ignoring case and the spaces around it: {shown}. Two {noun} cannot share a name "
+                    f"in the new model",
+                    f"In the app, open {page} and rename all but one of them, then run this tool again."))
     return found
 
 

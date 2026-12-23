@@ -43,18 +43,6 @@ class TestNamesAreFree(Household):
                     refused = True
                 self.assertNotEqual(free, refused)
 
-    def test_a_group_name_is_taken_without_case_and_spaces(self):
-        s = self.state
-        self.assertEqual(self.trip, queries.group_named(s, " trip "))
-        self.assertIsNone(queries.group_named(s, "Trip", keep=self.trip.id))
-        self.assertIsNone(queries.group_named(s, "Holiday"))
-
-    def test_a_person_name_is_taken_without_case_and_spaces(self):
-        s = self.state
-        self.assertIsNotNone(queries.person_named(s, "BEN"))
-        self.assertIsNone(queries.person_named(s, "Ben", keep=self.ben.id))
-        self.assertIsNone(queries.person_named(s, "Cy"))
-
 
 class TestWhatADeleteTakes(Household):
     def test_an_account_takes_its_transactions_and_what_hangs_on_them(self):

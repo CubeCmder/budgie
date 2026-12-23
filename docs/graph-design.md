@@ -868,10 +868,19 @@ wrong in Budgie, nothing was changed") with the traceback on stderr: an exceptio
 
 Until the pages move, `ProjectManager` keeps working as it does. The two exist side by side for that time.
 
-**6.4 The views** (with the owner: `docs/ui-architecture.md` §6 first). One page end to end as the pattern (Groups), judged by
-the owner; then the others one at a time. The delegates of 6.2 and `ProjectManager`'s own logic go with the last one.
+**6.4 The views (revised 2026-12-23).** The Groups page was moved as the pattern (`docs/ui-architecture.md` §7) and measured:
+579 lines became about 1,100 beside a base of about 600 that is written once. The owner decided against moving the other pages
+now: what a viewmodel adds over the API is mostly a second front end, and none is being built. Instead:
+- **Every page edits through `budgie.app.commands`.** It stops building records and changes itself; the last per-store delegates of
+  `LedgerState` go, and so does the wording of labels in pages.
+- The pages keep reading the domain. `tests/test_layout.py` keeps the exact list of files that do, so it cannot grow.
+- A page moves onto a viewmodel when there is a reason: a second front end, or a page that is being reworked anyway. The filter that
+  the two Ledger tabs share is the first candidate (it would replace `FilterHub`).
 
-### Phase 7: remodels that change shapes (behind the API and the viewmodels)
+**Names of persons and groups (done 2026-12-23).** `unique=` on both, by the name alone. It replaced a check in the pages and
+one in the API. The conversion tool lists persons or groups that share a name.
+
+### Phase 7: remodels that change shapes (behind the API; the pages that read the old shapes change with it)
 No migration step is needed; the tool converts into the final model.
 
 1. **Category tree:** kinds become `CategoryKind` values: a top-level category's `parent` is the enum

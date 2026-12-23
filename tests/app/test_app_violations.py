@@ -9,14 +9,14 @@ from uuid import uuid4
 
 from budgie.app import violations
 from budgie.app.violations import (
-    ALL, AppCode, FileUnusable, GoalNotAvailable, GroupNameTaken, NoProjectOpen, PersonNameTaken, PersonOwnsAccounts,
+    ALL, AppCode, FileUnusable, GoalNotAvailable, NoProjectOpen, PersonOwnsAccounts,
     RecordGone, RecordKind,
 )
 from budgie.utils.errors import Refused, Violation
 
 SAMPLES = (
-    NoProjectOpen(), FileUnusable(Path("/x/p.budgie"), "denied"), PersonNameTaken("Ana", " ANA"),
-    GroupNameTaken("Trip", "trip"), RecordGone(RecordKind.GROUP, uuid4()), PersonOwnsAccounts("Ana", 2),
+    NoProjectOpen(), FileUnusable(Path("/x/p.budgie"), "denied"),
+    RecordGone(RecordKind.GROUP, uuid4()), PersonOwnsAccounts("Ana", 2),
     GoalNotAvailable("Transfer > Card payment"),
 )
 
@@ -49,9 +49,6 @@ class TestProtocol(TestCase):
 
     def test_the_sentences(self):
         self.assertEqual("No project is open", NoProjectOpen().render())
-        self.assertEqual("There is already a person called 'Ana' ('  ANA' is the same name: case and the spaces around a "
-                         "name do not count)", PersonNameTaken("Ana", "  ANA").render())
-        self.assertEqual("There is already a group called 'Trip'", GroupNameTaken("Trip", "Trip").render())
         self.assertEqual("'Ana' still owns 1 account; reassign or delete them first", PersonOwnsAccounts("Ana", 1).render())
         self.assertIn("2 accounts", PersonOwnsAccounts("Ana", 2).render())
         self.assertEqual("'Transfer > Card payment' takes no goal: only expense, income and savings categories do",

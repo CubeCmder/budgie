@@ -28,6 +28,8 @@ class LedgerCode(Enum):
 
     ACCOUNT_NAME_TAKEN = "account_name_taken"
     CATEGORY_NAME_TAKEN = "category_name_taken"
+    PERSON_NAME_TAKEN = "person_name_taken"
+    GROUP_NAME_TAKEN = "group_name_taken"
     RECORD_MISSING = "record_missing"
     LEVEL_INCONSISTENT = "level_inconsistent"
     ROOT_NOT_A_KIND = "root_not_a_kind"
@@ -162,6 +164,52 @@ class CategoryNameTaken:
             return f"There is already a level-One category called {said(self.held, self.asked)}"
         noun = "subcategory" if self.subcategory else "category"
         return f"{self.parent!r} already has a {noun} called {said(self.held, self.asked)}"
+
+
+@dataclass(frozen=True, slots=True)
+class PersonNameTaken:
+    """Another person already has the name (without regard to case and the spaces around it).
+
+    Attributes
+    ----------
+    held : str
+        The name that is already held.
+    asked : str
+        The name that was asked for.
+    holders : tuple[UUID, ...]
+        Every person who holds the name, the ones that were already there first, then the ones written.
+    """
+
+    held: str
+    asked: str
+    holders: tuple[UUID, ...]
+    code: ClassVar[Enum] = LedgerCode.PERSON_NAME_TAKEN
+
+    def render(self) -> str:
+        return f"There is already a person called {said(self.held, self.asked)}"
+
+
+@dataclass(frozen=True, slots=True)
+class GroupNameTaken:
+    """Another group already has the name (without regard to case and the spaces around it).
+
+    Attributes
+    ----------
+    held : str
+        The name that is already held.
+    asked : str
+        The name that was asked for.
+    holders : tuple[UUID, ...]
+        Every group that holds the name, the ones that were already there first, then the ones written.
+    """
+
+    held: str
+    asked: str
+    holders: tuple[UUID, ...]
+    code: ClassVar[Enum] = LedgerCode.GROUP_NAME_TAKEN
+
+    def render(self) -> str:
+        return f"There is already a group called {said(self.held, self.asked)}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -514,7 +562,7 @@ class LedgerMisused(ValueError):
 
 #: Every violation of this module, for a test that proves each one follows the protocol.
 ALL: Final[tuple[type, ...]] = (
-    AccountNameTaken, CategoryNameTaken, RecordMissing, LevelInconsistent, RootNotAKind, CategoryTooDeep,
+    AccountNameTaken, CategoryNameTaken, PersonNameTaken, GroupNameTaken, RecordMissing, LevelInconsistent, RootNotAKind, CategoryTooDeep,
     RecordInvalid, KeyTaken, ReferenceLoop, DeleteBlocked, GoalInvalid, AmountLimitInvalid,
     DateLimitInvalid, ConfidenceOutOfRange, TimestampNotAware,
 )
@@ -522,6 +570,6 @@ ALL: Final[tuple[type, ...]] = (
 __all__ = [
     "ALL", "AccountNameTaken", "AmountLimitInvalid", "AmountProblem", "CategoryNameTaken", "CategoryTooDeep",
     "ConfidenceOutOfRange", "Dangling", "DateLimitInvalid", "DateProblem", "DeleteBlocked", "GoalInvalid",
-    "GoalProblem", "KeyTaken", "LedgerCode", "LedgerRefused", "LedgerMisused", "LevelInconsistent", "RecordInvalid",
+    "GoalProblem", "GroupNameTaken", "KeyTaken", "LedgerCode", "LedgerRefused", "LedgerMisused", "LevelInconsistent", "PersonNameTaken", "RecordInvalid",
     "RecordMissing", "ReferenceLoop", "RootNotAKind", "TimestampNotAware", "root_kind_sentence", "said",
 ]
