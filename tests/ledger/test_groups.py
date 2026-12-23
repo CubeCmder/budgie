@@ -27,8 +27,8 @@ class GroupCase(TestCase):
         self.txns = [txn(self.account, i) for i in range(4)]
         self.condo = GroupRecord(uuid4(), "Condo")
         self.renos = GroupRecord(uuid4(), "Renos")
-        self.state = (LedgerState().with_accounts([self.account]).with_transactions(self.txns)
-                      .with_groups([self.condo, self.renos]))
+        self.state = (LedgerState().with_(self.account).with_(*self.txns)
+                      .with_(self.condo, self.renos))
 
 
 class TestMembershipRecord(TestCase):
@@ -42,51 +42,51 @@ class TestMembershipRecord(TestCase):
 
 class TestState(GroupCase):
     def test_a_transaction_can_be_in_several_groups(self):
-        state = self.state.with_memberships([MembershipRecord(self.condo.id, self.txns[0].id),
-                                             MembershipRecord(self.renos.id, self.txns[0].id)])
+        state = self.state.with_(MembershipRecord(self.condo.id, self.txns[0].id),
+                                             MembershipRecord(self.renos.id, self.txns[0].id))
         self.assertEqual(["Condo", "Renos"], [g.name for g in groups_of(state, self.txns[0].id)])
         state.verify_index()
 
     def test_writing_a_pair_again_is_a_no_op(self):
-        state = self.state.with_memberships([MembershipRecord(self.condo.id, self.txns[0].id)])
-        self.assertIs(state, state.with_memberships([MembershipRecord(self.condo.id, self.txns[0].id)]))
+        state = self.state.with_(MembershipRecord(self.condo.id, self.txns[0].id))
+        self.assertIs(state, state.with_(MembershipRecord(self.condo.id, self.txns[0].id)))
 
     def test_an_unknown_group_or_transaction_is_refused(self):
         with self.assertRaises(ValueError):
-            self.state.with_memberships([MembershipRecord(uuid4(), self.txns[0].id)])
+            self.state.with_(MembershipRecord(uuid4(), self.txns[0].id))
         with self.assertRaises(ValueError):
-            self.state.with_memberships([MembershipRecord(self.condo.id, uuid4())])
+            self.state.with_(MembershipRecord(self.condo.id, uuid4()))
 
     def test_deleting_a_group_removes_its_memberships_and_keeps_the_transactions(self):
-        state = self.state.with_memberships([MembershipRecord(g.id, t.id) for g in (self.condo, self.renos) for t in self.txns[:2]])
-        after = state.without_groups([self.condo.id])
+        state = self.state.with_(*[MembershipRecord(g.id, t.id) for g in (self.condo, self.renos) for t in self.txns[:2]])
+        after = state.without(self.condo.id)
         self.assertEqual((1, 2, 4), (len(after.groups), len(after.memberships), len(after.transactions)))
         self.assertEqual(frozenset(), members_of(after, self.condo.id))
         after.verify_index()
 
     def test_deleting_a_transaction_removes_it_from_every_group(self):
-        state = self.state.with_memberships([MembershipRecord(g.id, self.txns[0].id) for g in (self.condo, self.renos)])
-        after = state.without_transactions([self.txns[0].id])
+        state = self.state.with_(*[MembershipRecord(g.id, self.txns[0].id) for g in (self.condo, self.renos)])
+        after = state.without(self.txns[0].id)
         self.assertEqual((0, 2), (len(after.memberships), len(after.groups)))
         after.verify_index()
 
     def test_deleting_an_account_reaches_the_memberships_of_its_transactions(self):
-        state = self.state.with_memberships([MembershipRecord(self.condo.id, t.id) for t in self.txns])
-        after = state.without_accounts([self.account.id])
+        state = self.state.with_(*[MembershipRecord(self.condo.id, t.id) for t in self.txns])
+        after = state.without(self.account.id)
         self.assertEqual((0, 0, 2), (len(after.transactions), len(after.memberships), len(after.groups)))
 
     def test_taking_a_transaction_out_keeps_the_others(self):
-        state = self.state.with_memberships([MembershipRecord(self.condo.id, t.id) for t in self.txns[:3]])
-        after = state.without_memberships([membership_id(self.condo.id, self.txns[1].id)])
+        state = self.state.with_(*[MembershipRecord(self.condo.id, t.id) for t in self.txns[:3]])
+        after = state.without(membership_id(self.condo.id, self.txns[1].id))
         self.assertEqual({self.txns[0].id, self.txns[2].id}, set(members_of(after, self.condo.id)))
 
     def test_the_index_follows_a_long_run_of_edits(self):
         state = self.state
         _ = state.index                                    # built once; every step below must keep it exact
         for i in range(4):
-            state = state.with_memberships([MembershipRecord(self.condo.id, self.txns[i].id)])
-        state = state.without_memberships([membership_id(self.condo.id, self.txns[0].id)])
-        state = state.without_transactions([self.txns[1].id]).without_groups([self.renos.id])
+            state = state.with_(MembershipRecord(self.condo.id, self.txns[i].id))
+        state = state.without(membership_id(self.condo.id, self.txns[0].id))
+        state = state.without(self.txns[1].id).without(self.renos.id)
         state.verify_index()
         self.assertEqual({self.txns[2].id, self.txns[3].id}, set(members_of(state, self.condo.id)))
 
@@ -145,5 +145,5 @@ class TestDiffAndHistory(GroupCase):
 
     def test_a_cascade_shows_in_the_diff(self):
         state = add_to_group(self.condo.id, [t.id for t in self.txns[:2]])(self.state)
-        d = diff(state, state.without_groups([self.condo.id]))
+        d = diff(state, state.without(self.condo.id))
         self.assertEqual("-1 group, -2 grouped transactions", describe_diff(d))

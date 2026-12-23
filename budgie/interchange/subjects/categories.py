@@ -269,10 +269,24 @@ class CategorySubject:
             rules = tuple(state.rules[rule_id] for rule_id in state.index.rules_for_category(record.id))
             yield record.id, CategoryEntry(path, record, rules)
 
+    def records(self, entries: Sequence[CategoryEntry]) -> list[CategoryRecord | RuleRecord]:
+        """The records that adding these entries writes: each category, then the rules that target them.
+
+        Parameters
+        ----------
+        entries : Sequence[CategoryEntry]
+            The categories to add, with their rules.
+
+        Returns
+        -------
+        list[CategoryRecord | RuleRecord]
+            Ready for ``LedgerState.with_`` or the ``put`` of ``edit`` (the order does not matter to the ledger).
+        """
+        return [*(entry.record for entry in entries), *(rule for entry in entries for rule in entry.rules)]
+
     def apply(self, state: LedgerState, entries: Sequence[CategoryEntry]) -> LedgerState:
-        """Add the categories and their rules to the ledger."""
-        state = state.with_categories([entry.record for entry in entries])
-        return state.with_rules([rule for entry in entries for rule in entry.rules])
+        """Add the categories and their rules to the ledger, in one commit."""
+        return state.with_(*self.records(entries))
 
     def select(self, state: LedgerState, where: Optional[Callable[[CategoryEntry], bool]]) -> list[CategoryEntry]:
         """The stored categories, parents before children, then alphabetical by path.

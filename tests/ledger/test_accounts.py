@@ -16,7 +16,7 @@ def account(name, owner=None):
 
 
 def state_of(*accounts):
-    return LedgerState().with_persons([ALEX, SAM]).with_accounts(list(accounts))
+    return LedgerState().with_(ALEX, SAM).with_(*list(accounts))
 
 
 class TestNameTaken(TestCase):

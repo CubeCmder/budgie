@@ -59,7 +59,7 @@ class TestOnThePage(GuiCase):
         self.seed()
         extra = [TransactionRecord(uuid4(), self.account.id, as_utc(datetime(2026, m, 10)), Decimal(amount), "X")
                  for m, amount in ((2, "100"), (3, "300"))]
-        self.projects.apply(lambda s: s.with_transactions(extra), "Add data")
+        self.projects.apply(lambda s: s.with_(*extra), "Add data")
         self.dash = self.page("Dashboard")
 
     def lines(self):

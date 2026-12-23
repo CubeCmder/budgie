@@ -27,8 +27,8 @@ class AuditCase(TestCase):
 
     def state(self, transactions, transfers=()):
         """A ledger of these transactions; those in ``transfers`` are filed under the Transfer type."""
-        return (LedgerState().with_accounts([self.big, self.small, self.third]).with_transactions(transactions)
-                .with_categories([TRANSFER]).with_categorizations({t.id: Categorization(TRANSFER.id) for t in transfers}))
+        return (LedgerState().with_(self.big, self.small, self.third).with_(*transactions)
+                .with_(TRANSFER).with_(*[Categorization(TRANSFER.id).for_transaction(t.id) for t in transfers]))
 
 
 class TestDuplicatePairs(AuditCase):
@@ -83,7 +83,7 @@ class TestDuplicatePairs(AuditCase):
         self.assertEqual([], find_duplicate_pairs(build_entries(after)))
 
     def test_removing_a_copy_removes_its_categorization(self):
-        filed = self.state_.with_categorizations({self.copy.id: Categorization(TRANSFER.id)})
+        filed = self.state_.with_(Categorization(TRANSFER.id).for_transaction(self.copy.id))
         (pair,) = find_duplicate_pairs(build_entries(filed))
         after = remove_copies(pair.copies_to_remove(pair.suggested_keep))(filed)
         self.assertNotIn(self.copy.id, after.categorizations)
@@ -192,7 +192,7 @@ class TestRepeatedRuns(AuditCase):
     def test_a_hand_filed_copy_is_the_one_that_stays(self):
         transactions = self.lines([2, 2, 2, 2])
         filed = transactions[1]                                  # the second copy of the first line
-        state = self.state(transactions).with_categorizations({filed.id: Categorization(TRANSFER.id)})
+        state = self.state(transactions).with_(Categorization(TRANSFER.id).for_transaction(filed.id))
         run = find_repeated_runs(build_entries(state), min_descriptions=4)[0]
         self.assertNotIn(filed.id, {e.id for e in run.surplus})
 

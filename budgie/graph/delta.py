@@ -7,7 +7,7 @@ cascade or an unlink did. Deltas compose with ``then``, so a history can fold se
 """
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from uuid import UUID
@@ -21,6 +21,10 @@ class Change:
 
     old: Node
     new: Node
+
+    def inverted(self) -> Change:
+        """The change that undoes this one."""
+        return Change(self.new, self.old)
 
 
 def _freeze[V](entries: Mapping[UUID, V]) -> Mapping[UUID, V]:
@@ -58,6 +62,10 @@ class TypeDelta:
     def __len__(self) -> int:
         """The number of records touched."""
         return len(self.added) + len(self.removed) + len(self.changed)
+
+    def inverted(self) -> TypeDelta:
+        """The changes that undo these: what was added is removed, what was removed is added, each change is reversed."""
+        return TypeDelta.build(self.removed, self.added, {id: c.inverted() for id, c in self.changed.items()})
 
     def pairs(self) -> Iterator[tuple[UUID, Node | None, Node | None]]:
         """Every touched record as ``(id, old or None, new or None)``."""
@@ -132,6 +140,10 @@ class Delta:
         )
         return f"Delta({inside})"
 
+    def inverted(self) -> Delta:
+        """The delta that undoes this one (an undo is the inverse of the commit it reverts)."""
+        return Delta({cls: part.inverted() for cls, part in self._parts.items()})
+
     def then(self, later: Delta) -> Delta:
         """Compose two deltas: this one first, then ``later``, as one delta from the start to the end.
 
@@ -155,22 +167,45 @@ class Delta:
             When ``later`` does not start where this delta ends (a record it says it replaced is not the
             record this delta left).
         """
-        parts: dict[type, TypeDelta] = {}
-        for cls in (*self._parts, *(c for c in later._parts if c not in self._parts)):
-            net: dict[UUID, tuple[Node | None, Node | None]] = {
-                id: (old, new) for id, old, new in self.of(cls).pairs()
-            }
-            for id, old, new in later.of(cls).pairs():
-                if id in net:
-                    first_old, middle = net[id]
-                    if middle != old:
-                        raise ValueError(f"{cls.__qualname__} {id}: the second delta does not start where "
+        return Delta.compose((self, later))
+
+    @classmethod
+    def compose(cls, deltas: Iterable[Delta]) -> Delta:
+        """Fold a run of deltas into one, from the start of the first to the end of the last (see ``then``).
+
+        One pass over what the deltas hold: a large delta followed by hundreds of small ones costs the sum of their
+        sizes. Folding with ``then`` one after the other would copy the growing total at every step.
+
+        Parameters
+        ----------
+        deltas : Iterable[Delta]
+            The deltas, oldest first. Each must start where the one before it ends.
+
+        Returns
+        -------
+        Delta
+            The net effect; an empty delta for no deltas.
+
+        Raises
+        ------
+        ValueError
+            When a delta does not start where the ones before it end (a record it says it replaced is not the
+            record they left).
+        """
+        net: dict[type, dict[UUID, tuple[Node | None, Node | None]]] = {}
+        for each in deltas:
+            for node_type, part in each._parts.items():
+                known = net.setdefault(node_type, {})
+                for id, old, new in part.pairs():
+                    if id not in known:
+                        known[id] = (old, new)
+                        continue
+                    first, middle = known[id]
+                    if middle is not old and middle != old:
+                        raise ValueError(f"{node_type.__qualname__} {id}: the second delta does not start where "
                                          f"the first ends")
-                    net[id] = (first_old, new)
-                else:
-                    net[id] = (old, new)
-            parts[cls] = _from_pairs(net)
-        return Delta(parts)
+                    known[id] = (first, new)
+        return delta_from_pairs(net)
 
 
 def _from_pairs(pairs: Mapping[UUID, tuple[Node | None, Node | None]]) -> TypeDelta:

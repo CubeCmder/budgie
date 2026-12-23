@@ -26,7 +26,7 @@ class FlowCase(TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
-        self.state = LedgerState().with_accounts([self.account])
+        self.state = LedgerState().with_(self.account)
 
     def write(self, text, name="statement.csv", encoding="utf-8"):
         path = Path(self.folder.name) / name
@@ -65,14 +65,14 @@ class TestPreview(FlowCase):
 
     def test_amounts_follow_the_accounts_sign_convention(self):
         self.account = AccountRecord(uuid4(), "Card", AccountType.CREDIT_CARD)
-        self.state = LedgerState().with_accounts([self.account])
+        self.state = LedgerState().with_(self.account)
         rows = self.preview("Date,Description,Amount\n2026-01-02,SHOP,12.00\n",
                             ColumnMapping(date="Date", amount="Amount", description="Description")).rows
         self.assertEqual(-12.0, rows[0].amount)   # a card file writes expenses as positive
 
     def test_a_sign_chosen_in_the_dialog_beats_the_account(self):
         self.account = AccountRecord(uuid4(), "Card", AccountType.CREDIT_CARD)
-        self.state = LedgerState().with_accounts([self.account])
+        self.state = LedgerState().with_(self.account)
         rows = self.preview("Date,Description,Amount\n2026-01-02,SHOP,12.00\n",
                             ColumnMapping(date="Date", amount="Amount", description="Description"),
                             sign=SignConvention.NegativeIsExpense).rows

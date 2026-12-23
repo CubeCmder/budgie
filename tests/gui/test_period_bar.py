@@ -24,7 +24,7 @@ class PeriodCase(GuiCase):
         self.seed()
         extra = [TransactionRecord(uuid4(), self.account.id, as_utc(datetime(*ymd)), Decimal("-5"), "X")
                  for ymd in ((2025, 11, 20), (2026, 3, 20))]
-        self.projects.apply(lambda s: s.with_transactions(extra), "Add data")
+        self.projects.apply(lambda s: s.with_(*extra), "Add data")
         flush()
         self.panel = self.page("Transactions")._panel
         self.bar = self.panel._period

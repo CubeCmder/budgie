@@ -28,8 +28,8 @@ class SharedNames(GuiCase):
         self.t_mine = TransactionRecord(uuid4(), self.mine.id, as_utc(datetime(2026, 1, 2)), Decimal("-5"), "MINE")
         self.t_theirs = TransactionRecord(uuid4(), self.theirs.id, as_utc(datetime(2026, 1, 3)), Decimal("-7"), "THEIRS")
         self.projects.apply(
-            lambda s: s.with_persons([self.ana, self.ben]).with_accounts([self.mine, self.theirs])
-            .with_transactions([self.t_mine, self.t_theirs]), "Seed")
+            lambda s: s.with_(self.ana, self.ben).with_(self.mine, self.theirs)
+            .with_(self.t_mine, self.t_theirs), "Seed")
 
 
 class TestTransactions(SharedNames):

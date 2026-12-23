@@ -5,7 +5,7 @@ one-record commit on the big graph, a structural diff of that change and a casca
 the incremental index is exact. It also measures the container (phase 2): writing a new file, opening it
 (the figure to compare with ``ProjectFile.open``, 0.240 s in the "Phase 0 baselines" table of
 ``docs/graph-design.md``), the share of ``open`` that each stage takes, and an incremental save of one edited
-record. Compare the commits with ``with_transactions`` of 20k (0.03 s) and building the index (0.03 s). It also
+record. Compare the commits with ``with_`` of 20k transactions (0.03 s) and building the index (0.03 s). It also
 migrates the same graph from an older version through one step that renames a field (``Transaction.memo`` to
 ``description``) and derives the ids of the 16k categorizations again (their identity was ``(transaction, target)``
 and is ``(transaction,)``), as data and as a file in place, with the time of each part. It writes only to a

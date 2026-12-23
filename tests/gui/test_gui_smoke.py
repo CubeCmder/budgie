@@ -129,8 +129,8 @@ class GuiCase(unittest.TestCase):
         self.pay = CategoryRecord(uuid4(), "Employment", CategoryLevel.Two, self.income.id)
         self.rule = RuleRecord(uuid4(), self.coffee.id, KeywordSpec("tim hortons"))
         self.projects.apply(
-            lambda s: s.with_persons([self.person]).with_accounts([self.account])
-            .with_categories([self.expense, self.income, self.food, self.coffee, self.pay]).with_rules([self.rule]),
+            lambda s: s.with_(self.person).with_(self.account)
+            .with_(self.expense, self.income, self.food, self.coffee, self.pay).with_(self.rule),
             "Seed")
         layout = ColumnMapping(date="Date", amount="Amount", description="Description", merchant="Merchant")
         preview = build_preview(self.projects.state, self.account.id, self.csv, layout)
@@ -179,7 +179,7 @@ class TestUndo(GuiCase):
     def test_ctrl_z_undoes_and_redo_redoes_the_last_change(self):
         self.seed()
         before = len(self.projects.state.transactions)
-        self.page("Transactions")._edit(lambda s: s.without_transactions([next(iter(s.transactions))]), "Delete one")
+        self.page("Transactions")._edit(lambda s: s.without(next(iter(s.transactions))), "Delete one")
         self.assertEqual(before - 1, len(self.projects.state.transactions))
         self.window._undo()
         self.assertEqual(before, len(self.projects.state.transactions))
@@ -233,7 +233,7 @@ class TestTransactionsPage(GuiCase):
         self.seed()
         page = self.page("Transactions")
         entry = page._visible[0]
-        page._edit(lambda s: s.without_transactions([entry.id]), "Delete")
+        page._edit(lambda s: s.without(entry.id), "Delete")
         self.assertEqual(3, len(self.projects.state.transactions))
 
     def test_edit_keeps_the_categorization(self):
@@ -241,9 +241,9 @@ class TestTransactionsPage(GuiCase):
         self.seed()
         page = self.page("Transactions")
         entry = next(r for r in page._all_rows if r.txn.description == "IGA EXTRA")
-        self.projects.apply(lambda s: s.with_categorizations({entry.id: Categorization(self.coffee.id)}))
+        self.projects.apply(lambda s: s.with_(Categorization(self.coffee.id).for_transaction(entry.id)))
         edited = replace(entry.txn, description="IGA EXTRA FOODS")
-        page._edit(lambda s: s.with_transactions([edited]), "Edit")
+        page._edit(lambda s: s.with_(edited), "Edit")
         self.assertIn(entry.id, self.projects.state.categorizations)
         self.assertEqual("IGA EXTRA FOODS", self.projects.state.transactions[entry.id].description)
 
@@ -275,13 +275,13 @@ class TestCategoriesPage(GuiCase):
         self.seed()
         page = self.page("Categories")
         page._select(("sub", self.coffee.id))
-        self.projects.apply(lambda s: s.without_categories([self.coffee.id]), "Delete")
+        self.projects.apply(lambda s: s.without(self.coffee.id), "Delete")
         flush()
         self.assertIsNone(page._selection)
 
     def test_deleting_a_category_keeps_its_rules_detached(self):
         self.seed()
-        self.projects.apply(lambda s: s.without_categories([self.coffee.id]), "Delete")
+        self.projects.apply(lambda s: s.without(self.coffee.id), "Delete")
         self.assertIn(self.rule.id, self.projects.state.rules)
 
     def test_rename_and_add_rule_are_changes(self):
@@ -290,7 +290,7 @@ class TestCategoriesPage(GuiCase):
         page._select(("sub", self.coffee.id))
         page._detail._rename(self.coffee, "Cafe")
         self.assertEqual("Cafe", self.projects.state.categories[self.coffee.id].name)
-        page._edit(lambda s: s.with_rules([RuleRecord(uuid4(), self.coffee.id, KeywordSpec("starbucks"))]), "Add rule")
+        page._edit(lambda s: s.with_(RuleRecord(uuid4(), self.coffee.id, KeywordSpec("starbucks"))), "Add rule")
         self.assertEqual(2, len(rules_of(self.projects.state, self.coffee.id)))
         self.window._undo()
         self.assertEqual(1, len(rules_of(self.projects.state, self.coffee.id)))
@@ -324,7 +324,7 @@ class TestUpdateCategoriesFromFile(GuiCase):
 
     def test_a_file_that_agrees_leaves_nothing_to_apply(self):
         self.seed()
-        self.projects.apply(lambda s: s.with_categories([dataclasses.replace(self.coffee, description="Coffee shops")]), "Describe")
+        self.projects.apply(lambda s: s.with_(dataclasses.replace(self.coffee, description="Coffee shops")), "Describe")
         dialog = self.dialog_for(self.tree_file())
         self.assertFalse(dialog._import_btn.isEnabled())
 
@@ -379,7 +379,7 @@ class TestAccountsPage(GuiCase):
         self.seed()
         page = self.page("Accounts & Persons")
         person = PersonRecord(uuid4(), "Sam", "#7F77DD")
-        page._edit(lambda s: s.with_persons([person]), "Add person")
+        page._edit(lambda s: s.with_(person), "Add person")
         self.assertEqual(2, len(page._persons()))
 
     def test_name_checks_ignore_case(self):
@@ -426,8 +426,8 @@ class TestEnterConfirmsDialogs(GuiCase):
 class TestDashboard(GuiCase):
     def test_the_stat_cards_add_up_the_rows(self):
         self.seed()
-        self.projects.apply(lambda s: s.with_categorizations(
-            {t.id: Categorization(self.pay.id) for t in s.transactions.values() if t.amount > 0}), "Pay")
+        self.projects.apply(lambda s: s.with_(
+            *[Categorization(self.pay.id).for_transaction(t.id) for t in s.transactions.values() if t.amount > 0]), "Pay")
         flush()
         page = self.page("Dashboard")
         self.assertEqual("$1,000", page._stat_income._value.text())
@@ -436,8 +436,8 @@ class TestDashboard(GuiCase):
 
     def test_drilling_into_a_pie_slice_and_back(self):
         self.seed()
-        self.projects.apply(lambda s: s.with_categorizations(
-            {t.id: Categorization(self.coffee.id) for t in s.transactions.values() if t.amount < 0}), "Cats")
+        self.projects.apply(lambda s: s.with_(
+            *[Categorization(self.coffee.id).for_transaction(t.id) for t in s.transactions.values() if t.amount < 0]), "Cats")
         flush()
         from budgie.gui.widgets.category_pie import CategoryPieCard
         card = next(c for c in self.page("Dashboard")._cards if isinstance(c, CategoryPieCard))
@@ -453,7 +453,7 @@ class TestImportWizard(GuiCase):
         from budgie.gui.dialogs.import_wizard import ImportWizard
         self.open_project()
         account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
-        self.projects.apply(lambda s: s.with_accounts([account]), "Account")
+        self.projects.apply(lambda s: s.with_(account), "Account")
         wizard = ImportWizard(path=str(self.csv))
         self.assertEqual("4 rows · 4 new", wizard._status.text().split("\n")[0])
         self.assertTrue(wizard._next_btn.isEnabled())
@@ -559,7 +559,7 @@ class TestBackgroundCategorize(GuiCase):
         def categorize_then_edit(state, **kw):
             run = real(state, **kw)
             # the user edits while the engine works: the run's base is no longer the current state
-            self.projects.session.apply(lambda s: s.with_accounts([AccountRecord(uuid4(), "New", AccountType.CASH)]))
+            self.projects.session.apply(lambda s: s.with_(AccountRecord(uuid4(), "New", AccountType.CASH)))
             return run
 
         applied = []
@@ -631,7 +631,7 @@ class TestAutosaveToggle(GuiCase):
         return state
 
     def edit(self, name="Extra"):
-        self.projects.apply(lambda s: s.with_accounts([AccountRecord(uuid4(), name, AccountType.CASH)]), f"Add {name}")
+        self.projects.apply(lambda s: s.with_(AccountRecord(uuid4(), name, AccountType.CASH)), f"Add {name}")
 
     def test_on_by_default_every_change_reaches_the_file(self):
         self.assertTrue(self.projects.autosave_enabled)
@@ -740,7 +740,7 @@ class TestLeavingWithUnsavedChanges(GuiCase):
         self.addCleanup(self.projects.save)
         self.seed()
         self.projects.set_autosave_enabled(False)
-        self.projects.apply(lambda s: s.with_accounts([AccountRecord(uuid4(), "Extra", AccountType.CASH)]), "Add")
+        self.projects.apply(lambda s: s.with_(AccountRecord(uuid4(), "Extra", AccountType.CASH)), "Add")
 
     def settle(self, button):
         from unittest.mock import patch
@@ -884,7 +884,7 @@ class TestUndoHistoryUi(GuiCase):
     def add_people(self, *names):
         for name in names:
             person = PersonRecord(uuid4(), name, "#123456")
-            self.projects.apply(lambda s, p=person: s.with_persons([p]), f"Add {name}")
+            self.projects.apply(lambda s, p=person: s.with_(p), f"Add {name}")
 
     def test_the_buttons_are_off_without_changes_and_name_the_action_when_on(self):
         self.assertFalse(self.bar.undo_button.isEnabled())
@@ -1015,11 +1015,7 @@ class TestCategoryFilterWindow(GuiCase):
         by_text = {t.description: t for t in self.projects.state.transactions.values()}
         self.tim, self.iga = by_text["TIM HORTONS #1"], by_text["IGA EXTRA"]
         self.mystery, self.payroll = by_text["MYSTERY SHOP"], by_text["PAYROLL DEPOSIT"]
-        self.projects.apply(lambda s: s.with_categorizations({
-            self.tim.id: Categorization(self.coffee.id),         # a subcategory: Expense > Food > Coffee
-            self.iga.id: Categorization(self.food.id),           # filed at the category Food itself
-            self.payroll.id: Categorization(self.pay.id),        # Income > Employment (no subcategories)
-        }), "File")
+        self.projects.apply(lambda s: s.with_(Categorization(self.coffee.id).for_transaction(self.tim.id), Categorization(self.food.id).for_transaction(self.iga.id), Categorization(self.pay.id).for_transaction(self.payroll.id)), "File")
         flush()
         self.panel = self.page("Transactions")._panel
 
@@ -1113,7 +1109,7 @@ class TestCategoryFilterWindow(GuiCase):
 
     def test_hide_empty_hides_lines_without_transactions(self):
         empty = CategoryRecord(uuid4(), "Dining", CategoryLevel.Three, self.food.id)        # nothing is filed there
-        self.projects.apply(lambda s: s.with_categories([empty]), "Add")
+        self.projects.apply(lambda s: s.with_(empty), "Add")
         flush()
         dialog = self.open_dialog()
         before = len([1 for item, _ in dialog._leaves if not dialog._is_hidden(item)])
@@ -1153,7 +1149,7 @@ class TestCategoryFilterWindow(GuiCase):
     def test_a_category_added_later_starts_checked_and_what_was_unchecked_stays_so(self):
         self.panel.focus_categories({("sub", self.coffee.id)})
         extra = CategoryRecord(uuid4(), "Dining", CategoryLevel.Three, self.food.id)
-        self.projects.apply(lambda s: s.with_categories([extra]), "Add")
+        self.projects.apply(lambda s: s.with_(extra), "Add")
         flush()
         self.assertIn(("sub", extra.id), self.panel._selected_leaves())      # new lines start checked
         self.assertNotIn(("cat", self.pay.id), self.panel._selected_leaves())  # what was unchecked stays unchecked

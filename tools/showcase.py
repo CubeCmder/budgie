@@ -97,7 +97,7 @@ def build_household(session: Session) -> None:
                 rng.choice(["UBER EATS", "THE KEG", "TIM HORTONS"]))
         add(visa, datetime(2025, month, 20), "-24.99", "MYSTERY CHARGE 4417")  # nothing will match this
 
-    session.apply(lambda s: s.with_transactions(rows), "Import 3 months of transactions")
+    session.apply(lambda s: s.with_(*rows), "Import 3 months of transactions")
     print(f"  {session.ledger}")
     print(f"  history: {len(session._undo)} undoable commits, last = {session.undo_label!r}")
 
@@ -159,7 +159,7 @@ def categorize(session: Session) -> None:
                 plan[txn.id] = Categorization(category.id, CategorizationSource.AUTO_KEYWORD, 85.0, f"keyword {keyword}")
                 break
     # A toy keyword pass standing in for the real engine, which is not ported yet.
-    session.apply(lambda s: s.with_categorizations(plan), "Toy keyword categorizer")
+    session.apply(lambda s: s.with_(*(filing.for_transaction(transaction_id) for transaction_id, filing in plan.items())), "Toy keyword categorizer")
 
     # One manual assignment, deliberately at CATEGORY level (not subcategory): "Food", no more precise.
     ledger = session.ledger
@@ -254,10 +254,10 @@ def integrity(session: Session) -> None:
     section("6. Referential integrity (an orphan cannot be represented)")
     state = session.state
     cases: list[tuple[str, Callable[[], object]]] = [
-        ("transaction for an unknown account", lambda: state.with_transactions(
-            [TransactionRecord(uuid4(), uuid4(), datetime.now(), Decimal(1), "x")])),
-        ("categorization pointing at a missing category", lambda: state.with_categorizations(
-            {next(iter(state.transactions.keys())): Categorization(uuid4())})),
+        ("transaction for an unknown account", lambda: state.with_(
+            TransactionRecord(uuid4(), uuid4(), datetime.now(), Decimal(1), "x"))),
+        ("categorization pointing at a missing category", lambda: state.with_(
+            Categorization(uuid4()).for_transaction(next(iter(state.transactions.keys()))))),
         ("a sub-sub-sub category (levels stop at three)", lambda: session.ledger.categories.by_path(
             "Expense > Food > Groceries").add_child("nope")),  # type: ignore[union-attr]
     ]
@@ -282,7 +282,7 @@ def scale() -> None:
     rng = random.Random(1)
     rows = [TransactionRecord(uuid4(), rng.choice(ids), datetime(2020, 1, 1) + timedelta(minutes=i),
                               Decimal("1.00"), f"txn {i}") for i in range(50_000)]
-    big.apply(lambda s: s.with_transactions(rows), "Import 50k")
+    big.apply(lambda s: s.with_(*rows), "Import 50k")
 
     def timed(label: str, fn: Callable[[], object]) -> object:
         start = time.perf_counter()

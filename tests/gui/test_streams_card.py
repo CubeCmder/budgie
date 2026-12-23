@@ -54,9 +54,9 @@ def world():
             t = TransactionRecord(uuid4(), account.id, as_utc(datetime(2026, month, 1)), amount, "Y")
             txns.append(t)
             filed[t.id] = cat
-    state = LedgerState().with_categories([expense, income, savings, *spending, pay, tfsa]).with_accounts([account])
-    state = state.with_transactions(txns).with_categorizations(
-        {tid: Categorization(cat.id, CategorizationSource.MANUAL) for tid, cat in filed.items()})
+    state = LedgerState().with_(*[expense, income, savings, *spending, pay, tfsa]).with_(account)
+    state = state.with_(*txns).with_(
+        *[Categorization(cat.id, CategorizationSource.MANUAL).for_transaction(tid) for tid, cat in filed.items()])
     return CardContext(build_entries(state), CategoryView(state)), spending, pay, tfsa
 
 
@@ -278,9 +278,9 @@ def deep_world():
         lines += [(groceries, -80 - month), (coffee, -20 - 2 * month), (food, -15), (rent, -500)]
     txns = [TransactionRecord(uuid4(), account.id, as_utc(datetime(2026, month, 2 + i)), Decimal(amount), "X")
             for i, ((_, amount), month) in enumerate(zip(lines, [m for m in range(1, 5) for _ in range(4)]))]
-    state = LedgerState().with_categories([expense, food, rent, groceries, coffee]).with_accounts([account])
-    state = state.with_transactions(txns).with_categorizations(
-        {t.id: Categorization(cat.id, CategorizationSource.MANUAL) for t, (cat, _) in zip(txns, lines)})
+    state = LedgerState().with_(expense, food, rent, groceries, coffee).with_(account)
+    state = state.with_(*txns).with_(
+        *[Categorization(cat.id, CategorizationSource.MANUAL).for_transaction(t.id) for t, (cat, _) in zip(txns, lines)])
     return CardContext(build_entries(state), CategoryView(state)), food, rent, groceries, coffee
 
 

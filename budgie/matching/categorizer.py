@@ -220,9 +220,11 @@ class CategorizationRun:
         """
         if state is not self.base:
             raise StalePlanError(PlannedWork.CATEGORIZATION)
-        assign = {d.transaction_id: d.assigned for d in self.decisions if d.assigned is not None}
-        clear = [d.transaction_id for d in self.decisions if d.outcome is Outcome.CLEAR]
-        return state.with_categorizations(assign).without_categorizations(clear)
+        assign = [d.assigned.for_transaction(d.transaction_id) for d in self.decisions if d.assigned is not None]
+        # A decision either assigns or clears a transaction, never both, so the two lists share no record. One
+        # commit: the new categorizations and the stale ones leaving are checked and undone together.
+        clear = state.categorizations.ids_of(d.transaction_id for d in self.decisions if d.outcome is Outcome.CLEAR)
+        return state.edit(put=assign, delete=clear)
 
 
 def _category_path(state: LedgerState, category: CategoryRecord) -> str:

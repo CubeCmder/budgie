@@ -25,7 +25,7 @@ class TestApplyOrWarn(GuiCase):
     def test_a_change_is_applied_with_its_label_and_reported_as_done(self):
         victim = next(iter(self.projects.state.transactions))
         before = len(self.projects.state.transactions)
-        self.assertTrue(apply_or_warn(self.parent_, lambda s: s.without_transactions([victim]), "Delete one"))
+        self.assertTrue(apply_or_warn(self.parent_, lambda s: s.without(victim), "Delete one"))
         self.assertEqual(before - 1, len(self.projects.state.transactions))
         self.assertEqual("Delete one", self.projects.history().current.label)
 
@@ -76,7 +76,7 @@ class TestApplyOrWarn(GuiCase):
         victim = next(iter(self.projects.state.transactions))
         self.addCleanup(self.projects.session.subscribe(fails))
         with mock.patch.object(QMessageBox, "warning") as warning, mock.patch("sys.stderr", new_callable=io.StringIO):
-            self.assertTrue(apply_or_warn(self.parent_, lambda s: s.without_transactions([victim]), "Delete one"))
+            self.assertTrue(apply_or_warn(self.parent_, lambda s: s.without(victim), "Delete one"))
         self.assertNotIn(victim, self.projects.state.transactions)
         self.assertEqual((FAULT_TITLE, FAULT_AFTER_TEXT), warning.call_args.args[1:3])
 

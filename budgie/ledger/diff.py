@@ -1,18 +1,18 @@
 """What separates two ledger states, in the shape the history and the project file read.
 
-The comparison itself is the kernel's structural ``diff`` of the two graphs (a store whose map is the same object in
-both states costs nothing); this module only gives its answer the names the ledger has always used: one ``MapDiff`` per
+The comparison itself is the kernel's ``Graph.changes_since`` (the deltas the commits recorded when they can be
+composed, the structural ``diff`` otherwise; the answer is the same); this module only gives its answer the names the
+ledger has always used: one ``MapDiff`` per
 store, with the categorizations keyed by transaction id.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
-from budgie.graph import TypeDelta
-from budgie.graph import diff as graph_diff
+from budgie.graph import Change, TypeDelta
 from budgie.ledger.ids import AccountId, CategoryId, GoalId, GroupId, MembershipId, PersonId, RuleId, TransactionId
 from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.records.categories import CategoryRecord
@@ -46,7 +46,7 @@ def _empty() -> Mapping[Any, Any]:
     return _EMPTY_MAPPING
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class MapDiff(Generic[K, V]):
     """Differences between two versions of one store.
 
@@ -68,18 +68,27 @@ class MapDiff(Generic[K, V]):
         return bool(self.added or self.removed or self.changed)
 
 
-@dataclass(frozen=True)
+#: The one empty ``MapDiff`` every untouched store of a diff shares (it cannot change).
+_NO_CHANGES: MapDiff[Any, Any] = MapDiff()
+
+
+def _no_changes() -> MapDiff[Any, Any]:
+    """Return the shared empty ``MapDiff`` (dataclass default factory)."""
+    return _NO_CHANGES
+
+
+@dataclass(frozen=True, slots=True)
 class StateDiff:
     """Differences between two ``LedgerState`` versions, one ``MapDiff`` per collection."""
-    persons:         MapDiff[PersonId, PersonRecord]            = field(default_factory=MapDiff)
-    accounts:        MapDiff[AccountId, AccountRecord]          = field(default_factory=MapDiff)
-    transactions:    MapDiff[TransactionId, TransactionRecord]  = field(default_factory=MapDiff)
-    categories:      MapDiff[CategoryId, CategoryRecord]        = field(default_factory=MapDiff)
-    categorizations: MapDiff[TransactionId, Categorization]     = field(default_factory=MapDiff)
-    rules:           MapDiff[RuleId, RuleRecord]                = field(default_factory=MapDiff)
-    groups:          MapDiff[GroupId, GroupRecord]              = field(default_factory=MapDiff)
-    memberships:     MapDiff[MembershipId, MembershipRecord]    = field(default_factory=MapDiff)
-    goals:           MapDiff[GoalId, GoalRecord]                = field(default_factory=MapDiff)
+    persons:         MapDiff[PersonId, PersonRecord]            = field(default_factory=_no_changes)
+    accounts:        MapDiff[AccountId, AccountRecord]          = field(default_factory=_no_changes)
+    transactions:    MapDiff[TransactionId, TransactionRecord]  = field(default_factory=_no_changes)
+    categories:      MapDiff[CategoryId, CategoryRecord]        = field(default_factory=_no_changes)
+    categorizations: MapDiff[TransactionId, Categorization]     = field(default_factory=_no_changes)
+    rules:           MapDiff[RuleId, RuleRecord]                = field(default_factory=_no_changes)
+    groups:          MapDiff[GroupId, GroupRecord]              = field(default_factory=_no_changes)
+    memberships:     MapDiff[MembershipId, MembershipRecord]    = field(default_factory=_no_changes)
+    goals:           MapDiff[GoalId, GoalRecord]                = field(default_factory=_no_changes)
 
     def __bool__(self) -> bool:
         """True when any collection differs."""
@@ -116,8 +125,36 @@ class StateDiff:
         return "; ".join(parts) or "no changes"
 
 
+class _Pairs(Mapping[Any, tuple[Any, Any]]):
+    """A read-only view of the changed records of a ``TypeDelta`` as ``{id: (old, new)}``, copying nothing.
+
+    A diff and the delta it was made from hold the same facts: this view lets the diff point at the delta's own
+    mappings instead of keeping a second copy (the session keeps a diff for every step of its history).
+
+    Parameters
+    ----------
+    changed : Mapping[Any, Change]
+        The ``changed`` mapping of a ``TypeDelta``.
+    """
+
+    __slots__ = ("_changed",)
+
+    def __init__(self, changed: Mapping[Any, Change]) -> None:
+        self._changed = changed
+
+    def __getitem__(self, key: Any) -> tuple[Any, Any]:
+        change = self._changed[key]
+        return change.old, change.new
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self._changed)
+
+    def __len__(self) -> int:
+        return len(self._changed)
+
+
 def _map_diff(part: TypeDelta, by_transaction: bool = False) -> MapDiff[Any, Any]:
-    """One store's part of the kernel's diff, as a ``MapDiff``.
+    """One store's part of the kernel's changes, as a ``MapDiff``.
 
     Parameters
     ----------
@@ -125,15 +162,15 @@ def _map_diff(part: TypeDelta, by_transaction: bool = False) -> MapDiff[Any, Any
         The records of one type that were added, removed and changed.
     by_transaction : bool
         Key each entry by the transaction it belongs to instead of by its id (the categorizations, whose own id is
-        derived from it).
+        derived from it). That re-keys, so it copies; every other store is a view of the delta's own mappings.
 
     Returns
     -------
     MapDiff[Any, Any]
-        Empty when nothing differs; otherwise read-only mappings.
+        The shared empty diff when nothing differs; otherwise read-only mappings.
     """
     if not part:
-        return MapDiff()
+        return _NO_CHANGES
     if by_transaction:
         return MapDiff(
             _view({r.transaction_id: r for r in part.added.values()}),  # type: ignore[attr-defined]
@@ -141,9 +178,9 @@ def _map_diff(part: TypeDelta, by_transaction: bool = False) -> MapDiff[Any, Any
             _view({c.new.transaction_id: (c.old, c.new) for c in part.changed.values()}),  # type: ignore[attr-defined]
         )
     return MapDiff(
-        _view(dict(part.added)),
-        _view(dict(part.removed)),
-        _view({id: (c.old, c.new) for id, c in part.changed.items()}),
+        part.added if part.added else _EMPTY_MAPPING,
+        part.removed if part.removed else _EMPTY_MAPPING,
+        _Pairs(part.changed) if part.changed else _EMPTY_MAPPING,
     )
 
 
@@ -178,13 +215,13 @@ def diff(before: LedgerState, after: LedgerState) -> StateDiff:
     -------
     StateDiff
         Per-collection added, removed and changed entries. Cascades appear
-        explicitly, e.g. deleting an account also lists its transactions. The cost is that of the kernel's
-        structural diff: nothing for a collection whose map is the same object in both states, and one pass
-        over the collection when it changed.
+        explicitly, e.g. deleting an account also lists its transactions. The cost is that of
+        ``Graph.changes_since``: the size of the change when ``before`` is a recent ancestor or descendant of
+        ``after`` (an edit, an undo), one pass over each store that differs otherwise.
     """
     if before is after:
         return StateDiff()
-    delta = graph_diff(before.graph, after.graph)
+    delta = after.graph.changes_since(before.graph)
     return StateDiff(
         persons=_map_diff(delta.of(PersonRecord)),
         accounts=_map_diff(delta.of(AccountRecord)),

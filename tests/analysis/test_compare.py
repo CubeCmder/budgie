@@ -38,10 +38,10 @@ def line(amount, month, day, target=None):
 
 
 def entries_of(*pairs):
-    state = LedgerState().with_categories([EXPENSE, INCOME, SAVINGS, FOOD, HOME, FUN, PAY, TFSA])
-    state = state.with_accounts([ACCOUNT]).with_transactions([t for t, _ in pairs])
-    state = state.with_categorizations(
-        {t.id: Categorization(c.id, CategorizationSource.MANUAL) for t, c in pairs if c is not None})
+    state = LedgerState().with_(EXPENSE, INCOME, SAVINGS, FOOD, HOME, FUN, PAY, TFSA)
+    state = state.with_(ACCOUNT).with_(*[t for t, _ in pairs])
+    state = state.with_(
+        *[Categorization(c.id, CategorizationSource.MANUAL).for_transaction(t.id) for t, c in pairs if c is not None])
     return build_entries(state), CategoryView(state)
 
 
@@ -158,10 +158,10 @@ class TestMovers(TestCase):
         # Six categories, so that the order the entries come in cannot be the order of the names by chance
         names = ["Fruit", "Bills", "Shoes", "Alpha", "Toys", "Games"]
         cats = [cat(name, CategoryLevel.Two, EXPENSE) for name in names]
-        state = LedgerState().with_categories([EXPENSE, *cats]).with_accounts([ACCOUNT])
+        state = LedgerState().with_(*[EXPENSE, *cats]).with_(ACCOUNT)
         pairs = [line(-10, 3, 6 + i, c) for i, c in enumerate(cats)]
-        state = state.with_transactions([t for t, _ in pairs]).with_categorizations(
-            {t.id: Categorization(c.id, CategorizationSource.MANUAL) for t, c in pairs})
+        state = state.with_(*[t for t, _ in pairs]).with_(
+            *[Categorization(c.id, CategorizationSource.MANUAL).for_transaction(t.id) for t, c in pairs])
         found = movers(build_entries(state), MARCH, AFTER_MARCH, CategoryType.Expense, CategoryView(state), 10)
         self.assertEqual([m.name for m in found], sorted(names))
 

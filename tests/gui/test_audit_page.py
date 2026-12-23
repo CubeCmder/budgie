@@ -32,8 +32,8 @@ class TestAuditPage(GuiCase):
         self.shop = [txn(self.card, d, "-10", f"SHOP {d}") for d in range(10, 14)]
         self.loose = txn(self.card, 20, "-500", "TO SOMEWHERE")
         self.projects.apply(
-            lambda s: s.with_accounts([self.card, self.savings]).with_transactions([self.interest, self.copy, self.loose, *self.shop])
-            .with_categories([self.transfer]).with_categorizations({self.loose.id: Categorization(self.transfer.id)}), "Seed")
+            lambda s: s.with_(self.card, self.savings).with_(*[self.interest, self.copy, self.loose, *self.shop])
+            .with_(self.transfer).with_(Categorization(self.transfer.id).for_transaction(self.loose.id)), "Seed")
         flush()
         self.audit = self.page("Audit")
 
@@ -100,8 +100,8 @@ class TestAuditPageDetails(GuiCase):
         self.one = [txn(self.card, 3, "1.26", "INTEREST"), txn(self.savings, 3, "1.26", "INTEREST")]
         self.two = [txn(self.card, 4, "-9", "GYM"), txn(self.joint, 4, "-9", "GYM")]
         self.projects.apply(
-            lambda s: s.with_persons([self.alex, self.sam]).with_accounts([self.card, self.savings, self.joint])
-            .with_transactions([*self.shop, *self.one, *self.two]), "Seed")
+            lambda s: s.with_(self.alex, self.sam).with_(self.card, self.savings, self.joint)
+            .with_(*[*self.shop, *self.one, *self.two]), "Seed")
         flush()
         self.audit = self.page("Audit")
 
@@ -126,7 +126,7 @@ class TestAuditPageDetails(GuiCase):
 
     def test_a_shared_account_name_does_not_get_the_owner_twice(self):
         twin = AccountRecord(uuid4(), "Card", AccountType.CREDIT_CARD, owner_id=self.sam.id)
-        self.projects.apply(lambda s: s.with_accounts([twin]), "Twin")
+        self.projects.apply(lambda s: s.with_(twin), "Twin")
         flush()
         self.assertEqual("Card (Alex)", self.audit._names[self.card.id])
         self.assertEqual("Card (Sam)", self.audit._names[twin.id])
@@ -140,7 +140,7 @@ class TestRepeatedLinesPage(GuiCase):
         # the statement of five days was imported twice: every line is there two times
         self.doubled = [txn(self.card, d, "-10", f"SHOP {d}") for d in range(1, 6) for _ in range(2)]
         self.single = txn(self.card, 20, "-3", "ONE")
-        self.projects.apply(lambda s: s.with_accounts([self.card]).with_transactions([*self.doubled, self.single]), "Seed")
+        self.projects.apply(lambda s: s.with_(self.card).with_(*[*self.doubled, self.single]), "Seed")
         flush()
         self.audit = self.page("Audit")
 

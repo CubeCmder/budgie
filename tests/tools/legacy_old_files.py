@@ -273,12 +273,12 @@ def samples_state() -> Any:
     state = LedgerState()
     state = Import(CategorySubject(), JsonCategoryFormat()).prepare(state, samples / manifest["categories"]).verdict()(state)
     people = {p["name"]: PersonRecord(uuid.uuid4(), p["name"], p["color"]) for p in manifest["people"]}
-    state = state.with_persons(people.values())
+    state = state.with_(*people.values())
     for entry in manifest["accounts"]:
         convention = SignConvention[entry["sign"]] if entry["sign"] else None
         account = AccountRecord(uuid.uuid4(), entry["name"], AccountType[entry["type"]], institution=entry["institution"],
                                 owner_id=people[entry["person"]].id, sign_convention=convention)
-        state = state.with_accounts([account])
+        state = state.with_(account)
         skip = [word.upper() for word in entry["skip"]]
         csv_format = CsvFormat(ColumnMapping(**entry["columns"]))
         batch = csv_format.read(samples / entry["file"])

@@ -103,9 +103,9 @@ class TestTooManyStreams(TestCase):
         cats = [CategoryRecord(uuid4(), f"C{i:02d}", CategoryLevel.Two, expense.id) for i in range(count)]
         txns = [TransactionRecord(uuid4(), ACCOUNT.id, as_utc(datetime(2026, m, 1)), Decimal(-(10 + i)), "X")
                 for i, _ in enumerate(cats) for m in (1, 2)]
-        state = LedgerState().with_categories([expense, *cats]).with_accounts([ACCOUNT]).with_transactions(txns)
-        state = state.with_categorizations({t.id: Categorization(cats[i // 2].id, CategorizationSource.MANUAL)
-                                            for i, t in enumerate(txns)})
+        state = LedgerState().with_(*[expense, *cats]).with_(ACCOUNT).with_(*txns)
+        state = state.with_(*[Categorization(cats[i // 2].id, CategorizationSource.MANUAL).for_transaction(t.id)
+                                            for i, t in enumerate(txns)])
         return build_entries(state), CategoryView(state), cats
 
     def test_the_smallest_fold_into_other_and_nothing_is_lost(self):

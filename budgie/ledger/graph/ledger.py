@@ -118,7 +118,7 @@ class PersonCollection(NodeCollection[PersonId, PersonRecord, PersonNode]):
         """Build a change creating a person (``.new_id`` holds the id)."""
         new_id: PersonId = Id.new(PersonRecord)
         return CreateChange(
-            lambda state: state.with_persons([PersonRecord(new_id, name, color)]),
+            lambda state: state.with_(PersonRecord(new_id, name, color)),
             f"Add person {name!r}", (new_id,),
         )
 
@@ -167,7 +167,7 @@ class AccountCollection(NodeCollection[AccountId, AccountRecord, AccountNode]):
         new_id: AccountId = Id.new(AccountRecord)
         owner_id = None if owner is None else _as_id(owner)
         return CreateChange(
-            lambda state: state.with_accounts([AccountRecord(new_id, name, type, owner_id=owner_id, **fields)]),
+            lambda state: state.with_(AccountRecord(new_id, name, type, owner_id=owner_id, **fields)),
             f"Add account {name!r}", (new_id,),
         )
 

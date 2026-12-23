@@ -37,8 +37,8 @@ def txn(account, day):
 
 def state_of(*pairs):
     """A ledger with the persons, every account, and the transactions ``(account, day)``."""
-    state = LedgerState().with_persons([ANA, BEN]).with_accounts([ANA_MAIN, ANA_CARD, BEN_MAIN, SHARED])
-    return state.with_transactions([txn(a, d) for a, d in pairs])
+    state = LedgerState().with_(ANA, BEN).with_(ANA_MAIN, ANA_CARD, BEN_MAIN, SHARED)
+    return state.with_(*[txn(a, d) for a, d in pairs])
 
 
 class WidgetCase(unittest.TestCase):
@@ -119,7 +119,7 @@ class TestAccountFilter(WidgetCase):
         self.widget._boxes[BEN_MAIN.id].setChecked(False)
         self.widget._chevrons[ANA.id].click()
         extra = AccountRecord(uuid4(), "Extra", AccountType.CASH, owner_id=BEN.id)
-        state = self.state.with_accounts([extra]).with_transactions([txn(extra, 5)])
+        state = self.state.with_(extra).with_(txn(extra, 5))
         counts = {e.account.id: 1 for e in build_entries(state)}
         self.widget.set_groups(build_groups(state.persons.values(), state.accounts.values(), counts))
         self.assertNotIn(BEN_MAIN.id, self.widget.checked_ids())

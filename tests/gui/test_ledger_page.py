@@ -171,7 +171,7 @@ class TestClickThrough(GuiCase):
 
     def test_a_click_on_a_ranked_category_shows_that_category_and_leaves_the_filter_alone(self):
         tim = next(t for t in self.projects.state.transactions.values() if t.description.startswith("TIM"))
-        self.projects.apply(lambda s: s.with_categorizations({tim.id: Categorization(self.coffee.id)}), "Coffee")
+        self.projects.apply(lambda s: s.with_(Categorization(self.coffee.id).for_transaction(tim.id)), "Coffee")
         flush()
         before = self.dashboard._panel.state()
         self.click_first_category()                                        # the largest: what is not categorized
@@ -245,15 +245,13 @@ class TestClickThrough(GuiCase):
     def test_a_drill_of_a_page_that_was_stale_reads_the_current_categories(self):
         from budgie.gui.widgets.lazy import ReloadingPage
         ReloadingPage.lazy = True
-        self.projects.apply(lambda s: s.with_categories([]), "Nothing")    # stales the pages that are not on screen
+        self.projects.apply(lambda s: s.with_(), "Nothing")    # stales the pages that are not on screen
         self.ledger.drill_into_categories({("cat", self.food.id)})
         self.assertFalse(self.transactions.is_stale)
 
     def test_a_click_on_a_pie_slice_shows_that_slice_and_the_link_shows_the_category(self):
         by_text = {t.description: t for t in self.projects.state.transactions.values()}
-        self.projects.apply(lambda s: s.with_categorizations({
-            by_text["TIM HORTONS #1"].id: Categorization(self.coffee.id),      # a subcategory of Food
-            by_text["IGA EXTRA"].id: Categorization(self.food.id)}), "Food")   # filed at Food itself
+        self.projects.apply(lambda s: s.with_(Categorization(self.coffee.id).for_transaction(by_text["TIM HORTONS #1"].id), Categorization(self.food.id).for_transaction(by_text["IGA EXTRA"].id)), "Food")   # filed at Food itself
         flush()
         card = self.card(CategoryPieCard)
         card._on_slice(0)                                                      # opens Food
@@ -356,7 +354,7 @@ class TestNoRepeatedCounts(GuiCase):
         label = self.ledger.transactions._count_lbl
         self.assertRegex(label.text(), r"^\d+ need review$")               # the seed is not categorized: all need review
         everything = {t.id: Categorization(self.coffee.id) for t in self.projects.state.transactions.values()}
-        self.projects.apply(lambda s: s.with_categorizations(everything), "All coffee")
+        self.projects.apply(lambda s: s.with_(*(filing.for_transaction(transaction_id) for transaction_id, filing in everything.items())), "All coffee")
         flush()
         self.assertEqual("", label.text())
 
@@ -396,7 +394,7 @@ class TestNoStrayWindows(GuiCase):
         self.ledger.show_view("overview")
         flush()
         extra = TransactionRecord(uuid4(), self.account.id, as_utc(datetime(2026, 2, 3)), Decimal("-7"), "NEW")
-        self.projects.apply(lambda s: s.with_transactions([extra]), "Add")   # an edit
+        self.projects.apply(lambda s: s.with_(extra), "Add")   # an edit
         flush()
         self.ledger.drill_into_period(date(2026, 1, 1), date(2026, 1, 31))   # a drill and the way back
         flush()
@@ -439,7 +437,7 @@ class TestTheListIsAWindow(GuiCase):
         account = self.account
         extra = [TransactionRecord(uuid4(), account.id, as_utc(datetime(2026, 2, 1 + i % 27)), Decimal(f"-{i + 1}"), f"SHOP {i:03d}")
                  for i in range(self.ROWS - 4)]
-        self.projects.apply(lambda s: s.with_transactions(extra), "Many")
+        self.projects.apply(lambda s: s.with_(*extra), "Many")
         self.ledger = self.page("Ledger")
         self.list = self.ledger.transactions
         self.cw = self.list._window
@@ -570,7 +568,7 @@ class TestTheListIsAWindow(GuiCase):
         value = self.bar.value()
         far = self.list._visible[-1].txn                                                  # edit a row nowhere near the view
         from dataclasses import replace
-        self.projects.apply(lambda s: s.with_transactions([replace(far, description="EDITED")]), "Edit")
+        self.projects.apply(lambda s: s.with_(replace(far, description="EDITED")), "Edit")
         self.settle(20)
         self.assertEqual(before[0], self.top_entry()[0])
         self.assertAlmostEqual(before[1], self.top_entry()[1], delta=3)
@@ -581,7 +579,7 @@ class TestTheListIsAWindow(GuiCase):
         entry_id, offset = self.top_entry()
         from dataclasses import replace
         txn = self.projects.state.transactions[entry_id]
-        self.projects.apply(lambda s: s.with_transactions([replace(txn, description="EDITED TOP")]), "Edit")
+        self.projects.apply(lambda s: s.with_(replace(txn, description="EDITED TOP")), "Edit")
         self.settle(20)
         self.assertEqual(entry_id, self.top_entry()[0])
         self.assertAlmostEqual(offset, self.top_entry()[1], delta=3)

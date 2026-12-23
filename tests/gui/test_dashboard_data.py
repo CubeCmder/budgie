@@ -37,9 +37,9 @@ class TestPeriods(TestCase):
 
     def test_transfers_leave_a_period_of_zeros(self):
         transfer = cat("Transfer", CategoryLevel.One)
-        state = LedgerState().with_categories([transfer]).with_accounts([ACCOUNT])
+        state = LedgerState().with_(transfer).with_(ACCOUNT)
         t = txn("-10")
-        state = state.with_transactions([t]).with_categorizations({t.id: Categorization(transfer.id)})
+        state = state.with_(t).with_(Categorization(transfer.id).for_transaction(t.id))
         self.assertEqual([("Jan 2026", (0.0, 0.0, 0.0))], periodize(build_entries(state), "monthly"))
 
     def test_no_rows_no_periods(self):

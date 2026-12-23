@@ -19,7 +19,7 @@ def person(name: str) -> PersonRecord:
 def add(name: str):
     """A change that adds one person; returns the change and the person."""
     record = person(name)
-    return (lambda s: s.with_persons([record])), record
+    return (lambda s: s.with_(record)), record
 
 
 class TestDescribeDiff(TestCase):
@@ -28,21 +28,21 @@ class TestDescribeDiff(TestCase):
         self.assertEqual("no changes", describe_diff(diff(state, state)))
 
     def test_one_is_singular_and_many_are_plural(self):
-        one = LedgerState().with_persons([person("a")])
-        two = one.with_persons([person("b"), person("c")])
+        one = LedgerState().with_(person("a"))
+        two = one.with_(person("b"), person("c"))
         self.assertEqual("+1 person", describe_diff(diff(LedgerState(), one)))
         self.assertEqual("+2 persons", describe_diff(diff(one, two)))
 
     def test_removed_and_edited_have_their_own_signs(self):
         a = person("a")
-        state = LedgerState().with_persons([a])
-        renamed = state.with_persons([PersonRecord(a.id, "b", a.color)])
+        state = LedgerState().with_(a)
+        renamed = state.with_(PersonRecord(a.id, "b", a.color))
         self.assertEqual("~1 person", describe_diff(diff(state, renamed)))
         self.assertEqual("-1 person", describe_diff(diff(state, LedgerState())))
 
     def test_several_collections_are_listed_in_the_ledger_order(self):
         cat = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-        after = LedgerState().with_persons([person("a")]).with_categories([cat])
+        after = LedgerState().with_(person("a")).with_(cat)
         self.assertEqual("+1 person, +1 category", describe_diff(diff(LedgerState(), after)))
 
 
@@ -127,7 +127,7 @@ class TestJump(SessionCase):
     def test_back_one_commit_is_the_same_as_undo(self):
         expected = Session()
         for name in ("one", "two"):
-            expected.apply(lambda s, n=name: s.with_persons([self.people[n]]), name)
+            expected.apply(lambda s, n=name: s.with_(self.people[n]), name)
         self.session.jump_to(2)
         self.assertEqual(set(expected.state.persons), set(self.session.state.persons))
 
@@ -191,7 +191,7 @@ class TestSavedPosition(SessionCase):
                 self.assertEqual(position, history.saved_position(history.state_at(position)))
 
     def test_a_state_not_in_the_history_is_not_found(self):
-        self.assertIsNone(self.session.history().saved_position(LedgerState().with_persons([person("z")])))
+        self.assertIsNone(self.session.history().saved_position(LedgerState().with_(person("z"))))
 
     def test_the_position_follows_the_jump(self):
         saved = self.session.history().state_at(2)
@@ -217,8 +217,8 @@ class TestADiffIsCheapToKeep(TestCase):
 
     def test_every_empty_part_of_every_diff_is_the_same_object(self):
         person = PersonRecord(uuid4(), "Pat", "#112233")
-        first = diff(LedgerState(), LedgerState().with_persons([person]))
-        second = diff(LedgerState().with_persons([person]), LedgerState())
+        first = diff(LedgerState(), LedgerState().with_(person))
+        second = diff(LedgerState().with_(person), LedgerState())
         empties = [part.added for part in (first.accounts, first.rules, second.accounts, second.goals)]
         empties += [part.changed for part in (first.persons, first.accounts, second.persons)]
         empties += [first.accounts.removed, second.categories.changed]

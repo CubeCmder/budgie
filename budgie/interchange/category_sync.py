@@ -183,20 +183,14 @@ class CategorySync:
             raise StalePlanError(PlannedWork.CATEGORY_UPDATE)
         if self.is_empty:
             return state
-        if self.new:
-            state = CategorySubject().apply(state, self.new)
         records = keyed_paths(self.base)
         described = [replace(records[path_key(d.path)][1], description=d.description)
                      for d in self.diffs if d.description is not None]
-        if described:
-            state = state.with_categories(described)
         added = [rule for d in self.diffs for rule in d.added]
-        if added:
-            state = state.with_rules(added)
         removed = [rule.id for d in self.diffs for rule in d.removed]
-        if removed:
-            state = state.without_rules(removed)
-        return state
+        # One commit: the new categories with their rules, the new descriptions, the added rules and the removed
+        # ones are judged together, as the person asked for them together (and an undo is one step anyway).
+        return state.edit(put=[*CategorySubject().records(self.new), *described, *added], delete=removed)
 
 
 def _rule_key(rule: Union[RuleRecord, RuleBody]) -> str:

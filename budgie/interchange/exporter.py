@@ -138,10 +138,13 @@ def extract(state: LedgerState, selection: ExportSelection) -> Extraction:
     goals = _goals(state, categories, groups, notes) if selection.keep_goals else {}
     _note_split_transfers(state, transactions, notes)
 
-    result = (LedgerState().with_persons(persons.values()).with_accounts(accounts.values())
-              .with_transactions(transactions.values()).with_categories(categories.values())
-              .with_rules(rules.values()).with_categorizations(categorizations)
-              .with_groups(groups.values()).with_memberships(memberships).with_goals(goals.values()))
+    # All the records go in together: the pieces are consistent with each other by construction, and ``load`` runs
+    # every check of a commit over the whole of them once, which is what a ledger of its own needs.
+    result = LedgerState.load([
+        *persons.values(), *accounts.values(), *transactions.values(), *categories.values(), *rules.values(),
+        *(filing.for_transaction(transaction_id) for transaction_id, filing in categorizations.items()),
+        *groups.values(), *memberships, *goals.values(),
+    ])
     return Extraction(result, _count(result), tuple(notes))
 
 

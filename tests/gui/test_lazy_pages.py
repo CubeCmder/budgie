@@ -21,7 +21,7 @@ class LazyCase(GuiCase):
     def add_category(self, name: str) -> None:
         from uuid import uuid4
         from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
-        self.projects.apply(lambda s: s.with_categories([CategoryRecord(uuid4(), name, CategoryLevel.One)]), "Add")
+        self.projects.apply(lambda s: s.with_(CategoryRecord(uuid4(), name, CategoryLevel.One)), "Add")
 
 
 class TestLazyPages(LazyCase):

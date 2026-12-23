@@ -28,7 +28,7 @@ ALL = [EXPENSE, INCOME, FOOD, GROCERIES, CAFES, TRAVEL, SALARY]
 
 
 def groups():
-    return CategoryView(LedgerState().with_categories(ALL)).groups()
+    return CategoryView(LedgerState().with_(*ALL)).groups()
 
 
 def node(roots, *labels):
@@ -160,12 +160,12 @@ class TestSummary(TestCase):
 class TestRowFilterKey(TestCase):
     def rows(self, *targets):
         account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
-        state = LedgerState().with_accounts([account]).with_categories(ALL)
+        state = LedgerState().with_(account).with_(*ALL)
         for i, target in enumerate(targets):
             txn = TransactionRecord(uuid4(), account.id, datetime(2026, 1, i + 1, tzinfo=timezone.utc), Decimal("-5"), f"T{i}")
-            state = state.with_transactions([txn])
+            state = state.with_(txn)
             if target is not None:
-                state = state.with_categorizations({txn.id: Categorization(target.id)})
+                state = state.with_(Categorization(target.id).for_transaction(txn.id))
         return {r.txn.description: r for r in build_entries(state)}
 
     def test_each_level_has_its_own_key_but_the_rollup_key_is_unchanged(self):

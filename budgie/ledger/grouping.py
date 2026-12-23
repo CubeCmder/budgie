@@ -44,11 +44,16 @@ def add_to_group(
     wanted = tuple(dict.fromkeys(transaction_ids))
 
     def change(state: LedgerState) -> LedgerState:
-        fresh = [MembershipRecord(group_id, tid, source) for tid in wanted
-                 if membership_id(group_id, tid) not in state.memberships]
-        return state.with_memberships(fresh)
+        return state.with_(*_fresh(state, group_id, wanted, source))
 
     return change
+
+
+def _fresh(state: LedgerState, group_id: GroupId, transaction_ids: Iterable[TransactionId],
+           source: MembershipSource) -> list[MembershipRecord]:
+    """The memberships to write for these transactions: those already in the group keep the one they have."""
+    return [MembershipRecord(group_id, each, source) for each in transaction_ids
+            if membership_id(group_id, each) not in state.memberships]
 
 
 def remove_from_group(group_id: GroupId, transaction_ids: Iterable[TransactionId]) -> Change:
@@ -67,7 +72,7 @@ def remove_from_group(group_id: GroupId, transaction_ids: Iterable[TransactionId
         ``LedgerState -> LedgerState``; the transactions and the group stay.
     """
     doomed = [membership_id(group_id, tid) for tid in transaction_ids]
-    return lambda state: state.without_memberships(doomed)
+    return lambda state: state.without(*doomed)
 
 
 def create_group_with(group: GroupRecord, transaction_ids: Iterable[TransactionId] = ()) -> Change:
@@ -85,13 +90,18 @@ def create_group_with(group: GroupRecord, transaction_ids: Iterable[TransactionI
     Change
         ``LedgerState -> LedgerState``.
     """
-    fill = add_to_group(group.id, transaction_ids)
-    return lambda state: fill(state.with_groups([group]))
+    wanted = tuple(dict.fromkeys(transaction_ids))
+
+    def change(state: LedgerState) -> LedgerState:
+        # One commit: the group and its members.
+        return state.with_(group, *_fresh(state, group.id, wanted, MembershipSource.MANUAL))
+
+    return change
 
 
 def rename_group(group: GroupRecord, name: str) -> Change:
     """A change that renames a group (``group`` is the record as the page last saw it)."""
-    return lambda state: state.with_groups([replace(group, name=name)])
+    return lambda state: state.with_(replace(group, name=name))
 
 
 def members_of(state: LedgerState, group_id: GroupId) -> frozenset[TransactionId]:

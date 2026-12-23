@@ -46,17 +46,17 @@ class BudgetCase(TestCase):
         self.pay = cat("Employment", CategoryLevel.Two, self.income)
         self.mine = AccountRecord(uuid4(), "Mine", AccountType.CHECKING)
         self.theirs = AccountRecord(uuid4(), "Theirs", AccountType.CHECKING)
-        self.state = (LedgerState().with_accounts([self.mine, self.theirs]).with_categories(
-            [self.expense, self.income, self.food, self.coffee, self.groceries, self.fun, self.housing, self.pay]))
+        self.state = (LedgerState().with_(self.mine, self.theirs).with_(
+            self.expense, self.income, self.food, self.coffee, self.groceries, self.fun, self.housing, self.pay))
 
     def spend(self, amount, target, day=2, account=None, month=3):
         txn = TransactionRecord(uuid4(), (account or self.mine).id, as_utc(datetime(2026, month, day)), Decimal(-amount), "X")
-        self.state = self.state.with_transactions([txn]).with_categorizations(
-            {txn.id: Categorization(target.id, CategorizationSource.MANUAL)})
+        self.state = self.state.with_(txn).with_(
+            Categorization(target.id, CategorizationSource.MANUAL).for_transaction(txn.id))
 
     def goal(self, category, amount, per=GoalUnit.MONTH):
         record = GoalRecord(uuid4(), Decimal(amount), category.id, None, per)
-        self.state = self.state.with_goals([record])
+        self.state = self.state.with_(record)
         return record
 
     def rows(self, as_of=MID, order=Order.MOST_USED, mine_only=False, span=MARCH, data_span=DATA, count=Count.TOTAL):
@@ -86,7 +86,7 @@ class TestWhenThereIsNothingToMeasure(BudgetCase):
         self.goal(self.food, 500)
         self.assertEqual("", empty_message(self.rows()))
         self.assertIn("Nothing to measure", empty_message(None))
-        self.state = self.state.without_goals(list(self.state.goals))
+        self.state = self.state.without(*list(self.state.goals))
         self.assertIn("No expense budget yet", empty_message(self.rows()))
 
     def test_budgets_that_have_no_period_to_count_are_not_no_budgets(self):
@@ -419,20 +419,20 @@ class TestABudgetOfALongerUnit(BudgetCase):
         self.assertEqual((Tone.BAD, "$100 over"), (row.tone, row.left))
 
     def test_a_quarterly_budget_is_followed_over_the_quarter(self):
-        self.state = self.state.without_goals(list(self.state.goals))
+        self.state = self.state.without(*list(self.state.goals))
         self.goal(self.food, 300, per=GoalUnit.QUARTER)
         january = Span.of(Period.MONTH, date(2026, 1, 1))
         row = self.row(span=january, as_of=date(2026, 1, 20))
         self.assertEqual("$100 of $300 \u00b7 Q1 2026 so far", row.detail)
 
     def test_the_second_quarter_is_named_as_such(self):
-        self.state = self.state.without_goals(list(self.state.goals))
+        self.state = self.state.without(*list(self.state.goals))
         self.goal(self.food, 300, per=GoalUnit.QUARTER)
         row = self.row(span=Span.of(Period.MONTH, date(2026, 5, 1)), as_of=date(2026, 5, 20))
         self.assertEqual("$0 of $300 \u00b7 Q2 2026 so far", row.detail)
 
     def test_a_week_into_april_follows_a_monthly_budget_over_april(self):
-        self.state = self.state.without_goals(list(self.state.goals))
+        self.state = self.state.without(*list(self.state.goals))
         self.spend(40, self.food, day=2, month=4)
         self.goal(self.food, 200, per=GoalUnit.MONTH)
         week = Span.of(Period.WEEK, date(2026, 4, 1))              # 30 March to 5 April
@@ -469,7 +469,7 @@ class TestCountedByPeriods(BudgetCase):
         self.assertEqual((0.0, 0.0, None), (row.used, row.household, row.pace))
 
     def test_a_budget_that_was_always_kept_says_so_in_green(self):
-        self.state = self.state.without_goals(list(self.state.goals))
+        self.state = self.state.without(*list(self.state.goals))
         self.goal(self.food, 200)
         row = self.row(span=FREE, as_of=AFTER)
         self.assertEqual(("2 of 2 months within budget", "All met", Tone.GOOD, 0), (row.detail, row.left, row.tone, row.misses))
@@ -479,7 +479,7 @@ class TestCountedByPeriods(BudgetCase):
         self.assertEqual("1 of 1 month within budget", row.detail)
 
     def test_the_count_does_not_list_the_periods_that_were_missed(self):
-        self.state = self.state.without_goals(list(self.state.goals))
+        self.state = self.state.without(*list(self.state.goals))
         for month in (3, 4, 5, 6):
             self.spend(50, self.food, month=month)
         self.goal(self.food, 10)
@@ -488,7 +488,7 @@ class TestCountedByPeriods(BudgetCase):
         self.assertEqual(6, len(row.ticks))
 
     def test_a_tick_says_where_the_budget_stood_in_its_period(self):
-        self.state = self.state.without_goals(list(self.state.goals))
+        self.state = self.state.without(*list(self.state.goals))
         self.goal(self.food, 150)                                   # January 60, February exactly 150
         row = self.row(span=Span(date(2026, 1, 1), date(2026, 2, 28)), as_of=AFTER)
         self.assertEqual(["January 2026\n$60 of $150\nKept: $90 left", "February 2026\n$150 of $150\nKept: $0 left"],
@@ -527,7 +527,7 @@ class TestCountedByPeriods(BudgetCase):
         self.assertEqual(["January 2026", "February 2026"], [tick.tip.splitlines()[0] for tick in row.ticks])
 
     def test_a_week_is_named_by_its_first_day(self):
-        self.state = self.state.without_goals(list(self.state.goals))
+        self.state = self.state.without(*list(self.state.goals))
         self.spend(80, self.fun, day=3)
         self.goal(self.fun, 50, per=GoalUnit.WEEK)
         row = self.row(span=Span(date(2026, 3, 1), date(2026, 3, 20)), as_of=AFTER)
@@ -536,7 +536,7 @@ class TestCountedByPeriods(BudgetCase):
         self.assertEqual("Mar 9 \u2013 Mar 15, 2026", row.ticks[1].tip.splitlines()[0])
 
     def test_what_is_missed_inside_a_closed_budget_is_said_in_a_note(self):
-        self.state = self.state.without_goals(list(self.state.goals))
+        self.state = self.state.without(*list(self.state.goals))
         self.goal(self.food, 1000)
         self.spend(80, self.coffee, month=1)
         self.spend(80, self.coffee, month=2)
@@ -549,7 +549,7 @@ class TestCountedByPeriods(BudgetCase):
         self.assertEqual("Coffee missed 2 +1", row.note)
 
     def test_the_note_names_the_budget_with_most_misses_whatever_the_order(self):
-        self.state = self.state.without_goals(list(self.state.goals))
+        self.state = self.state.without(*list(self.state.goals))
         self.goal(self.food, 1000)
         self.spend(80, self.coffee, month=1)
         self.goal(self.coffee, 50)                              # one miss
@@ -561,7 +561,7 @@ class TestCountedByPeriods(BudgetCase):
         self.assertEqual("Groceries missed 2 +1", row.note)
 
     def test_nothing_is_said_inside_a_budget_that_kept_all_its_periods(self):
-        self.state = self.state.without_goals(list(self.state.goals))
+        self.state = self.state.without(*list(self.state.goals))
         self.goal(self.food, 1000)
         self.goal(self.coffee, 50)
         self.assertEqual("", self.row(span=FREE, as_of=AFTER).note)

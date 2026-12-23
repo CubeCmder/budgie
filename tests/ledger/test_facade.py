@@ -1,8 +1,8 @@
 """``LedgerState`` is a facade over a kernel ``Graph``: what its callers rely on, stated once.
 
 Equality is identity; a no-op returns the same state and an untouched store is the same ``Map`` object; a refused
-change raises ``ValueError`` with the words it always had and leaves the state as it was; each ``with_*`` /
-``without_*`` call is one kernel commit; ``categorizations`` reads by transaction id without keeping an older graph
+change raises ``ValueError`` with the words it always had and leaves the state as it was; each ``with_`` /
+``without`` or ``edit`` call is one kernel commit; ``categorizations`` reads by transaction id without keeping an older graph
 alive; and ``index`` answers its questions from the kernel's reverse index.
 """
 import dataclasses
@@ -17,6 +17,7 @@ from immutables import Map
 
 from budgie.graph import Graph
 from budgie.ledger.categorization_map import Categorizations
+from budgie.ledger.ids import Id
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.categorization import NO_TRANSACTION, Categorization, CategorizationSource
@@ -44,9 +45,9 @@ class Facade(TestCase):
         self.expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
         self.food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, self.expense.id)
         self.group = GroupRecord(uuid4(), "Trip")
-        self.state = (LedgerState().with_persons([self.pat]).with_accounts([self.account])
-                      .with_transactions([self.t1, self.t2]).with_categories([self.expense, self.food])
-                      .with_categorizations({self.t1.id: Categorization(self.food.id)}).with_groups([self.group]))
+        self.state = (LedgerState().with_(self.pat).with_(self.account)
+                      .with_(self.t1, self.t2).with_(self.expense, self.food)
+                      .with_(Categorization(self.food.id).for_transaction(self.t1.id)).with_(self.group))
 
 
 class TestIdentity(Facade):
@@ -59,7 +60,7 @@ class TestIdentity(Facade):
     def test_states_compare_by_identity(self):
         self.assertEqual(self.state, self.state)
         self.assertNotEqual(LedgerState(), LedgerState())
-        self.assertNotEqual(self.state, self.state.with_persons([dataclasses.replace(self.pat, name="Sam")]))
+        self.assertNotEqual(self.state, self.state.with_(dataclasses.replace(self.pat, name="Sam")))
 
     def test_a_state_cannot_be_assigned_to(self):
         with self.assertRaises(dataclasses.FrozenInstanceError):
@@ -86,36 +87,37 @@ class TestIdentity(Facade):
 class TestNoOps(Facade):
     def test_rewriting_what_is_stored_returns_the_same_state(self):
         for label, same in (
-            ("persons", self.state.with_persons([self.pat])),
-            ("accounts", self.state.with_accounts([self.account])),
-            ("transactions", self.state.with_transactions([self.t1, self.t2])),
-            ("categories", self.state.with_categories([self.food])),
-            ("categorizations", self.state.with_categorizations({self.t1.id: self.state.categorizations[self.t1.id]})),
-            ("groups", self.state.with_groups([self.group])),
-            ("nothing", self.state.with_transactions([])),
+            ("persons", self.state.with_(self.pat)),
+            ("accounts", self.state.with_(self.account)),
+            ("transactions", self.state.with_(self.t1, self.t2)),
+            ("categories", self.state.with_(self.food)),
+            ("categorizations", self.state.with_(self.state.categorizations[self.t1.id].for_transaction(self.t1.id))),
+            ("groups", self.state.with_(self.group)),
+            ("nothing", self.state.with_()),
         ):
             with self.subTest(label):
                 self.assertIs(self.state, same)
 
     def test_deleting_what_is_not_there_returns_the_same_state(self):
         for label, same in (
-            ("persons", self.state.without_persons([uuid4()])),
-            ("transactions", self.state.without_transactions([uuid4()])),
-            ("categorizations", self.state.without_categorizations([self.t2.id])),
-            ("categories", self.state.without_categories([uuid4()])),
-            ("groups", self.state.without_groups([uuid4()])),
+            ("persons", self.state.without(Id.new(PersonRecord))),
+            ("transactions", self.state.without(Id.new(TransactionRecord))),
+            ("categorizations", self.state.without(*self.state.categorizations.ids_of([self.t2.id]))),
+            ("categories", self.state.without(Id.new(CategoryRecord))),
+            ("groups", self.state.without(Id.new(GroupRecord))),
         ):
             with self.subTest(label):
                 self.assertIs(self.state, same)
 
     def test_an_id_of_another_store_is_not_deleted(self):
         # The kernel finds a record by id alone; the store the caller names must decide what is deleted.
-        self.assertIs(self.state, self.state.without_persons([self.account.id]))
-        self.assertIs(self.state, self.state.without_transactions([self.account.id]))
-        self.assertIs(self.state, self.state.without_categories([self.t1.id]))
+        # The id says what it names: the same value under another kind is the id of no record.
+        self.assertIs(self.state, self.state.without(Id(self.account.id, PersonRecord)))
+        self.assertIs(self.state, self.state.without(Id(self.account.id, TransactionRecord)))
+        self.assertIs(self.state, self.state.without(Id(self.t1.id, CategoryRecord)))
 
     def test_an_untouched_store_is_the_same_map_object(self):
-        after = self.state.with_persons([dataclasses.replace(self.pat, name="Sam")])
+        after = self.state.with_(dataclasses.replace(self.pat, name="Sam"))
         for name in STORES:
             with self.subTest(name):
                 if name == "persons":
@@ -124,7 +126,7 @@ class TestNoOps(Facade):
                     self.assertIs(getattr(self.state, name), getattr(after, name))
 
     def test_a_store_that_cascades_changes_and_the_others_do_not(self):
-        after = self.state.without_transactions([self.t1.id])
+        after = self.state.without(self.t1.id)
         self.assertIsNot(self.state.transactions, after.transactions)
         self.assertIsNot(self.state.categorizations, after.categorizations)
         self.assertIs(self.state.accounts, after.accounts)
@@ -135,13 +137,13 @@ class TestRefusals(Facade):
     def test_a_refusal_is_a_value_error_with_the_old_words(self):
         ghost = uuid4()
         with self.assertRaises(ValueError) as caught:
-            self.state.with_accounts([AccountRecord(uuid4(), "Orphan", AccountType.CASH, owner_id=ghost)])
+            self.state.with_(AccountRecord(uuid4(), "Orphan", AccountType.CASH, owner_id=ghost))
         self.assertEqual(f"Accounts reference unknown owners: ['{ghost}']", str(caught.exception))
 
     def test_a_refusal_changes_nothing(self):
         before = {name: getattr(self.state, name) for name in STORES}
         with self.assertRaises(ValueError):
-            self.state.with_transactions([txn(self.account), txn(AccountRecord(uuid4(), "Nope", AccountType.CASH))])
+            self.state.with_(txn(self.account), txn(AccountRecord(uuid4(), "Nope", AccountType.CASH)))
         for name, store in before.items():
             self.assertIs(store, getattr(self.state, name))
         self.assertEqual(2, len(self.state.transactions))
@@ -149,14 +151,14 @@ class TestRefusals(Facade):
 
     def test_the_refused_batch_is_not_partly_kept_by_a_later_write(self):
         with self.assertRaises(ValueError):
-            self.state.with_transactions([txn(self.account, "kept?"), txn(AccountRecord(uuid4(), "Nope", AccountType.CASH))])
-        self.assertEqual(2, len(self.state.with_persons([]).transactions))
+            self.state.with_(txn(self.account, "kept?"), txn(AccountRecord(uuid4(), "Nope", AccountType.CASH)))
+        self.assertEqual(2, len(self.state.with_().transactions))
 
     def test_a_placeholder_transaction_is_never_stored(self):
-        # ``with_categorizations`` fills the transaction in from its key; the kernel itself refuses the placeholder.
+        # ``for_transaction`` fills the transaction in; the kernel itself refuses the placeholder.
         bare = Categorization(self.food.id)
         self.assertEqual(NO_TRANSACTION, bare.transaction_id)
-        stored = self.state.with_categorizations({self.t2.id: bare}).categorizations[self.t2.id]
+        stored = self.state.with_(bare.for_transaction(self.t2.id)).categorizations[self.t2.id]
         self.assertEqual(self.t2.id, stored.transaction_id)
         with self.assertRaises(Exception):
             self.state.graph.commit(put=[bare])
@@ -194,14 +196,14 @@ class TestCategorizations(Facade):
 
     def test_a_categorization_equals_the_one_a_caller_builds(self):
         built = Categorization(self.food.id, CategorizationSource.AUTO_REGEX, 90.0, "X")
-        stored = self.state.with_categorizations({self.t2.id: built}).categorizations[self.t2.id]
+        stored = self.state.with_(built.for_transaction(self.t2.id)).categorizations[self.t2.id]
         self.assertEqual(built, stored)
         self.assertNotEqual(built, dataclasses.replace(stored, confidence=10.0))
 
     def test_the_same_object_is_kept_while_the_store_is_untouched(self):
-        after = self.state.with_groups([GroupRecord(uuid4(), "Other")])
+        after = self.state.with_(GroupRecord(uuid4(), "Other"))
         self.assertIs(self.state.categorizations, after.categorizations)
-        changed = after.with_categorizations({self.t2.id: Categorization(self.food.id)})
+        changed = after.with_(Categorization(self.food.id).for_transaction(self.t2.id))
         self.assertIsNot(after.categorizations, changed.categorizations)
         self.assertEqual(2, len(changed.categorizations))
         self.assertEqual(1, len(after.categorizations))
@@ -228,8 +230,8 @@ class TestCategorizations(Facade):
     def test_lookup_cost_does_not_grow_with_the_size(self):
         account = AccountRecord(uuid4(), "Big", AccountType.CASH)
         rows = [txn(account, str(i)) for i in range(4000)]
-        big = (self.state.with_accounts([account]).with_transactions(rows)
-               .with_categorizations({row.id: Categorization(self.food.id) for row in rows}))
+        big = (self.state.with_(account).with_(*rows)
+               .with_(*[Categorization(self.food.id).for_transaction(row.id) for row in rows]))
         small = self.state
         probe_big, probe_small = [row.id for row in rows[:500]], [self.t1.id] * 500
 
@@ -257,9 +259,9 @@ class TestOneCommitEach(Facade):
 
         Graph.commit = counting  # type: ignore[method-assign]
         try:
-            self.state.with_transactions([txn(self.account, "a"), txn(self.account, "b")])
-            self.state.without_accounts([self.account.id])
-            self.state.with_categorizations({self.t2.id: Categorization(self.food.id)})
+            self.state.with_(txn(self.account, "a"), txn(self.account, "b"))
+            self.state.without(self.account.id)
+            self.state.with_(Categorization(self.food.id).for_transaction(self.t2.id))
         finally:
             Graph.commit = original  # type: ignore[method-assign]
         self.assertEqual(3, len(calls))
@@ -276,13 +278,13 @@ class TestIndex(Facade):
         self.assertEqual(set(), set(index.txns_for_category(self.expense.id)))
 
     def test_it_is_the_state_s_own(self):
-        after = self.state.without_transactions([self.t1.id])
+        after = self.state.without(self.t1.id)
         self.assertEqual({self.t2.id}, set(after.index.txns_for_account(self.account.id)))
         self.assertEqual({self.t1.id, self.t2.id}, set(self.state.index.txns_for_account(self.account.id)))
 
     def test_verify_index_passes_after_edits_and_fails_when_the_index_is_wrong(self):
         self.state.verify_index()
-        self.state.without_categories([self.food.id]).verify_index()
+        self.state.without(self.food.id).verify_index()
 
         broken_index = Graph(self.state.graph.schema, dict(self.state.graph._maps),
                              self.state.graph.index.__class__(self.state.graph.index.ids, {}))
@@ -294,11 +296,11 @@ class TestMemberships(Facade):
     def test_the_id_helper_equals_the_id_of_the_record(self):
         member = MembershipRecord(self.group.id, self.t1.id)
         self.assertEqual(member.id, membership_id(self.group.id, self.t1.id))
-        stored = self.state.with_memberships([member]).memberships
+        stored = self.state.with_(member).memberships
         self.assertEqual([membership_id(self.group.id, self.t1.id)], list(stored))
 
     def test_the_same_pair_is_one_membership(self):
-        once = self.state.with_memberships([MembershipRecord(self.group.id, self.t1.id)])
-        twice = once.with_memberships([MembershipRecord(self.group.id, self.t1.id)])
+        once = self.state.with_(MembershipRecord(self.group.id, self.t1.id))
+        twice = once.with_(MembershipRecord(self.group.id, self.t1.id))
         self.assertIs(once, twice)
         self.assertEqual(1, len(twice.memberships))

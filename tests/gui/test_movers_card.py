@@ -43,10 +43,10 @@ LINES = [(2, 5, "-100", FOOD), (2, 6, "-250", HOME), (2, 7, "1000", PAY),
 def world(lines=LINES):
     txns = [TransactionRecord(uuid4(), ACCOUNT.id, as_utc(datetime(2026, m, day)), Decimal(amount), "X")
             for m, day, amount, _ in lines]
-    state = (LedgerState().with_categories([EXPENSE, INCOME, FOOD, HOME, FUN, PAY, GIG]).with_accounts([ACCOUNT])
-             .with_transactions(txns))
-    state = state.with_categorizations(
-        {t.id: Categorization(line[3].id, CategorizationSource.MANUAL) for t, line in zip(txns, lines)})
+    state = (LedgerState().with_(EXPENSE, INCOME, FOOD, HOME, FUN, PAY, GIG).with_(ACCOUNT)
+             .with_(*txns))
+    state = state.with_(
+        *[Categorization(line[3].id, CategorizationSource.MANUAL).for_transaction(t.id) for t, line in zip(txns, lines)])
     return build_entries(state), CategoryView(state)
 
 

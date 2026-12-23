@@ -97,7 +97,7 @@ class TestTranslationIsTotal(TestCase):
     def test_a_record_written_twice_through_the_ledger_is_a_bug_too(self):
         first = PersonRecord(Id.new(PersonRecord), "Ana", "#111111")
         with self.assertRaises(LedgerMisused):
-            LedgerState().with_persons([first, replace(first, name="Bo")])
+            LedgerState().with_(first, replace(first, name="Bo"))
 
     def test_a_rule_of_another_schema_is_not_translated(self):
         class Stray(RuleBroken):
@@ -111,7 +111,7 @@ class TestTranslationIsTotal(TestCase):
 class TestRealRefusals(TestCase):
     def setUp(self):
         self.chequing = account("Chequing")
-        self.state = LedgerState().with_persons([ANA]).with_accounts([self.chequing])
+        self.state = LedgerState().with_(ANA).with_(self.chequing)
 
     def refused(self, call) -> LedgerRefused:
         with self.assertRaises(LedgerRefused) as caught:
@@ -119,7 +119,7 @@ class TestRealRefusals(TestCase):
         return caught.exception
 
     def test_a_refusal_is_a_value_error_and_a_refused_and_holds_only_the_ledgers_violations(self):
-        error = self.refused(lambda: self.state.with_accounts([account("chequing ")]))
+        error = self.refused(lambda: self.state.with_(account("chequing ")))
         self.assertIsInstance(error, ValueError)
         self.assertIsInstance(error, Refused)
         (violation,) = error.violations
@@ -127,20 +127,20 @@ class TestRealRefusals(TestCase):
 
     def test_an_account_clash_carries_the_names_the_owner_and_every_holder(self):
         asked = account("CHEQUING ")
-        (violation,) = self.refused(lambda: self.state.with_accounts([asked])).violations
+        (violation,) = self.refused(lambda: self.state.with_(asked)).violations
         self.assertEqual((violation.owner, violation.held, violation.asked), ("Ana", "Chequing", "CHEQUING "))
         self.assertEqual(violation.holders, (self.chequing.id, asked.id))
 
     def test_a_shared_account_has_no_owner_in_its_sentence(self):
-        state = self.state.with_accounts([account("Joint", None)])
-        (violation,) = self.refused(lambda: state.with_accounts([account("joint", None)])).violations
+        state = self.state.with_(account("Joint", None))
+        (violation,) = self.refused(lambda: state.with_(account("joint", None))).violations
         self.assertIsNone(violation.owner)
         self.assertEqual(violation.render(), "There is already a shared account called 'Joint' ('joint' is the same "
                                              "name: case and the spaces around a name do not count)")
 
     def test_two_written_records_and_one_stored_are_one_sentence(self):
         first, second = account("chequing"), account("CHEQUING")
-        error = self.refused(lambda: self.state.with_accounts([first, second]))
+        error = self.refused(lambda: self.state.with_(first, second))
         self.assertEqual(len(error.violations), 1)
         self.assertEqual(error.violations[0].holders, (self.chequing.id, first.id, second.id))
         self.assertEqual(str(error), "Ana already has an account called 'Chequing' ('chequing' is the same name: case "
@@ -148,12 +148,12 @@ class TestRealRefusals(TestCase):
 
     def test_two_records_written_together_name_the_first_as_the_one_held(self):
         first, second = account("Rent"), account("RENT")
-        error = self.refused(lambda: self.state.with_accounts([first, second]))
+        error = self.refused(lambda: self.state.with_(first, second))
         (violation,) = error.violations
         self.assertEqual((violation.held, violation.asked), ("Rent", "RENT"))
 
     def test_the_sentence_survives_the_state(self):
-        error = self.refused(lambda: self.state.with_accounts([account("chequing")]))
+        error = self.refused(lambda: self.state.with_(account("chequing")))
         sentence = str(error)
         reference = weakref.ref(self.state)
         del self.state
@@ -165,44 +165,42 @@ class TestRealRefusals(TestCase):
     def test_a_category_clash_is_said_by_the_path_of_the_parent(self):
         food = root("Expense")
         kid = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, food.id)
-        state = LedgerState().with_categories([food, kid])
+        state = LedgerState().with_(food, kid)
         leaf = CategoryRecord(uuid4(), "Coffee", CategoryLevel.Three, kid.id)
-        state = state.with_categories([leaf])
-        (violation,) = self.refused(lambda: state.with_categories(
-            [CategoryRecord(uuid4(), " coffee", CategoryLevel.Three, kid.id)])).violations
+        state = state.with_(leaf)
+        (violation,) = self.refused(lambda: state.with_(
+            CategoryRecord(uuid4(), " coffee", CategoryLevel.Three, kid.id))).violations
         self.assertIsInstance(violation, CategoryNameTaken)
         self.assertEqual((violation.parent, violation.held, violation.subcategory), ("Expense > Food", "Coffee", True))
         self.assertTrue(violation.render().startswith("'Expense > Food' already has a subcategory called 'Coffee'"))
-        (twice,) = self.refused(lambda: state.with_categories(
-            [CategoryRecord(uuid4(), "expense", CategoryLevel.One)])).violations
+        (twice,) = self.refused(lambda: state.with_(
+            CategoryRecord(uuid4(), "expense", CategoryLevel.One))).violations
         self.assertIsNone(twice.parent)
         self.assertTrue(twice.render().startswith("There is already a level-One category called 'Expense'"))
 
     def test_references_to_nothing_are_said_together_by_the_kind_of_reference(self):
         ghost, other = uuid4(), uuid4()
-        error = self.refused(lambda: self.state.with_accounts([
-            AccountRecord(uuid4(), "A", AccountType.CHECKING, owner_id=Id(ghost, PersonRecord)),
-            AccountRecord(uuid4(), "B", AccountType.CHECKING, owner_id=Id(other, PersonRecord))]))
+        error = self.refused(lambda: self.state.with_(AccountRecord(uuid4(), "A", AccountType.CHECKING, owner_id=Id(ghost, PersonRecord)),
+            AccountRecord(uuid4(), "B", AccountType.CHECKING, owner_id=Id(other, PersonRecord))))
         (violation,) = error.violations
         self.assertEqual((violation.what, set(violation.ids)), (Dangling.ACCOUNT_OWNER, {ghost, other}))
         self.assertEqual(str(error), f"Accounts reference unknown owners: {sorted([str(ghost), str(other)])}")
 
     def test_a_reference_to_the_wrong_kind_is_the_same_violation_as_one_to_nothing(self):
-        error = self.refused(lambda: self.state.with_accounts([
-            AccountRecord(uuid4(), "A", AccountType.CHECKING, owner_id=Id(self.chequing.id, PersonRecord))]))
+        error = self.refused(lambda: self.state.with_(AccountRecord(uuid4(), "A", AccountType.CHECKING, owner_id=Id(self.chequing.id, PersonRecord))))
         self.assertEqual([v.what for v in error.violations], [Dangling.ACCOUNT_OWNER])
 
     def test_a_level_that_does_not_follow_its_parent(self):
         food = root("Expense")
-        state = LedgerState().with_categories([food])
+        state = LedgerState().with_(food)
         bad = CategoryRecord(uuid4(), "Food", CategoryLevel.Three, food.id)
-        (violation,) = self.refused(lambda: state.with_categories([bad])).violations
+        (violation,) = self.refused(lambda: state.with_(bad)).violations
         self.assertIsInstance(violation, LevelInconsistent)
         self.assertEqual((violation.id, violation.level), (bad.id, 3))
         self.assertEqual(violation.render(), f"Categories have a level inconsistent with their parent: ['{bad.id}']")
 
     def test_a_root_that_is_not_a_kind(self):
-        (violation,) = self.refused(lambda: LedgerState().with_categories([root("Food")])).violations
+        (violation,) = self.refused(lambda: LedgerState().with_(root("Food"))).violations
         self.assertIsInstance(violation, RootNotAKind)
         self.assertEqual((violation.name, violation.kinds), ("Food", ("Income", "Savings", "Expense", "Transfer")))
         self.assertEqual(violation.render(), "a level-One category is one of Income, Savings, Expense, Transfer, "
@@ -214,7 +212,7 @@ class TestRealRefusals(TestCase):
         self.assertIsInstance(violation, AccountNameTaken)
 
     def test_adding_a_category_through_the_node_api_is_refused_in_the_same_words(self):
-        state = LedgerState().with_categories([root("Expense")])
+        state = LedgerState().with_(root("Expense"))
         error = self.refused(lambda: state.ledger.categories.add("expense"))
         (violation,) = error.violations
         self.assertIsInstance(violation, CategoryNameTaken)
@@ -226,7 +224,7 @@ class TestRealRefusals(TestCase):
         food = root("Expense")
         kid = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, food.id)
         leaf = CategoryRecord(uuid4(), "Coffee", CategoryLevel.Three, kid.id)
-        state = LedgerState().with_categories([food, kid, leaf])
+        state = LedgerState().with_(food, kid, leaf)
         error = self.refused(lambda: state.ledger.categories[leaf.id].add_child("Beans"))
         self.assertEqual(str(error), "Cannot add a child below 'Expense > Food > Coffee': level Three is the deepest level.")
 

@@ -159,7 +159,7 @@ def remove_copies(copies: Iterable[Entry]) -> Change:
         A function from a state to the state without them.
     """
     ids: list[TransactionId] = [c.id for c in copies]
-    return lambda state: state.without_transactions(ids)
+    return lambda state: state.without(*ids)
 
 
 # ── Repeated lines in a stretch ──────────────────────────────────────────────

@@ -70,17 +70,17 @@ class ProjectViolations(TestCase):
         self.assertIn("draft", violation.render())
 
     def test_a_file_changed_behind_the_back_is_a_change_from_outside(self):
-        project = ProjectFile.create(self.path, LedgerState().with_persons([PersonRecord(uuid4(), "Ana", "#111111")]))
+        project = ProjectFile.create(self.path, LedgerState().with_(PersonRecord(uuid4(), "Ana", "#111111")))
         other, state = ProjectFile.open(self.path)
         person = next(iter(state.persons.values()))
-        other.save(state.with_persons([replace(person, name="Theirs")]))
-        violation = self.only(lambda: project.save(project.saved_state.with_persons([replace(person, name="Mine")])))
+        other.save(state.with_(replace(person, name="Theirs")))
+        violation = self.only(lambda: project.save(project.saved_state.with_(replace(person, name="Mine"))))
         self.assertIsInstance(violation, ChangedOutside)
         self.assertIn("changed by something else", violation.render())
 
     def test_a_database_error_while_saving_is_the_generic_file_refusal(self):
         project = ProjectFile.create(self.path)
-        state = project.saved_state.with_persons([PersonRecord(uuid4(), "Ana", "#111111")])
+        state = project.saved_state.with_(PersonRecord(uuid4(), "Ana", "#111111"))
         with patch("budgie.graph.container._set_meta", side_effect=sqlite3.OperationalError("database is locked")):
             violation = self.only(lambda: project.save(state))
         self.assertIsInstance(violation, FileRefused)

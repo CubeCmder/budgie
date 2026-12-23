@@ -164,7 +164,7 @@ class TestInThePanel(GuiCase):
     def test_a_kept_filter_does_not_hide_what_arrives_later(self):
         self.panel._keep("Everything")
         late = TransactionRecord(uuid4(), self.account.id, as_utc(datetime(2026, 3, 9)), Decimal("-12"), "LATE ONE")
-        self.projects.apply(lambda s: s.with_transactions([late]), "Add")
+        self.projects.apply(lambda s: s.with_(late), "Add")
         flush()
         self.panel._use_saved("Everything")
         self.assertEqual(date(2026, 3, 9), self.panel.state().date_to)

@@ -52,10 +52,10 @@ COFFEE = txn(5, "-5", "COFFEE")               # in no group
 
 
 def ledger():
-    state = (LedgerState().with_persons([ANA]).with_accounts([MAIN]).with_categories([INCOME, EXPENSE])
-             .with_groups([CONDO, TRIP]).with_transactions([PAY, DEPOSIT, SOFA, FLIGHT, COFFEE]))
-    state = state.with_categorizations({PAY.id: Categorization(INCOME.id), **{
-        t.id: Categorization(EXPENSE.id) for t in (DEPOSIT, SOFA, FLIGHT, COFFEE)}})
+    state = (LedgerState().with_(ANA).with_(MAIN).with_(INCOME, EXPENSE)
+             .with_(CONDO, TRIP).with_(PAY, DEPOSIT, SOFA, FLIGHT, COFFEE))
+    state = state.with_(*(filing.for_transaction(transaction_id) for transaction_id, filing in {PAY.id: Categorization(INCOME.id), **{
+        t.id: Categorization(EXPENSE.id) for t in (DEPOSIT, SOFA, FLIGHT, COFFEE)}}.items()))
     state = add_to_group(CONDO.id, [DEPOSIT.id, SOFA.id])(state)
     return add_to_group(TRIP.id, [SOFA.id, FLIGHT.id])(state)
 
@@ -73,7 +73,7 @@ class TestGroupLines(unittest.TestCase):
 
     def test_a_group_with_no_transaction_still_has_a_line(self):
         empty = GroupRecord(uuid4(), "Empty")
-        state = ledger().with_groups([empty])
+        state = ledger().with_(empty)
         lines, _ = build_group_lines(state.groups.values(), build_entries(state))
         self.assertEqual(0, next(line.count for line in lines if line.id == empty.id))
 
@@ -124,7 +124,7 @@ class TestSetText(unittest.TestCase):
 
     def test_savings_show_only_when_there_are_some(self):
         saving = CategoryRecord(uuid4(), "Savings", CategoryLevel.One)
-        state = ledger().with_categories([saving]).with_categorizations({COFFEE.id: Categorization(saving.id)})
+        state = ledger().with_(saving).with_(Categorization(saving.id).for_transaction(COFFEE.id))
         text = set_text(summarize_set(build_entries(state), 5))
         self.assertIn("Savings", text)
         self.assertNotIn("Savings", set_text(summarize_set(build_entries(ledger()), 5)))
@@ -185,14 +185,14 @@ class TestGroupFilterWidget(WidgetCase):
     def test_the_choice_survives_a_redraw_and_a_new_group_is_checked(self):
         self.widget._boxes[CONDO.id].setChecked(False)
         extra = GroupRecord(uuid4(), "Extra")
-        state = ledger().with_groups([extra])
+        state = ledger().with_(extra)
         lines, ungrouped = build_group_lines(state.groups.values(), build_entries(state))
         self.widget.set_groups(lines, ungrouped)
         self.assertEqual((frozenset({TRIP.id, extra.id}), True), self.widget.selection())
 
     def test_a_group_that_goes_away_is_forgotten(self):
         self.widget._boxes[CONDO.id].setChecked(False)
-        state = ledger().without_groups([CONDO.id])
+        state = ledger().without(CONDO.id)
         lines, ungrouped = build_group_lines(state.groups.values(), build_entries(state))
         self.widget.set_groups(lines, ungrouped)
         self.assertTrue(self.widget.all_checked())
@@ -201,7 +201,7 @@ class TestGroupFilterWidget(WidgetCase):
 class TestPanelGroups(WidgetCase):
     def test_the_section_shows_only_when_there_are_groups(self):
         self.assertFalse(self.panel()._groups.isHidden())
-        bare = self.panel(LedgerState().with_persons([ANA]).with_accounts([MAIN]).with_transactions([PAY]))
+        bare = self.panel(LedgerState().with_(ANA).with_(MAIN).with_(PAY))
         self.assertTrue(bare._groups.isHidden())
         self.assertTrue(bare._groups_title.isHidden())
 
@@ -269,7 +269,7 @@ class TestChoicesSurviveReloads(WidgetCase):
     def test_a_date_at_the_end_of_the_span_follows_a_bigger_span(self):
         panel = self.panel()
         later = TransactionRecord(uuid4(), MAIN.id, as_utc(datetime(2026, 3, 1)), Decimal("-1"), "LATE")
-        state = ledger().with_transactions([later])
+        state = ledger().with_(later)
         self.panel_reload(panel, state)
         self.assertEqual(date(2026, 3, 1), panel.state().date_to)
 

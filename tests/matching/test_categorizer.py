@@ -18,12 +18,14 @@ from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.rules import AllOf, KeywordSpec, MatchField, Not, RegexSpec, RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.session.session import Session
+from tests.ledger.test_write_methods import made_in_one_commit
 from budgie.ledger.state import LedgerState
 
 AUTO = CategorizationSource.AUTO_REGEX
 KEYWORD = CategorizationSource.AUTO_KEYWORD
 MANUAL = CategorizationSource.MANUAL
 IMPORTED = CategorizationSource.IMPORTED
+
 
 
 class Shop:
@@ -38,8 +40,8 @@ class Shop:
         self.salary = CategoryRecord(uuid4(), "Salary", CategoryLevel.Two, self.income.id)
         self.account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
         self.state = (LedgerState()
-                      .with_categories([self.expense, self.income, self.food, self.groceries, self.dining, self.salary])
-                      .with_accounts([self.account]))
+                      .with_(self.expense, self.income, self.food, self.groceries, self.dining, self.salary)
+                      .with_(self.account))
         self.count = 0
 
     def add_transactions(self, *specs: tuple[str, str]) -> list[TransactionRecord]:
@@ -49,11 +51,11 @@ class Shop:
             self.count += 1
             made.append(TransactionRecord(uuid4(), self.account.id, datetime(2025, 1, 1, tzinfo=timezone.utc) + timedelta(days=self.count),
                                           Decimal(amount), description))
-        self.state = self.state.with_transactions(made)
+        self.state = self.state.with_(*made)
         return made
 
     def add_rules(self, *rules: RuleRecord) -> None:
-        self.state = self.state.with_rules(rules)
+        self.state = self.state.with_(*rules)
 
     def rule(self, category: CategoryRecord, spec, **kw) -> RuleRecord:
         return RuleRecord(uuid4(), category.id, spec, **kw)
@@ -183,12 +185,12 @@ class TestMatchingAndAssigning(TestCase):
         self.assertEqual(Outcome.NO_MATCH, self.shop.outcome(self.coffee))
 
     def test_detached_rules_are_ignored(self):
-        self.shop.state = self.shop.state.without_categories([self.shop.dining.id])
+        self.shop.state = self.shop.state.without(self.shop.dining.id)
         self.assertIn(self.rule.id, self.shop.state.rules)
         self.assertEqual(Outcome.NO_MATCH, self.shop.outcome(self.coffee))
 
     def test_a_detached_rule_works_again_once_pointed_at_a_category(self):
-        self.shop.state = self.shop.state.without_categories([self.shop.dining.id])
+        self.shop.state = self.shop.state.without(self.shop.dining.id)
         self.shop.add_rules(replace(self.rule, category_id=self.shop.groceries.id))
         self.assertEqual(Outcome.APPLY, self.shop.outcome(self.coffee))
 
@@ -208,7 +210,7 @@ class TestMatchingAndAssigning(TestCase):
     def test_field_specific_rules(self):
         (t,) = self.shop.add_transactions(("PURCHASE", "-9"))
         t2 = replace(t, merchant="Costco")
-        self.shop.state = self.shop.state.with_transactions([t2])
+        self.shop.state = self.shop.state.with_(t2)
         self.shop.add_rules(self.shop.rule(self.shop.groceries, RegexSpec("costco", MatchField.MERCHANT)))
         self.assertEqual(Outcome.APPLY, self.shop.outcome(t))
 
@@ -255,7 +257,7 @@ class TestRepeatedText(TestCase):
     def test_the_merchant_is_part_of_the_text(self):
         s = self.shop
         twin = replace(self.rows[0], id=uuid4(), merchant="Costco")
-        s.state = s.state.with_transactions([twin])
+        s.state = s.state.with_(twin)
         s.add_rules(s.rule(s.dining, RegexSpec("costco", MatchField.MERCHANT), priority=5))
         outcomes = {d.transaction_id: d.candidate.category.id for d in s.categorize().decisions if d.candidate}
         self.assertEqual(s.groceries.id, outcomes[self.rows[0].id])    # the description alone: the first rule
@@ -282,7 +284,7 @@ class TestBatchedKeywords(TestCase):
                               f"{words[i % len(words)]} #{i % 211}", "Costco" if i % 13 == 0 else "")
             for i in range(600)
         ]
-        return state.with_accounts([account]).with_transactions(transactions)
+        return state.with_(account).with_(*transactions)
 
     def signature(self, run):
         return [(d.transaction_id, d.outcome, d.candidate and (d.candidate.rule.id, d.candidate.confidence),
@@ -406,7 +408,7 @@ class TestPolicyAndStaleAssignments(TestCase):
         self.shop.add_rules(self.rule)
 
     def give(self, categorization: Categorization) -> None:
-        self.shop.state = self.shop.state.with_categorizations({self.t.id: categorization})
+        self.shop.state = self.shop.state.with_(categorization.for_transaction(self.t.id))
 
     def test_manual_assignments_are_safe_from_the_default_policy(self):
         self.give(Categorization(self.shop.dining.id, MANUAL))
@@ -442,37 +444,49 @@ class TestPolicyAndStaleAssignments(TestCase):
 
     def test_deleting_the_rule_that_made_a_categorization_is_picked_up_by_the_next_run(self):
         self.shop.apply()
-        self.shop.state = self.shop.state.without_rules([self.rule.id])
+        self.shop.state = self.shop.state.without(self.rule.id)
         self.shop.add_rules(replace(self.rule, id=uuid4()))
         self.assertEqual(Outcome.APPLY, self.shop.outcome(self.t))
 
     def test_a_stale_automatic_assignment_is_cleared(self):
         self.shop.apply()
-        self.shop.state = self.shop.state.with_rules([replace(self.rule, enabled=False)])
+        self.shop.state = self.shop.state.with_(replace(self.rule, enabled=False))
         self.assertEqual(Outcome.CLEAR, self.shop.outcome(self.t))
         self.assertEqual(1, self.shop.categorize().report.changed)
         self.assertNotIn(self.t.id, self.shop.apply().categorizations)
 
+    def test_clearing_one_and_assigning_another_is_one_step(self):
+        self.shop.apply()
+        (cafe,) = self.shop.add_transactions(("CAFE", "-4"))
+        self.shop.add_rules(self.shop.rule(self.shop.dining, RegexSpec("cafe")))
+        self.shop.state = self.shop.state.with_(replace(self.rule, enabled=False))
+        before = self.shop.state
+        after = self.shop.apply()
+        self.assertTrue(made_in_one_commit(before, after))
+        self.assertNotIn(self.t.id, after.categorizations)            # the stale one is cleared ...
+        self.assertIn(self.t.id, after.transactions)                  # ... and its transaction is still there
+        self.assertEqual(self.shop.dining.id, after.categorizations[cafe.id].target_id)
+
     def test_a_stale_assignment_is_also_cleared_when_the_match_got_too_weak(self):
         self.shop.apply()
-        self.shop.state = self.shop.state.with_rules([replace(self.rule, confidence=10)])
+        self.shop.state = self.shop.state.with_(replace(self.rule, confidence=10))
         self.assertEqual(Outcome.CLEAR, self.shop.outcome(self.t))
 
     def test_a_manual_assignment_is_never_cleared_by_the_default_policy(self):
         self.give(Categorization(self.shop.dining.id, MANUAL))
-        self.shop.state = self.shop.state.with_rules([replace(self.rule, enabled=False)])
+        self.shop.state = self.shop.state.with_(replace(self.rule, enabled=False))
         self.assertEqual(Outcome.NO_MATCH, self.shop.outcome(self.t))
         self.assertIn(self.t.id, self.shop.apply().categorizations)
 
     def test_a_manual_assignment_is_never_stale_even_under_the_all_policy(self):
         self.give(Categorization(self.shop.dining.id, MANUAL))
-        self.shop.state = self.shop.state.with_rules([replace(self.rule, enabled=False)])
+        self.shop.state = self.shop.state.with_(replace(self.rule, enabled=False))
         self.assertEqual(Outcome.NO_MATCH, self.shop.outcome(self.t, policy=OverridePolicy.ALL))
         self.assertIn(self.t.id, self.shop.apply(policy=OverridePolicy.ALL).categorizations)
 
     def test_higher_confidence_policy_keeps_a_stale_assignment(self):
         self.shop.apply()
-        self.shop.state = self.shop.state.with_rules([replace(self.rule, enabled=False)])
+        self.shop.state = self.shop.state.with_(replace(self.rule, enabled=False))
         self.assertEqual(Outcome.NO_MATCH, self.shop.outcome(self.t, policy=OverridePolicy.AUTO_ONLY))
 
     def test_without_the_uncategorized_flag_nothing_new_is_categorized(self):
@@ -498,7 +512,7 @@ class TestSignFallback(TestCase):
 
     def test_matched_and_manual_transactions_are_left_alone(self):
         self.shop.add_rules(self.shop.rule(self.shop.groceries, RegexSpec("rent")))
-        self.shop.state = self.shop.state.with_categorizations({self.credit.id: Categorization(self.shop.salary.id, MANUAL)})
+        self.shop.state = self.shop.state.with_(Categorization(self.shop.salary.id, MANUAL).for_transaction(self.credit.id))
         state = self.shop.apply(type_fallback=True)
         self.assertEqual(self.shop.groceries.id, state.categorizations[self.debit.id].target_id)
         self.assertEqual(self.shop.salary.id, state.categorizations[self.credit.id].target_id)
@@ -507,7 +521,7 @@ class TestSignFallback(TestCase):
         rule = self.shop.rule(self.shop.groceries, RegexSpec("rent"))
         self.shop.add_rules(rule)
         self.shop.apply()
-        self.shop.state = self.shop.state.with_rules([replace(rule, enabled=False)])
+        self.shop.state = self.shop.state.with_(replace(rule, enabled=False))
         state = self.shop.apply(type_fallback=True)
         self.assertEqual(self.shop.expense.id, state.categorizations[self.debit.id].target_id)
 
@@ -516,7 +530,7 @@ class TestSignFallback(TestCase):
         self.assertEqual({self.debit.id}, set(state.categorizations))
 
     def test_a_missing_root_is_noted_and_the_other_sign_still_works(self):
-        self.shop.state = self.shop.state.without_categories([self.shop.income.id])
+        self.shop.state = self.shop.state.without(self.shop.income.id)
         run = self.shop.categorize(type_fallback=True)
         self.assertEqual(1, len(run.report.notes))
         self.assertIn("Income", run.report.notes[0])
@@ -555,7 +569,7 @@ class TestScope(TestCase):
     def test_decisions_come_oldest_first(self):
         many = [TransactionRecord(uuid4(), self.shop.account.id, datetime(2025, 6, 1, tzinfo=timezone.utc) - timedelta(days=day), Decimal("-1"), "X")
                 for day in range(40)]
-        self.shop.state = self.shop.state.with_transactions(many)
+        self.shop.state = self.shop.state.with_(*many)
         run = self.shop.categorize()
         dates = [self.shop.state.transactions[d.transaction_id].date for d in run.decisions]
         self.assertEqual(sorted(dates), dates)
@@ -585,7 +599,7 @@ class TestAsASessionChange(TestCase):
 
     def test_a_run_is_refused_after_the_ledger_changed(self):
         run = categorize(self.session.state)
-        self.session.apply(lambda s: s.with_accounts([AccountRecord(uuid4(), "Other", AccountType.SAVINGS)]))
+        self.session.apply(lambda s: s.with_(AccountRecord(uuid4(), "Other", AccountType.SAVINGS)))
         with self.assertRaises(StalePlanError):
             self.session.preview(run)
 
@@ -595,7 +609,7 @@ class TestAsASessionChange(TestCase):
     def test_the_diff_of_a_clear_shows_the_removal(self):
         self.session.apply(categorize(self.session.state))
         rule = next(iter(self.session.state.rules.values()))
-        self.session.apply(lambda s: s.with_rules([replace(rule, enabled=False)]))
+        self.session.apply(lambda s: s.with_(replace(rule, enabled=False)))
         preview = self.session.preview(categorize(self.session.state))
         self.assertEqual({self.a.id}, set(preview.diff.categorizations.removed))
 

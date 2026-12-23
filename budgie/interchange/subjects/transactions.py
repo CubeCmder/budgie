@@ -114,7 +114,7 @@ class TransactionSubject:
 
     def apply(self, state: LedgerState, records: Sequence[TransactionRecord]) -> LedgerState:
         """Add the records to the ledger."""
-        return state.with_transactions(records)
+        return state.with_(*records)
 
     def select(
         self, state: LedgerState, where: Optional[Callable[[TransactionRecord], bool]]

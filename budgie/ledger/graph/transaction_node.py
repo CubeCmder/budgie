@@ -70,14 +70,14 @@ class TransactionNode(Node[TransactionId, TransactionRecord]):
         txn_id, target_id = self._id, _as_id(target)
         categorization = Categorization(target_id, source, confidence, matched_pattern)
         return LabeledChange(
-            lambda state: state.with_categorizations({txn_id: categorization}),
+            lambda state: state.with_(categorization.for_transaction(txn_id)),
             "Categorize transaction",
         )
 
     def uncategorize(self) -> LabeledChange:
         """Build a change clearing this transaction's category."""
         txn_id = self._id
-        return LabeledChange(lambda state: state.without_categorizations([txn_id]), "Clear category")
+        return LabeledChange(lambda state: state.without(*state.categorizations.ids_of([txn_id])), "Clear category")
 
     def edit(self, **fields: Any) -> LabeledChange:
         """Build a change overwriting fields of the transaction (date, amount, notes, ...)."""

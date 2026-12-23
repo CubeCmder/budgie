@@ -32,7 +32,7 @@ def entries(lines):
     account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
     txns = [TransactionRecord(uuid4(), account.id, as_utc(datetime(2026, m, day)), dec(amount), "X")
             for m, day, amount in lines]
-    return build_entries(LedgerState().with_accounts([account]).with_transactions(txns))
+    return build_entries(LedgerState().with_(account).with_(*txns))
 
 
 #: February: 1000 in, 200 out. March: 1100 in, 150 out.

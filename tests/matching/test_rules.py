@@ -6,6 +6,7 @@ from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
+from budgie.ledger.ids import Id
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
 from budgie.ledger.diff import diff
 from budgie.graph import Graph, Node, OnDelete, Schema, node, ref
@@ -387,11 +388,11 @@ class RuleWorld:
         self.t2 = TransactionRecord(uuid4(), self.account.id, datetime(2025, 3, 2, tzinfo=timezone.utc), Decimal("-2"), "SHOP")
         self.rule = RuleRecord(uuid4(), self.food.id, RegexSpec("GROCER"))
         self.sibling = RuleRecord(uuid4(), self.food.id, KeywordSpec("grocery"))
-        state = LedgerState().with_categories([self.root, self.food, self.other]).with_accounts([self.account])
-        state = state.with_transactions([self.t1, self.t2]).with_rules([self.rule, self.sibling])
+        state = LedgerState().with_(self.root, self.food, self.other).with_(self.account)
+        state = state.with_(self.t1, self.t2).with_(self.rule, self.sibling)
         self.by_rule = Categorization(self.food.id, CategorizationSource.AUTO_REGEX, 100.0, "GROCER", self.rule.id)
         self.by_hand = Categorization(self.food.id, CategorizationSource.MANUAL)
-        self.state = state.with_categorizations({self.t1.id: self.by_rule, self.t2.id: self.by_hand})
+        self.state = state.with_(self.by_rule.for_transaction(self.t1.id), self.by_hand.for_transaction(self.t2.id))
         self.state.index
 
 
@@ -404,12 +405,12 @@ class TestRulesInTheState(TestCase):
         self.assertEqual(set(), set(self.w.state.index.rules_for_category(self.w.other.id)))
 
     def test_rewriting_the_same_rule_changes_nothing(self):
-        self.assertIs(self.w.state, self.w.state.with_rules([self.w.rule]))
-        self.assertIs(self.w.state, self.w.state.with_rules([]))
+        self.assertIs(self.w.state, self.w.state.with_(self.w.rule))
+        self.assertIs(self.w.state, self.w.state.with_())
 
     def test_editing_a_rule_replaces_it_in_place(self):
         edited = replace(self.w.rule, priority=5)
-        after = self.w.state.with_rules([edited])
+        after = self.w.state.with_(edited)
         self.assertEqual(5, after.rules[self.w.rule.id].priority)
         self.assertEqual(2, len(after.rules))
         after.verify_index()
@@ -417,14 +418,14 @@ class TestRulesInTheState(TestCase):
     def test_a_rule_may_not_name_a_category_that_does_not_exist(self):
         loose = rule(RegexSpec("x"))
         with self.assertRaisesRegex(ValueError, "^Rules reference unknown categories: "):
-            self.w.state.with_rules([loose])
+            self.w.state.with_(loose)
 
     def test_a_rule_may_name_no_category(self):
         loose = RuleRecord(uuid4(), None, RegexSpec("x"))
-        self.assertIn(loose.id, self.w.state.with_rules([loose]).rules)
+        self.assertIn(loose.id, self.w.state.with_(loose).rules)
 
     def test_a_rule_can_be_moved_to_another_category(self):
-        after = self.w.state.with_rules([replace(self.w.rule, category_id=self.w.other.id)])
+        after = self.w.state.with_(replace(self.w.rule, category_id=self.w.other.id))
         self.assertEqual({self.w.rule.id}, set(after.index.rules_for_category(self.w.other.id)))
         self.assertEqual({self.w.sibling.id}, set(after.index.rules_for_category(self.w.food.id)))
         after.verify_index()
@@ -435,7 +436,7 @@ class TestDeletingCategories(TestCase):
 
     def setUp(self) -> None:
         self.w = RuleWorld()
-        self.after = self.w.state.without_categories([self.w.food.id])
+        self.after = self.w.state.without(self.w.food.id)
 
     def test_the_rules_survive(self):
         self.assertEqual({self.w.rule.id, self.w.sibling.id}, set(self.after.rules))
@@ -451,13 +452,13 @@ class TestDeletingCategories(TestCase):
         self.after.verify_index()
 
     def test_a_detached_rule_can_be_reused_by_pointing_it_elsewhere(self):
-        reused = self.after.with_rules([replace(self.w.rule, category_id=self.w.other.id)])
+        reused = self.after.with_(replace(self.w.rule, category_id=self.w.other.id))
         self.assertEqual(self.w.other.id, reused.rules[self.w.rule.id].category_id)
         self.assertIn(self.w.other.id, reused.categories)
         reused.verify_index()
 
     def test_deleting_a_parent_detaches_the_rules_of_its_whole_subtree(self):
-        after = self.w.state.without_categories([self.w.root.id])
+        after = self.w.state.without(self.w.root.id)
         self.assertEqual(2, len(after.rules))
         self.assertEqual({None}, {r.category_id for r in after.rules.values()})
         self.assertNotIn(self.w.food.id, after.categories)
@@ -466,7 +467,7 @@ class TestDeletingCategories(TestCase):
 class TestDeletingRules(TestCase):
     def setUp(self) -> None:
         self.w = RuleWorld()
-        self.after = self.w.state.without_rules([self.w.rule.id])
+        self.after = self.w.state.without(self.w.rule.id)
 
     def test_the_rule_goes_and_the_other_stays(self):
         self.assertEqual({self.w.sibling.id}, set(self.after.rules))
@@ -491,10 +492,10 @@ class TestDeletingRules(TestCase):
         self.assertEqual(0, len(d.transactions.removed))
 
     def test_unknown_ids_change_nothing(self):
-        self.assertIs(self.w.state, self.w.state.without_rules([uuid4()]))
+        self.assertIs(self.w.state, self.w.state.without(Id.new(RuleRecord)))
 
     def test_a_rule_and_the_transaction_it_categorized_can_go_together(self):
-        after = self.w.state.without_rules([self.w.rule.id]).without_transactions([self.w.t1.id])
+        after = self.w.state.without(self.w.rule.id).without(self.w.t1.id)
         self.assertNotIn(self.w.t1.id, after.categorizations)
         after.verify_index()
 
@@ -505,14 +506,14 @@ class TestCategorizationsNeedRealRules(TestCase):
 
     def test_a_categorization_cannot_cite_an_unknown_rule(self):
         with self.assertRaises(ValueError) as context:
-            self.w.state.with_categorizations({self.w.t2.id: Categorization(self.w.food.id, matched_rule_id=uuid4())})
+            self.w.state.with_(Categorization(self.w.food.id, matched_rule_id=uuid4()).for_transaction(self.w.t2.id))
         self.assertIn("unknown rules", str(context.exception))
 
     def test_a_categorization_may_cite_no_rule(self):
-        self.w.state.with_categorizations({self.w.t2.id: Categorization(self.w.food.id)})
+        self.w.state.with_(Categorization(self.w.food.id).for_transaction(self.w.t2.id))
 
     def test_citing_a_rule_updates_the_index(self):
-        after = self.w.state.with_categorizations({self.w.t2.id: replace(self.w.by_hand, matched_rule_id=self.w.rule.id)})
+        after = self.w.state.with_(replace(self.w.by_hand, matched_rule_id=self.w.rule.id).for_transaction(self.w.t2.id))
         self.assertEqual({self.w.t1.id, self.w.t2.id}, set(after.index.categorizations_for_rule(self.w.rule.id)))
         after.verify_index()
 

@@ -780,6 +780,22 @@ Everything is linear and no ratio to the old code grows. The kernel's own commit
 0.02 to 0.08 ms; 500 rows with their categories 6 to 10 ms). What grows for an everyday edit is the structural `diff`,
 run twice (for `Session` and for the save). Phase 6.2 replaces both by the deltas the commits recorded.
 
+**Phase 6.2 (2026-12-23), the same synthetic ledger, one edit of one transaction, median of 25, milliseconds.** Before
+(`52c00c5`) and after:
+
+| Operation (before, after) | 5,000 | 20,000 | 80,000 | 320,000 |
+|---|---|---|---|---|
+| One edit through `Session` | 1.152, 0.051 | 5.317, 0.051 | 40.469, 0.052 | 158.982, 0.053 |
+| Its save (one row written) | 1.303, 0.207 | 5.314, 0.209 | 40.482, 0.207 | 159.617, 0.208 |
+| One undo | 0.001, 0.001 | 0.001, 0.001 | 0.002, 0.001 | 0.002, 0.001 |
+| The save after the undo | 1.313, 0.207 | 5.295, 0.207 | 39.251, 0.207 | 159.449, 0.209 |
+
+Neither the edit nor its save grows with the ledger any more (`python tools/benchmark_ledger.py --scaling`). The rest of
+the path (`Session.preview`, `StateDiff`, the index, `Categorizations`, `is_dirty`, `_graph_for`) was measured as part of
+that number and is constant. The interface's redraw after a change is not in it. Undo memory on the 20,000-transaction
+benchmark: 792 KiB before, 766 KiB after (the preview's `StateDiff` now points at the commit's own delta instead of
+copying it).
+
 ### Phase 4: remodels that keep the facade's shapes
 No migration step is needed: the format is a draft, and the tool converts into the current model.
 
@@ -815,7 +831,7 @@ spread the kernel over every package. Instead each layer knows only the ones bel
 (`apply_or_warn`) catching it. That helper must also catch what is *not* a refusal, and say it differently ("something went
 wrong in Budgie, nothing was changed") with the traceback on stderr: an exception that leaves a PyQt5 slot ends the process.
 
-**6.2 One write path.**
+**6.2 One write path (done 2026-12-23).**
 - The seventeen `with_<store>` / `without_<store>` methods become three, because a record and a typed id already say which
   store they belong to:
 

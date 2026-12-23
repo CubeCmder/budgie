@@ -53,7 +53,7 @@ class GoalEditorCase(GuiCase):
 
     def give(self, category, amount, per=M):
         goal = GoalRecord(uuid4(), dec(amount), category_id=category.id, per=per)
-        self.projects.apply(lambda s: s.with_goals([goal]), "Give a goal")
+        self.projects.apply(lambda s: s.with_(goal), "Give a goal")
         return goal
 
     def goals(self, category):
@@ -87,7 +87,7 @@ class TestWhatIsShown(GoalEditorCase):
     def test_a_transfer_has_no_goal(self):
         transfer = CategoryRecord(uuid4(), "Transfer", CategoryLevel.One)
         moves = CategoryRecord(uuid4(), "Card payment", CategoryLevel.Two, transfer.id)
-        self.projects.apply(lambda s: s.with_categories([transfer, moves]), "Add transfer")
+        self.projects.apply(lambda s: s.with_(transfer, moves), "Add transfer")
         self.show("cat", moves)
         self.assertIsNone(self.editor().kind)
         self.assertEqual([], self.boxes())

@@ -430,8 +430,8 @@ class TestOnThePage(GuiCase):
         self.seed()
         extra = [TransactionRecord(uuid4(), self.account.id, as_utc(datetime(2026, 3, 10)), Decimal(amount), text)
                  for text, amount in (("ALPHA", "-60"), ("BETA", "-40"))]
-        self.projects.apply(lambda s: s.with_transactions(extra).with_categorizations(
-            {t.id: Categorization(self.food.id, CategorizationSource.MANUAL) for t in extra}), "Add data")
+        self.projects.apply(lambda s: s.with_(*extra).with_(
+            *[Categorization(self.food.id, CategorizationSource.MANUAL).for_transaction(t.id) for t in extra]), "Add data")
         self.projects.apply(set_category_goal(self.food.id, Decimal(500), GoalUnit.MONTH), "Goal")
         self.dash = self.page("Dashboard")
         self.card = next(c for c in self.dash._cards if isinstance(c, BudgetCard))
@@ -472,7 +472,7 @@ class TestOnThePage(GuiCase):
     def test_a_free_range_counts_the_months_it_holds(self):
         later = [TransactionRecord(uuid4(), self.account.id, as_utc(datetime(2026, m, 5)), Decimal("-1"), "X")
                  for m in (1, 5)]                               # the data now runs from January to May
-        self.projects.apply(lambda s: s.with_transactions(later), "Cover the months")
+        self.projects.apply(lambda s: s.with_(*later), "Cover the months")
         self.dash._panel._date_from.setDate(QDate(2026, 2, 1))
         self.dash._panel._date_to.setDate(QDate(2026, 4, 30))
         (_, left, detail), = rows_of(self.card._list)
@@ -685,7 +685,7 @@ class TestRowsCountedByPeriods(BudgetCase, GuiCase):
         self.assertTrue(self.card._left_out.isVisibleTo(self.card))
 
     def test_when_no_budget_has_a_period_the_message_stands_alone(self):
-        self.state = self.state.without_goals(list(self.state.goals))
+        self.state = self.state.without(*list(self.state.goals))
         self.goal(self.housing, 5000, per=GoalUnit.YEAR)
         self.show(FREE, AFTER)
         self.assertTrue(self.card._list.isHidden())

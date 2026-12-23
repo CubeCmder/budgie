@@ -33,13 +33,13 @@ class TestSamples(unittest.TestCase):
         plan = Import(CategorySubject(), JsonCategoryFormat()).prepare(state, SAMPLES / cls.manifest["categories"])
         state = plan.verdict()(state)
         people = {p["name"]: PersonRecord(uuid4(), p["name"], p["color"]) for p in cls.manifest["people"]}
-        state = state.with_persons(people.values())
+        state = state.with_(*people.values())
         cls.counts, cls.problems, cls.accounts = {}, {}, {}
         for entry in cls.manifest["accounts"]:
             convention = SignConvention[entry["sign"]] if entry["sign"] else None
             account = AccountRecord(uuid4(), entry["name"], AccountType[entry["type"]], institution=entry["institution"],
                                     owner_id=people[entry["person"]].id, sign_convention=convention)
-            state = state.with_accounts([account])
+            state = state.with_(account)
             skip = [s.upper() for s in entry["skip"]]
             csv_format = CsvFormat(ColumnMapping(**entry["columns"]))
             batch = csv_format.read(SAMPLES / entry["file"])

@@ -105,14 +105,19 @@ class Node(Generic[I, R]):
             current = getattr(state, store).get(entity_id)
             if current is None:
                 raise KeyError(f"{label}: {entity_id} no longer exists")
-            return getattr(state, f"with_{store}")([replace(current, **fields)])  # type: ignore[no-any-return]
+            return state.with_(replace(current, **fields))
 
         return LabeledChange(fn, label)
 
     def _delete(self, label: str) -> LabeledChange:
-        """Build a cascading delete of this entity (see ``LedgerState.without_*``)."""
+        """Build a cascading delete of this entity (what it takes with it: see ``LedgerState.without``)."""
         store, entity_id = self._store, self._id
-        return LabeledChange(lambda state: getattr(state, f"without_{store}")([entity_id]), label)
+
+        def fn(state: "LedgerState") -> "LedgerState":
+            current = getattr(state, store).get(entity_id)
+            return state if current is None else state.without(current.id)  # the record's own id knows its kind
+
+        return LabeledChange(fn, label)
 
 
 V = TypeVar("V", bound=Node[Any, Any])

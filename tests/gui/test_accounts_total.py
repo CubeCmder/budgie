@@ -20,7 +20,7 @@ class TestAccountsTotal(GuiCase):
     def file_as_transfer(self, description):
         transfer = CategoryRecord(uuid4(), "Transfer", CategoryLevel.One)
         txn = next(t for t in self.projects.state.transactions.values() if t.description == description)
-        self.projects.apply(lambda s: s.with_categories([transfer]).with_categorizations({txn.id: Categorization(transfer.id)}),
+        self.projects.apply(lambda s: s.with_(transfer).with_(Categorization(transfer.id).for_transaction(txn.id)),
                             "Transfer")
         flush()
 

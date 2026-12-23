@@ -37,9 +37,9 @@ def txn(description="X", amount="-1"):
 
 def state_with(*pairs):
     """A ledger with the given ``(transaction, Categorization or None)`` pairs."""
-    state = LedgerState().with_categories([EXPENSE, INCOME, FOOD, HOME, GROCERIES, COFFEE, EMPLOYMENT])
-    state = state.with_accounts([ACCOUNT]).with_transactions([t for t, _ in pairs])
-    return state.with_categorizations({t.id: c for t, c in pairs if c is not None})
+    state = LedgerState().with_(EXPENSE, INCOME, FOOD, HOME, GROCERIES, COFFEE, EMPLOYMENT)
+    state = state.with_(ACCOUNT).with_(*[t for t, _ in pairs])
+    return state.with_(*[c.for_transaction(t.id) for t, c in pairs if c is not None])
 
 
 class Dangling:
@@ -147,7 +147,7 @@ class TestCategoryView(TestCase):
         view = CategoryView(SimpleNamespace(categories=Map({odd.id: odd})))
         self.assertIsNone(view.type_of(odd.id))
         with self.assertRaises(ValueError):
-            LedgerState().with_categories([odd])
+            LedgerState().with_(odd)
 
     def test_groups_are_ordered_by_type_then_name_with_sorted_subcategories(self):
         groups = self.view.groups()
@@ -160,7 +160,7 @@ class TestCategoryView(TestCase):
     def test_the_type_decides_the_order_before_the_name(self):
         zebra = cat("Zebra Income", CategoryLevel.Two, INCOME)
         alpha = cat("Alpha Expense", CategoryLevel.Two, EXPENSE)
-        state = state_with().with_categories([zebra, alpha])
+        state = state_with().with_(zebra, alpha)
         names = [g.name for g in CategoryView(state).groups()]
         self.assertLess(names.index("Zebra Income"), names.index("Alpha Expense"))   # Income comes first whatever the names
 
@@ -184,7 +184,7 @@ class TestSharedEntries(TestCase):
     def test_a_changed_state_gets_new_entries(self):
         before = state_with((txn(), None))
         t = txn()
-        after = before.with_transactions([t])
+        after = before.with_(t)
         self.assertEqual(1, len(build_entries(before)))
         self.assertEqual(2, len(build_entries(after)))
         self.assertEqual(1, len(build_entries(before)))
@@ -198,6 +198,6 @@ class TestAccountLabel(TestCase):
         theirs = AccountRecord(uuid4(), "Chequing", AccountType.CHECKING, owner_id=ben.id)
         other = AccountRecord(uuid4(), "Visa", AccountType.CREDIT_CARD, owner_id=ana.id)
         txns = [dataclasses.replace(txn(), account_id=a.id) for a in (mine, theirs, other)]
-        state = LedgerState().with_persons([ana, ben]).with_accounts([mine, theirs, other]).with_transactions(txns)
+        state = LedgerState().with_(ana, ben).with_(mine, theirs, other).with_(*txns)
         labels = {e.account.id: e.account_label for e in build_entries(state)}
         self.assertEqual({mine.id: "Chequing (Ana)", theirs.id: "Chequing (Ben)", other.id: "Visa"}, labels)

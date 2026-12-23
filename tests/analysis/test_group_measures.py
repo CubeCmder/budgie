@@ -39,10 +39,9 @@ class DataCase(TestCase):
         self.coffee = txn(self.account, 7, 11, "-4", "COFFEE")              # not in any group
         self.all = [self.down, self.notary, self.sofa, self.refund, self.move, self.coffee]
         self.condo = GroupRecord(uuid4(), "Condo")
-        self.state = (LedgerState().with_accounts([self.account]).with_transactions(self.all)
-                      .with_categories([EXPENSE, INCOME, SAVINGS, TRANSFER, MORTGAGE]).with_groups([self.condo])
-                      .with_categorizations({self.down.id: Categorization(SAVINGS.id), self.notary.id: Categorization(MORTGAGE.id),
-                                             self.move.id: Categorization(TRANSFER.id)}))
+        self.state = (LedgerState().with_(self.account).with_(*self.all)
+                      .with_(EXPENSE, INCOME, SAVINGS, TRANSFER, MORTGAGE).with_(self.condo)
+                      .with_(Categorization(SAVINGS.id).for_transaction(self.down.id), Categorization(MORTGAGE.id).for_transaction(self.notary.id), Categorization(TRANSFER.id).for_transaction(self.move.id)))
         self.state = add_to_group(self.condo.id, [t.id for t in self.all[:5]])(self.state)
         self.entries = build_entries(self.state)
 
@@ -76,7 +75,7 @@ class TestSummary(DataCase):
 
     def test_an_empty_group(self):
         empty = GroupRecord(uuid4(), "Nothing")
-        state = self.state.with_groups([empty])
+        state = self.state.with_(empty)
         s = summarize(empty, build_entries(state))
         self.assertEqual((0, Decimal(0), None, None, []), (s.count, s.total, s.first, s.last, s.months))
 
@@ -84,7 +83,7 @@ class TestSummary(DataCase):
 class TestLines(DataCase):
     def test_each_group_with_its_size_and_total_by_name(self):
         other = GroupRecord(uuid4(), "alpha")
-        state = self.state.with_groups([other])
+        state = self.state.with_(other)
         lines = group_lines(state.groups.values(), build_entries(state))
         self.assertEqual(["alpha", "Condo"], [line.group.name for line in lines])
         self.assertEqual((0, Decimal(0)), (lines[0].count, lines[0].total))
@@ -92,7 +91,7 @@ class TestLines(DataCase):
 
     def test_a_transaction_in_two_groups_counts_in_both(self):
         other = GroupRecord(uuid4(), "Moving")
-        state = self.state.with_groups([other])
+        state = self.state.with_(other)
         state = add_to_group(other.id, [self.move.id, self.coffee.id])(state)
         entries = build_entries(state)
         lines = {line.group.name: line for line in group_lines(state.groups.values(), entries)}
@@ -121,7 +120,7 @@ class TestScopes(DataCase):
 
     def test_several_groups_are_a_union_and_a_transaction_in_two_counts_once(self):
         other = GroupRecord(uuid4(), "Other")
-        state = add_to_group(other.id, [self.coffee.id, self.move.id])(self.state.with_groups([other]))
+        state = add_to_group(other.id, [self.coffee.id, self.move.id])(self.state.with_(other))
         scope = Scope((InGroups(frozenset({self.condo.id, other.id}), ungrouped=False),))
         kept = scope.select(build_entries(state))
         self.assertEqual(6, len(kept))
@@ -129,6 +128,6 @@ class TestScopes(DataCase):
 
     def test_a_transaction_in_a_shown_and_a_left_out_group_is_still_shown(self):
         other = GroupRecord(uuid4(), "Other")
-        state = add_to_group(other.id, [self.move.id])(self.state.with_groups([other]))
+        state = add_to_group(other.id, [self.move.id])(self.state.with_(other))
         scope = Scope((InGroups(frozenset({other.id}), ungrouped=False),))
         self.assertEqual([self.move.id], [e.id for e in scope.select(build_entries(state))])

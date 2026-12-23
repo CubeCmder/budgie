@@ -3,7 +3,7 @@
 These tests pin the behaviour of ``budgie/ledger/links.py`` *as it is today*, one class for each entry of ``LINKS``
 (named parent-to-child), before the ledger core is rewritten. Each class checks
 
-* the fate of the children when the parent is deleted (cascade, clear or keep), through the real ``without_*`` method;
+* the fate of the children when the parent is deleted (cascade, clear or keep), through the real ``without`` method;
 * that a write naming a missing parent is refused with the link's message, where the link is enforced (and accepted
   where it is not);
 * that the carried-forward reverse index still equals a rebuilt one (``verify_index``).
@@ -22,6 +22,7 @@ from uuid import uuid4
 
 from budgie.graph import OnDelete
 from budgie.ledger.schema import BUDGIE
+from budgie.ledger.ids import Id
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
@@ -65,12 +66,12 @@ class LinkCase(TestCase):
         self.member = MembershipRecord(self.trip.id, self.t1.id)
         self.food_goal = GoalRecord(uuid4(), Decimal(300), category_id=self.food.id, per=GoalUnit.MONTH)
         self.trip_goal = GoalRecord(uuid4(), Decimal(900), group_id=self.trip.id)
-        state = (LedgerState().with_persons([self.ann]).with_accounts([self.checking, self.shared])
-                 .with_categories([self.expense, self.food, self.groceries, self.fun]).with_rules([self.rule])
-                 .with_transactions([self.t1, self.t2])
-                 .with_categorizations({self.t1.id: self.by_rule, self.t2.id: self.by_hand})
-                 .with_groups([self.trip]).with_memberships([self.member])
-                 .with_goals([self.food_goal, self.trip_goal]))
+        state = (LedgerState().with_(self.ann).with_(self.checking, self.shared)
+                 .with_(self.expense, self.food, self.groceries, self.fun).with_(self.rule)
+                 .with_(self.t1, self.t2)
+                 .with_(self.by_rule.for_transaction(self.t1.id), self.by_hand.for_transaction(self.t2.id))
+                 .with_(self.trip).with_(self.member)
+                 .with_(self.food_goal, self.trip_goal))
         _ = state.index            # built now, so the deletions below carry it forward instead of rebuilding it
         self.state = state
 
@@ -128,7 +129,7 @@ class TestPersonsToAccounts(LinkCase):
     """persons -> accounts (``accounts_by_owner``): CASCADE, enforced."""
 
     def test_deleting_a_person_deletes_their_accounts_and_everything_under_them(self):
-        after = self.settled(self.state.without_persons([self.ann.id]))
+        after = self.settled(self.state.without(self.ann.id))
         self.assertNotIn(self.ann.id, after.persons)
         self.assertNotIn(self.checking.id, after.accounts)
         self.assertNotIn(self.t1.id, after.transactions)
@@ -138,19 +139,19 @@ class TestPersonsToAccounts(LinkCase):
         self.assertIn(self.rule.id, after.rules)             # a rule is not under an account
 
     def test_a_shared_account_has_no_owner_and_stays(self):
-        after = self.settled(self.state.without_persons([self.ann.id]))
+        after = self.settled(self.state.without(self.ann.id))
         self.assertIn(self.shared.id, after.accounts)
         self.assertIn(self.t2.id, after.transactions)
         self.assertEqual(self.by_hand, after.categorizations[self.t2.id])
 
     def test_an_account_naming_a_missing_owner_is_refused(self):
         ghost = AccountRecord(uuid4(), "Orphan", AccountType.CASH, owner_id=uuid4())
-        self.assertRefused("Accounts reference unknown owners", lambda: self.state.with_accounts([ghost]))
+        self.assertRefused("Accounts reference unknown owners", lambda: self.state.with_(ghost))
 
     def test_an_account_may_name_a_person_written_just_before_it(self):
         bob = PersonRecord(uuid4(), "Bob", "#000000")
         account = AccountRecord(uuid4(), "Bob's", AccountType.CASH, owner_id=bob.id)
-        after = self.settled(self.state.with_persons([bob]).with_accounts([account]))
+        after = self.settled(self.state.with_(bob).with_(account))
         self.assertIn(account.id, after.accounts)
 
 
@@ -158,7 +159,7 @@ class TestAccountsToTransactions(LinkCase):
     """accounts -> transactions (``txns_by_account``): CASCADE, enforced."""
 
     def test_deleting_an_account_deletes_its_transactions_categorizations_and_memberships(self):
-        after = self.settled(self.state.without_accounts([self.checking.id]))
+        after = self.settled(self.state.without(self.checking.id))
         self.assertNotIn(self.t1.id, after.transactions)
         self.assertNotIn(self.t1.id, after.categorizations)
         self.assertEqual(0, len(after.memberships))
@@ -166,44 +167,44 @@ class TestAccountsToTransactions(LinkCase):
         self.assertIn(self.t2.id, after.transactions)       # another account's transactions stay
 
     def test_a_transaction_naming_a_missing_account_is_refused(self):
-        self.assertRefused("Transactions reference unknown accounts", lambda: self.state.with_transactions([txn(uuid4())]))
+        self.assertRefused("Transactions reference unknown accounts", lambda: self.state.with_(txn(uuid4())))
 
 
 class TestCategoriesToCategories(LinkCase):
     """categories -> categories (``children_of``): CASCADE, enforced."""
 
     def test_deleting_a_category_deletes_its_whole_subtree(self):
-        after = self.settled(self.state.without_categories([self.food.id]))
+        after = self.settled(self.state.without(self.food.id))
         self.assertNotIn(self.food.id, after.categories)
         self.assertNotIn(self.groceries.id, after.categories)
         self.assertIn(self.fun.id, after.categories)
         self.assertIn(self.expense.id, after.categories)
 
     def test_deleting_a_root_deletes_the_whole_tree_below_it(self):
-        after = self.settled(self.state.without_categories([self.expense.id]))
+        after = self.settled(self.state.without(self.expense.id))
         self.assertEqual(0, len(after.categories))
 
     def test_a_category_naming_a_missing_parent_is_refused(self):
         lost = CategoryRecord(uuid4(), "Lost", CategoryLevel.Two, uuid4())
-        self.assertRefused("Categories reference unknown parents", lambda: self.state.with_categories([lost]))
+        self.assertRefused("Categories reference unknown parents", lambda: self.state.with_(lost))
 
     def test_a_parent_may_come_in_the_same_batch_as_its_child(self):
         root = CategoryRecord(uuid4(), "Income", CategoryLevel.One)
         child = CategoryRecord(uuid4(), "Pay", CategoryLevel.Two, root.id)
-        after = self.settled(self.state.with_categories([child, root]))
+        after = self.settled(self.state.with_(child, root))
         self.assertIn(child.id, after.categories)
 
     def test_a_level_that_does_not_follow_its_parent_is_refused(self):
         skipped = CategoryRecord(uuid4(), "Skipped", CategoryLevel.Three, self.expense.id)
         with self.assertRaisesRegex(ValueError, "^Categories have a level inconsistent with their parent: "):
-            self.state.with_categories([skipped])
+            self.state.with_(skipped)
 
 
 class TestTransactionsToCategorizations(LinkCase):
     """transactions -> categorizations (same key: a categorization is keyed by its transaction): CASCADE, enforced."""
 
     def test_deleting_a_transaction_deletes_its_categorization_only(self):
-        after = self.settled(self.state.without_transactions([self.t1.id]))
+        after = self.settled(self.state.without(self.t1.id))
         self.assertNotIn(self.t1.id, after.categorizations)
         self.assertEqual(self.by_hand, after.categorizations[self.t2.id])
         self.assertIn(self.rule.id, after.rules)              # the rule that made it stays
@@ -211,10 +212,10 @@ class TestTransactionsToCategorizations(LinkCase):
 
     def test_a_categorization_of_a_missing_transaction_is_refused(self):
         self.assertRefused("Categorizations reference unknown transactions",
-                           lambda: self.state.with_categorizations({uuid4(): self.by_hand}))
+                           lambda: self.state.with_(self.by_hand.for_transaction(uuid4())))
 
     def test_removing_a_categorization_leaves_the_transaction(self):
-        after = self.settled(self.state.without_categorizations([self.t1.id]))
+        after = self.settled(self.state.without(*self.state.categorizations.ids_of([self.t1.id])))
         self.assertIn(self.t1.id, after.transactions)
         self.assertNotIn(self.t1.id, after.categorizations)
 
@@ -223,21 +224,21 @@ class TestCategoriesToCategorizations(LinkCase):
     """categories -> categorizations (``txns_by_category``): CASCADE, enforced."""
 
     def test_deleting_a_category_deletes_the_categorizations_that_target_it_manual_ones_too(self):
-        after = self.settled(self.state.without_categories([self.fun.id]))
+        after = self.settled(self.state.without(self.fun.id))
         self.assertNotIn(self.t2.id, after.categorizations)   # a hand-made one is lost, not kept
         self.assertIn(self.t2.id, after.transactions)         # the transaction itself stays, uncategorized
 
     def test_deleting_an_ancestor_deletes_the_categorizations_of_every_descendant(self):
-        after = self.settled(self.state.without_categories([self.food.id]))
+        after = self.settled(self.state.without(self.food.id))
         self.assertNotIn(self.t1.id, after.categorizations)   # filed at Groceries, two levels down
         self.assertIn(self.t2.id, after.categorizations)      # filed at Fun, a sibling of Food
 
     def test_a_categorization_targeting_a_missing_category_is_refused(self):
         self.assertRefused("Categorizations reference unknown categories",
-                           lambda: self.state.with_categorizations({self.t1.id: Categorization(uuid4())}))
+                           lambda: self.state.with_(Categorization(uuid4()).for_transaction(self.t1.id)))
 
     def test_a_categorization_may_target_a_category_at_any_level(self):
-        after = self.settled(self.state.with_categorizations({self.t1.id: Categorization(self.expense.id)}))
+        after = self.settled(self.state.with_(Categorization(self.expense.id).for_transaction(self.t1.id)))
         self.assertEqual(self.expense.id, after.categorizations[self.t1.id].target_id)
 
 
@@ -245,7 +246,7 @@ class TestRulesToCategorizations(LinkCase):
     """rules -> categorizations (``categorizations_by_rule``): CLEAR, enforced."""
 
     def test_deleting_a_rule_keeps_its_categorizations_and_empties_only_the_rule_reference(self):
-        after = self.settled(self.state.without_rules([self.rule.id]))
+        after = self.settled(self.state.without(self.rule.id))
         kept = after.categorizations[self.t1.id]
         self.assertIsNone(kept.matched_rule_id)
         self.assertEqual(self.by_rule.target_id, kept.target_id)
@@ -256,10 +257,10 @@ class TestRulesToCategorizations(LinkCase):
 
     def test_a_categorization_naming_a_missing_rule_is_refused(self):
         stray = Categorization(self.groceries.id, CategorizationSource.AUTO_REGEX, 90.0, matched_rule_id=uuid4())
-        self.assertRefused("Categorizations reference unknown rules", lambda: self.state.with_categorizations({self.t2.id: stray}))
+        self.assertRefused("Categorizations reference unknown rules", lambda: self.state.with_(stray.for_transaction(self.t2.id)))
 
     def test_a_categorization_with_no_rule_needs_none(self):
-        after = self.settled(self.state.with_categorizations({self.t1.id: self.by_hand}))
+        after = self.settled(self.state.with_(self.by_hand.for_transaction(self.t1.id)))
         self.assertIsNone(after.categorizations[self.t1.id].matched_rule_id)
 
 
@@ -267,31 +268,31 @@ class TestGroupsToMemberships(LinkCase):
     """groups -> memberships (``members_by_group``): CASCADE, enforced."""
 
     def test_deleting_a_group_deletes_its_memberships_and_leaves_the_transactions(self):
-        after = self.settled(self.state.without_groups([self.trip.id]))
+        after = self.settled(self.state.without(self.trip.id))
         self.assertEqual(0, len(after.memberships))
         self.assertIn(self.t1.id, after.transactions)
         self.assertEqual(self.by_rule, after.categorizations[self.t1.id])   # a group changes nothing about its members
 
     def test_a_membership_of_a_missing_group_is_refused(self):
         self.assertRefused("Memberships reference unknown groups",
-                           lambda: self.state.with_memberships([MembershipRecord(uuid4(), self.t2.id)]))
+                           lambda: self.state.with_(MembershipRecord(uuid4(), self.t2.id)))
 
 
 class TestTransactionsToMemberships(LinkCase):
     """transactions -> memberships (``memberships_by_txn``): CASCADE, enforced."""
 
     def test_deleting_a_transaction_deletes_its_memberships_and_leaves_the_group(self):
-        after = self.settled(self.state.without_transactions([self.t1.id]))
+        after = self.settled(self.state.without(self.t1.id))
         self.assertEqual(0, len(after.memberships))
         self.assertIn(self.trip.id, after.groups)
         self.assertIn(self.trip_goal.id, after.goals)
 
     def test_a_membership_of_a_missing_transaction_is_refused(self):
         self.assertRefused("Memberships reference unknown transactions",
-                           lambda: self.state.with_memberships([MembershipRecord(self.trip.id, uuid4())]))
+                           lambda: self.state.with_(MembershipRecord(self.trip.id, uuid4())))
 
     def test_removing_a_membership_leaves_the_group_and_the_transaction(self):
-        after = self.settled(self.state.without_memberships([self.member.id]))
+        after = self.settled(self.state.without(self.member.id))
         self.assertEqual(0, len(after.memberships))
         self.assertIn(self.trip.id, after.groups)
         self.assertIn(self.t1.id, after.transactions)
@@ -301,33 +302,33 @@ class TestCategoriesToGoals(LinkCase):
     """categories -> goals (``goals_by_category``): CASCADE, enforced."""
 
     def test_deleting_a_category_deletes_the_goals_on_it(self):
-        after = self.settled(self.state.without_categories([self.food.id]))
+        after = self.settled(self.state.without(self.food.id))
         self.assertNotIn(self.food_goal.id, after.goals)
         self.assertIn(self.trip_goal.id, after.goals)
 
     def test_deleting_a_subcategory_leaves_the_goal_of_its_parent(self):
-        after = self.settled(self.state.without_categories([self.groceries.id]))
+        after = self.settled(self.state.without(self.groceries.id))
         self.assertIn(self.food_goal.id, after.goals)
 
     def test_a_goal_on_a_missing_category_is_refused(self):
         goal = GoalRecord(uuid4(), Decimal(10), category_id=uuid4(), per=GoalUnit.WEEK)
-        self.assertRefused("Goals reference unknown categories", lambda: self.state.with_goals([goal]))
+        self.assertRefused("Goals reference unknown categories", lambda: self.state.with_(goal))
 
 
 class TestGroupsToGoals(LinkCase):
     """groups -> goals (``goals_by_group``): CASCADE, enforced."""
 
     def test_deleting_a_group_deletes_the_goals_on_it(self):
-        after = self.settled(self.state.without_groups([self.trip.id]))
+        after = self.settled(self.state.without(self.trip.id))
         self.assertNotIn(self.trip_goal.id, after.goals)
         self.assertIn(self.food_goal.id, after.goals)
 
     def test_a_goal_on_a_missing_group_is_refused(self):
         goal = GoalRecord(uuid4(), Decimal(10), group_id=uuid4())
-        self.assertRefused("Goals reference unknown groups", lambda: self.state.with_goals([goal]))
+        self.assertRefused("Goals reference unknown groups", lambda: self.state.with_(goal))
 
     def test_removing_a_goal_changes_nothing_else(self):
-        after = self.settled(self.state.without_goals([self.food_goal.id]))
+        after = self.settled(self.state.without(self.food_goal.id))
         self.assertEqual({self.trip_goal.id}, set(after.goals.keys()))
         self.assertIn(self.food.id, after.categories)
 
@@ -340,7 +341,7 @@ class TestCategoriesToRules(LinkCase):
     """
 
     def test_deleting_a_category_detaches_the_rule(self):
-        after = self.settled(self.state.without_categories([self.groceries.id]))
+        after = self.settled(self.state.without(self.groceries.id))
         self.assertIsNone(after.rules[self.rule.id].category_id)
         self.assertEqual(self.rule.spec, after.rules[self.rule.id].spec)      # everything else is kept
         self.assertNotIn(self.groceries.id, after.categories)
@@ -348,16 +349,16 @@ class TestCategoriesToRules(LinkCase):
 
     def test_a_rule_naming_a_missing_category_is_refused(self):
         ghost = RuleRecord(uuid4(), uuid4(), RegexSpec("X"))
-        self.assertRefused("Rules reference unknown categories", lambda: self.state.with_rules([ghost]))
+        self.assertRefused("Rules reference unknown categories", lambda: self.state.with_(ghost))
 
     def test_a_rule_with_no_category_is_accepted(self):
         loose = RuleRecord(uuid4(), None, RegexSpec("X"))
-        self.assertIn(loose.id, self.settled(self.state.with_rules([loose])).rules)
+        self.assertIn(loose.id, self.settled(self.state.with_(loose)).rules)
 
     def test_a_detached_rule_can_be_pointed_at_another_category(self):
-        detached = self.settled(self.state.without_categories([self.groceries.id]))
+        detached = self.settled(self.state.without(self.groceries.id))
         moved = RuleRecord(self.rule.id, self.fun.id, self.rule.spec)
-        after = self.settled(detached.with_rules([moved]))
+        after = self.settled(detached.with_(moved))
         self.assertEqual(self.fun.id, after.rules[self.rule.id].category_id)
         self.assertEqual({self.rule.id}, set(after.index.rules_for_category(self.fun.id)))
 
@@ -369,16 +370,16 @@ class TestCombinedDeletes(LinkCase):
         # Groceries goes (CASCADE removes t1's categorization) and so does the rule (CLEAR would rewrite it):
         # the removed categorization must not come back as a cleared one. One state method cannot do both, so
         # the second delete runs on the result of the first.
-        after = self.settled(self.state.without_categories([self.groceries.id]).without_rules([self.rule.id]))
+        after = self.settled(self.state.without(self.groceries.id).without(self.rule.id))
         self.assertNotIn(self.t1.id, after.categorizations)
         self.assertNotIn(self.rule.id, after.rules)
 
     def test_the_whole_ledger_can_be_taken_apart_person_by_person_with_a_consistent_index(self):
-        after = self.settled(self.state.without_persons([self.ann.id]).without_accounts([self.shared.id]))
+        after = self.settled(self.state.without(self.ann.id).without(self.shared.id))
         self.assertEqual(0, len(after.transactions))
         self.assertEqual(0, len(after.categorizations))
         self.assertEqual(0, len(after.memberships))
 
     def test_deleting_something_unknown_returns_the_same_state(self):
-        self.assertIs(self.state, self.state.without_persons([uuid4()]))
-        self.assertIs(self.state, self.state.without_categories([uuid4()]))
+        self.assertIs(self.state, self.state.without(Id.new(PersonRecord)))
+        self.assertIs(self.state, self.state.without(Id.new(AccountRecord)))

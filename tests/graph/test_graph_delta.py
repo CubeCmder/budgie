@@ -3,6 +3,7 @@ import random
 from dataclasses import replace
 from decimal import Decimal
 from unittest import TestCase
+from unittest.mock import patch
 
 from graph_testmodel import (
     Account, AccountType, Categorization, Category, CategoryKind, Group, Membership, Person, Transaction,
@@ -116,6 +117,20 @@ class TestThen(TestCase):
         _, d1 = self.step(self.g0, put=[Group("x")])
         self.assertEqual(d1.then(Delta()), d1)
         self.assertEqual(Delta().then(d1), d1)
+
+    def test_a_long_run_is_folded_in_one_pass_and_not_copied_at_every_step(self):
+        """A large delta and many small ones: folding two by two would copy the large one each time (2.7 s for an import
+        of 20,000 and 450 edits, against 0.01 s)."""
+        graph, first = self.step(self.g0, put=[Group(f"group {i}") for i in range(20)])
+        deltas = [first]
+        for i in range(30):
+            graph, delta = self.step(graph, put=[replace(self.w.t1, description=f"edit {i}")])
+            deltas.append(delta)
+        with patch.object(TypeDelta, "build", wraps=TypeDelta.build) as build:
+            net = Delta.compose(deltas)
+        self.assertEqual(build.call_count, 2)       # once for each type that changed, whatever the number of deltas
+        self.assertEqual(net, diff(self.g0, graph))
+        self.assertEqual(Delta.compose([]), Delta())
 
 
 class TestDiff(TestCase):

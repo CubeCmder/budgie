@@ -52,10 +52,10 @@ class TestLine(TestCase):
         self.expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
         self.food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, self.expense.id)
         self.coffee = CategoryRecord(uuid4(), "Coffee", CategoryLevel.Three, self.food.id)
-        self.state = LedgerState().with_categories([self.expense, self.food, self.coffee])
+        self.state = LedgerState().with_(self.expense, self.food, self.coffee)
 
     def give(self, category, amount, per=M):
-        self.state = self.state.with_goals([GoalRecord(uuid4(), dec(amount), category_id=category.id, per=per)])
+        self.state = self.state.with_(GoalRecord(uuid4(), dec(amount), category_id=category.id, per=per))
 
     def line(self, category):
         return goal_line(self.state, CategoryView(self.state), category.id)

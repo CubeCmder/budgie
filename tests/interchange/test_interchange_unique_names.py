@@ -90,7 +90,7 @@ class TestImportingCategories(TestCase):
     def test_non_ascii_names_meet_by_case_folding(self):
         state, plan = self.apply(item(("Expense", "Straße")), item(("Expense", "STRASSE")))
         self.assertEqual(1, len(plan.problems))
-        state = state.with_categories([])
+        state = state.with_()
         again, plan = (state, plan_of(state, item(("Expense", "strasse"))))
         self.assertEqual(1, len(plan.known))
         self.assertEqual(0, len(plan.fresh))
@@ -193,9 +193,9 @@ class TestExportingNames(TestCase):
         self.expense, self.income = (CategoryRecord(uuid4(), name, CategoryLevel.One) for name in ("Expense", "Income"))
         self.fun_e = CategoryRecord(uuid4(), "Fun", CategoryLevel.Two, self.expense.id)
         self.fun_i = CategoryRecord(uuid4(), "fun", CategoryLevel.Two, self.income.id)
-        self.state = (LedgerState().with_persons([self.ann, self.bob])
-                      .with_accounts([self.ann_bank, self.bob_bank, self.shared])
-                      .with_categories([self.expense, self.income, self.fun_e, self.fun_i]))
+        self.state = (LedgerState().with_(self.ann, self.bob)
+                      .with_(self.ann_bank, self.bob_bank, self.shared)
+                      .with_(self.expense, self.income, self.fun_e, self.fun_i))
 
     def test_the_whole_ledger_and_every_part_of_it_exports_and_opens_again(self):
         with tempfile.TemporaryDirectory() as directory:

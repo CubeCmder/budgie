@@ -42,7 +42,7 @@ def session_with(*labels: str) -> Session:
     session = Session()
     for label in labels:
         person = PersonRecord(uuid4(), label, "#123456")
-        session.apply(lambda s, p=person: s.with_persons([p]), label)
+        session.apply(lambda s, p=person: s.with_(p), label)
     return session
 
 

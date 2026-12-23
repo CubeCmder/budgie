@@ -35,9 +35,9 @@ class ScopeCase(TestCase):
         self.coffee = txn(OWNED, "TIM HORTONS", "-4.50", 1, 5)
         self.rent = txn(OWNED, "LANDLORD", "-1200.00", 1, 31)
         self.pay = txn(SHARED, "PAYROLL", "3000.00", 2, 1, merchant="ACME")
-        state = LedgerState().with_persons([ANA]).with_accounts([OWNED, SHARED]).with_categories([EXPENSE, FOOD])
-        state = state.with_transactions([self.coffee, self.rent, self.pay])
-        state = state.with_categorizations({self.coffee.id: Categorization(FOOD.id)})
+        state = LedgerState().with_(ANA).with_(OWNED, SHARED).with_(EXPENSE, FOOD)
+        state = state.with_(self.coffee, self.rent, self.pay)
+        state = state.with_(Categorization(FOOD.id).for_transaction(self.coffee.id))
         self.entries = build_entries(state)
 
     def names(self, scope):

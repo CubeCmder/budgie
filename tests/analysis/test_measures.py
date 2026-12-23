@@ -38,11 +38,11 @@ def txn(amount, day=1, month=1, description="X"):
 
 def rows_of(*pairs):
     """Entries for ``(transaction, target category or None[, source])`` triples, and the category view."""
-    state = LedgerState().with_categories(CATEGORIES).with_accounts([ACCOUNT])
-    state = state.with_transactions([p[0] for p in pairs])
+    state = LedgerState().with_(*CATEGORIES).with_(ACCOUNT)
+    state = state.with_(*[p[0] for p in pairs])
     assignments = {p[0].id: Categorization(p[1].id, p[2] if len(p) > 2 else CategorizationSource.MANUAL)
                    for p in pairs if p[1] is not None}
-    state = state.with_categorizations(assignments)
+    state = state.with_(*(filing.for_transaction(transaction_id) for transaction_id, filing in assignments.items()))
     return build_entries(state), CategoryView(state)
 
 
@@ -113,9 +113,9 @@ class TestPeriods(TestCase):
 
     def test_transfers_are_not_counted_but_keep_their_period(self):
         transfer = cat("Transfer", CategoryLevel.One)
-        state = LedgerState().with_categories([transfer]).with_accounts([ACCOUNT])
+        state = LedgerState().with_(transfer).with_(ACCOUNT)
         t = txn("-10")
-        state = state.with_transactions([t]).with_categorizations({t.id: Categorization(transfer.id)})
+        state = state.with_(t).with_(Categorization(transfer.id).for_transaction(t.id))
         (only,) = period_totals(build_entries(state), Period.MONTH)
         self.assertEqual((0, 0, 0), (only.income, only.expenses, only.savings))
 

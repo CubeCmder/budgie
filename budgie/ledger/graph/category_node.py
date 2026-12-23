@@ -106,6 +106,6 @@ def _add_category(name: str, level: CategoryLevel, parent_id: Optional[CategoryI
     """Build a change creating a category node with a pre-generated id."""
     new_id: CategoryId = Id.new(CategoryRecord)
     return CreateChange(
-        lambda state: state.with_categories([CategoryRecord(new_id, name, level, parent_id)]),
+        lambda state: state.with_(CategoryRecord(new_id, name, level, parent_id)),
         f"Add category {name!r}", (new_id,),
     )

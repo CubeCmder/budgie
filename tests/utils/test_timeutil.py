@@ -67,7 +67,7 @@ class TestRecordDates(TestCase):
 class TestFilesStayCalendarDates(TestCase):
     def setUp(self) -> None:
         self.account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
-        self.state = LedgerState().with_accounts([self.account])
+        self.state = LedgerState().with_(self.account)
         self.subject = TransactionSubject(self.account.id)
 
     def row(self, when: datetime) -> ParsedTransaction:

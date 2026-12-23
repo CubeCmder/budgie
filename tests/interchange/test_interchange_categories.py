@@ -517,7 +517,7 @@ class TestCategoryRules(TestCase):
             RuleBody(RegexSpec("ranked"), priority=1),
             RuleBody(RegexSpec("off"), enabled=False),
         ]
-        state = state.with_rules([body.to_record(uuid4(), target) for body in richer])
+        state = state.with_(*[body.to_record(uuid4(), target) for body in richer])
         result = Export(CategorySubject(), JsonCategoryFormat()).run(state, self.sink)
         self.assertEqual((), result.notes)
         written = json.loads(self.sink.read_text(encoding="utf-8"))["Expense"]
@@ -533,7 +533,7 @@ class TestCategoryRules(TestCase):
     def test_detached_rules_do_not_appear_in_an_export(self):
         state = import_items(LedgerState(), SMALL)
         food = self.category_id(state, ("Expense", "Food"))
-        state = state.without_categories([food])
+        state = state.without(food)
         self.assertEqual(2, len(state.rules))
         result = Export(CategorySubject(), JsonCategoryFormat()).run(state, self.sink)
         self.assertEqual((2, ()), (result.written, result.notes))

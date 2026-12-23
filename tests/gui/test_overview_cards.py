@@ -38,9 +38,9 @@ def world():
     account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
     txns = [TransactionRecord(uuid4(), account.id, as_utc(datetime(2026, 3, 1 + i)), Decimal(-10 * (i + 1)), "X")
             for i in range(len(cats))]
-    state = LedgerState().with_categories([expense, *cats]).with_accounts([account]).with_transactions(txns)
-    state = state.with_categorizations(
-        {t.id: Categorization(c.id, CategorizationSource.MANUAL) for t, c in zip(txns, cats)})
+    state = LedgerState().with_(*[expense, *cats]).with_(account).with_(*txns)
+    state = state.with_(
+        *[Categorization(c.id, CategorizationSource.MANUAL).for_transaction(t.id) for t, c in zip(txns, cats)])
     return CardContext(build_entries(state), CategoryView(state))
 
 

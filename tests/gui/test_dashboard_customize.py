@@ -66,7 +66,7 @@ class CustomizeCase(GuiCase):
 
     def add_a_transaction(self):
         extra = TransactionRecord(uuid4(), self.account.id, as_utc(datetime(2026, 2, 3)), Decimal("-7"), "NEW")
-        self.projects.apply(lambda s: s.with_transactions([extra]), "Add")
+        self.projects.apply(lambda s: s.with_(extra), "Add")
         flush()
 
 

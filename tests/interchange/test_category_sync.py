@@ -12,6 +12,7 @@ from budgie.ledger.records.rules import KeywordSpec, RegexSpec
 from budgie.session.session import Session
 from budgie.ledger.state import LedgerState
 
+from tests.ledger.test_write_methods import made_in_one_commit
 from tests.interchange.test_interchange_categories import SMALL, import_items, item, rules_json
 
 
@@ -61,7 +62,7 @@ class TestUpdateExisting(SyncCase):
     def test_existing_rules_keep_their_ids_and_settings(self):
         original = self.rule_for(self.state, RegexSpec("GROCER"))
         tuned = dataclasses.replace(original, priority=7, enabled=False)
-        self.state = self.state.with_rules([tuned])
+        self.state = self.state.with_(tuned)
         after = plan_sync(self.state, self.write(self.groceries(regex=("GROCER", "IGA")))).__call__(self.state)
         kept = after.rules[original.id]
         self.assertEqual((7, False), (kept.priority, kept.enabled))    # same spec: still the same rule, left as tuned
@@ -102,6 +103,19 @@ class TestUpdateExisting(SyncCase):
         after = plan_sync(self.state, self.write({"Income": {}}), remove_missing=True)(self.state)
         self.assertEqual(4, len(after.categories))
         self.assertEqual(self.specs_of(self.state, GROCERIES), self.specs_of(after, GROCERIES))
+
+
+class TestOneCommit(SyncCase):
+    def test_new_categories_descriptions_added_rules_and_removed_rules_are_one_step(self):
+        extra = {"Restaurants": {"description": "Eating out", "rules": rules_json(["CAFE"], [])}}
+        tree = self.groceries(regex=("IGA",), keys=("grocery",), description="Food shops", extra=extra)
+        sync = plan_sync(self.state, self.write(tree), remove_missing=True)
+        self.assertEqual((1, 1, 1), (sync.rules_added, sync.rules_removed, sync.descriptions_changed))
+        after = sync(self.state)
+        self.assertTrue(made_in_one_commit(self.state, after))
+        self.assertEqual({RegexSpec("IGA"), KeywordSpec("grocery")}, self.specs_of(after, GROCERIES))
+        self.assertEqual({RegexSpec("CAFE")}, self.specs_of(after, ("Expense", "Food", "Restaurants")))
+        self.assertEqual(1, len(Session(self.state).apply(sync, "sync").diff.categories.added))
 
 
 class TestNewCategories(SyncCase):

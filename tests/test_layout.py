@@ -95,3 +95,62 @@ class TestKernelPrivacy(TestCase):
                 outside = [m for m in imports_of(path)
                            if m.startswith("budgie") and m != "budgie.graph" and not m.startswith("budgie.graph.")]
                 self.assertEqual(outside, [])
+
+
+#: The nine stores, as the old per-store write methods name them.
+_STORES = ("persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups", "memberships",
+           "goals")
+OLD_WRITERS = frozenset(f"{verb}_{store}" for verb in ("with", "without") for store in _STORES)
+ROOT = PACKAGE.parent
+
+
+def old_writer_uses(source: str) -> list[str]:
+    """The old per-store write methods (``with_persons``, ``without_rules`` ...) that a source text uses.
+
+    A use is an attribute access (a call or a reference), a string that is exactly such a name (``getattr``) or an
+    f-string that builds one (``f"with_{store}"``). A definition is not a use.
+    """
+    found: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Attribute) and node.attr in OLD_WRITERS:
+            found.append(node.attr)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in OLD_WRITERS:
+            found.append(node.value)
+        elif isinstance(node, ast.JoinedStr):
+            head = node.values[0] if node.values else None
+            if isinstance(head, ast.Constant) and isinstance(head.value, str) and head.value in ("with_", "without_"):
+                found.append(head.value + "{...}")
+    return found
+
+
+class TestOneWritePath(TestCase):
+    """``with_``, ``without`` and ``edit`` are the way to write; the old per-store methods stay only for the pages."""
+
+    def test_the_detector_sees_every_spelling_of_an_old_writer(self):
+        for source in ("s.with_persons(x)", "f = s.without_rules", "getattr(s, 'with_groups')", "getattr(s, f'with_{store}')",
+                       "s.with_accounts(x).without_goals(y)"):
+            with self.subTest(source=source):
+                self.assertTrue(old_writer_uses(source))
+        for source in ("s.with_(x)", "s.without(x)", "s.edit(put=x)", "def with_persons(self): pass", "s.with_name(x)",
+                       "x = 'with_nothing'"):
+            with self.subTest(source=source):
+                self.assertFalse(old_writer_uses(source))
+
+    def test_nothing_outside_the_pages_calls_an_old_writer(self):
+        folders = [PACKAGE, ROOT / "tools", ROOT / "tests"]
+        for folder in folders:
+            for path in folder.rglob("*.py"):
+                relative = path.relative_to(ROOT)
+                if relative.parts[:2] == ("budgie", "gui") or path == Path(__file__):
+                    continue
+                if relative == Path("tests/ledger/test_write_methods.py"):
+                    continue  # it tests the old methods against the new ones
+                with self.subTest(file=str(relative)):
+                    self.assertEqual(old_writer_uses(path.read_text(encoding="utf-8")), [])
+
+    def test_the_old_writers_that_remain_are_exactly_those_the_pages_call(self):
+        used = {name for path in (PACKAGE / "gui").rglob("*.py")
+                for name in old_writer_uses(path.read_text(encoding="utf-8"))}
+        state = ast.parse((PACKAGE / "ledger" / "state.py").read_text(encoding="utf-8"))
+        defined = {node.name for node in ast.walk(state) if isinstance(node, ast.FunctionDef) and node.name in OLD_WRITERS}
+        self.assertEqual(defined, used)

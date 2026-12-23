@@ -16,7 +16,7 @@ class TestCategoryTree(GuiCase):
         super().setUp()
         self.seed()
         self.bills = CategoryRecord(uuid4(), "Bills", CategoryLevel.Two, self.expense.id)
-        self.projects.apply(lambda s: s.with_categories([self.bills]), "Add Bills")
+        self.projects.apply(lambda s: s.with_(self.bills), "Add Bills")
         self.page_ = self.page("Categories")
 
     def rows(self):

@@ -1,6 +1,7 @@
 """Baseline benchmark of the ledger core: persistence, bulk writes, the index, auto-categorize, undo memory.
 
-Run it with ``uv run --no-sync python tools/benchmark_ledger.py``. It builds a synthetic ledger of about 20,000
+Run it with ``uv run --no-sync python tools/benchmark_ledger.py``; ``--scaling`` prints instead the table of how one edit
+through ``Session`` and its save grow with the size of the ledger (``--sizes 5000,20000`` picks the sizes). It builds a synthetic ledger of about 20,000
 transactions from a fixed random seed (a few persons and accounts, a 3-level category tree, rules,
 categorizations, two groups with memberships and a few goals), loads the scrambled ``samples/``, times the
 operations that the planned rewrite of the ledger core must not make slower, and prints one table.
@@ -20,6 +21,7 @@ import tempfile
 _SCRATCH = tempfile.TemporaryDirectory(prefix="budgie-bench-")
 os.environ["BUDGIE_SETTINGS_FILE"] = os.path.join(_SCRATCH.name, "settings.ini")
 
+import argparse  # noqa: E402
 import dataclasses  # noqa: E402
 import json  # noqa: E402
 import platform  # noqa: E402
@@ -65,6 +67,8 @@ ACCOUNTS_PER_PERSON = 2
 N_MERCHANTS = 90          # distinct merchants, each filed under one leaf category by a rule
 REPEATS = 5               # runs of a cheap operation; the median is reported
 UNDO_STEPS = 200
+SCALING_SIZES = (5_000, 20_000, 80_000, 320_000)   # transactions, for ``--scaling``
+SCALING_EDITS = 25                                  # edits timed at each size; the median is reported
 
 Seconds = float
 
@@ -145,14 +149,30 @@ def build_synthetic(seed: int = SEED, n_transactions: int = N_TRANSACTIONS) -> t
     goals = [GoalRecord(_uid(rng, GoalRecord), Decimal(300 + 50 * i), category_id=expense_mids[i].id, per=GoalUnit.MONTH)
              for i in range(3)] + [GoalRecord(_uid(rng, GoalRecord), Decimal(5000), group_id=groups[0].id)]
 
-    state = (LedgerState().with_persons(persons).with_accounts(accounts).with_categories(categories)
-             .with_rules(rules).with_groups(groups).with_transactions(transactions)
-             .with_memberships(memberships).with_goals(goals))
+    state = (LedgerState().with_(*persons).with_(*accounts).with_(*categories)
+             .with_(*rules).with_(*groups).with_(*transactions)
+             .with_(*memberships).with_(*goals))
     categorizations = {
         t.id: Categorization(merchant_leaf[t.merchant.upper()].id, CategorizationSource.AUTO_REGEX, 100.0)
         for t in transactions if rng.random() < 0.8
     }
     return state, categorizations
+
+
+def filed(categorizations: dict[TransactionId, Categorization]) -> list[Categorization]:
+    """The categorizations written for the transactions they are keyed by, ready for ``LedgerState.with_``.
+
+    Parameters
+    ----------
+    categorizations : dict[TransactionId, Categorization]
+        A categorization for each transaction id.
+
+    Returns
+    -------
+    list[Categorization]
+        Each one with its transaction filled in.
+    """
+    return [filing.for_transaction(transaction_id) for transaction_id, filing in categorizations.items()]
 
 
 def load_samples() -> LedgerState:
@@ -167,12 +187,12 @@ def load_samples() -> LedgerState:
     state = LedgerState()
     state = Import(CategorySubject(), JsonCategoryFormat()).prepare(state, SAMPLES / manifest["categories"]).verdict()(state)
     people = {p["name"]: PersonRecord(Id.new(PersonRecord), p["name"], p["color"]) for p in manifest["people"]}
-    state = state.with_persons(people.values())
+    state = state.with_(*people.values())
     for entry in manifest["accounts"]:
         convention = SignConvention[entry["sign"]] if entry["sign"] else None
         account = AccountRecord(Id.new(AccountRecord), entry["name"], AccountType[entry["type"]], institution=entry["institution"],
                                 owner_id=people[entry["person"]].id, sign_convention=convention)
-        state = state.with_accounts([account])
+        state = state.with_(account)
         skip = [s.upper() for s in entry["skip"]]
         csv_format = CsvFormat(ColumnMapping(**entry["columns"]))
         batch = csv_format.read(SAMPLES / entry["file"])
@@ -234,7 +254,7 @@ def _writer(record: TransactionRecord) -> Callable[[LedgerState], LedgerState]:
         A pure change for ``Session.apply``.
     """
     def change(state: LedgerState) -> LedgerState:
-        return state.with_transactions([record])
+        return state.with_(record)
     return change
 
 
@@ -271,6 +291,60 @@ def undo_memory(state: LedgerState, steps: int = UNDO_STEPS) -> tuple[int, int]:
     return retained, retained // max(len(ids), 1)
 
 
+def scaling(sizes: tuple[int, ...] = SCALING_SIZES) -> None:
+    """Print how one edit through ``Session`` and its save grow with the size of the ledger.
+
+    For each size a synthetic ledger (80 percent categorized) is made, written to a project file and opened. Then
+    ``SCALING_EDITS`` single-transaction edits are made through a ``Session``, each followed by the project's save, and
+    the median time of each part is taken. Undo and the save after it are timed the same way.
+
+    Parameters
+    ----------
+    sizes : tuple[int, ...]
+        Numbers of transactions to try, smallest first.
+    """
+    columns: dict[int, dict[str, Seconds]] = {}
+    for size in sizes:
+        state, categorizations = build_synthetic(n_transactions=size)
+        full = state.with_(*filed(categorizations))
+        with tempfile.TemporaryDirectory(prefix="budgie-bench-scale-") as folder:
+            path = Path(folder) / "scale.budgie"
+            ProjectFile.create(path, full)
+            project, loaded = ProjectFile.open(path)
+            session = Session(loaded)
+            ids = sorted(loaded.transactions.keys())[:SCALING_EDITS * 2]
+            apply_times: list[float] = []
+            save_times: list[float] = []
+            undo_times: list[float] = []
+            undo_save_times: list[float] = []
+            for n, txn_id in enumerate(ids[:SCALING_EDITS]):
+                record = session.state.transactions[txn_id]
+                edited = dataclasses.replace(record, notes=f"edit {n}")
+                took, _ = timed(lambda: session.apply(_writer(edited), label=f"Edit {n}"))
+                apply_times.append(took)
+                took, _ = timed(lambda: project.save(session.state))
+                save_times.append(took)
+            for _ in range(SCALING_EDITS):
+                took, _ = timed(session.undo)
+                undo_times.append(took)
+                took, _ = timed(lambda: project.save(session.state))
+                undo_save_times.append(took)
+        columns[size] = {
+            "One edit through Session": statistics.median(apply_times),
+            "Its save": statistics.median(save_times),
+            "One undo": statistics.median(undo_times),
+            "The save after it": statistics.median(undo_save_times),
+        }
+        del state, categorizations, full, loaded, session, project
+    names = list(next(iter(columns.values())))
+    print(f"Budgie scaling, seed {SEED}, {platform.system()} {platform.machine()}, Python {platform.python_version()}; "
+          f"median of {SCALING_EDITS}, milliseconds")
+    print("| Operation | " + " | ".join(f"{size:,}" for size in columns) + " |")
+    print("|---|" + "---|" * len(columns))
+    for name in names:
+        print(f"| {name} | " + " | ".join(f"{columns[size][name] * 1000:.3f}" for size in columns) + " |")
+
+
 def main() -> None:
     """Run every measurement and print the table."""
     rows: list[tuple[str, str, str]] = []  # (operation, seconds or size, note)
@@ -290,7 +364,7 @@ def main() -> None:
     add("import the scrambled samples", sec(samples_time), f"{len(samples.transactions)} txns, {len(samples.accounts)} accounts")
 
     with tempfile.TemporaryDirectory(prefix="budgie-bench-files-") as folder:
-        full = state.with_categorizations(categorizations)
+        full = state.with_(*filed(categorizations))
         directory = Path(folder)
 
         counter = iter(range(10_000))
@@ -308,7 +382,7 @@ def main() -> None:
 
         def edit_and_save() -> None:
             record = current[0].transactions[next(edits)]
-            current[0] = current[0].with_transactions([dataclasses.replace(record, notes="edited")])
+            current[0] = current[0].with_(dataclasses.replace(record, notes="edited"))
             project.save(current[0])
 
         add("incremental save after a one-transaction edit", sec(median_of(edit_and_save)), f"median of {REPEATS}")
@@ -318,14 +392,14 @@ def main() -> None:
         sample_load, _ = timed(lambda: ProjectFile.open(sample_path))
         add("samples: save, then load", f"{sample_save:.3f} s, {sample_load:.3f} s", "one run each")
 
-    empty = LedgerState().with_persons(state.persons.values()).with_accounts(state.accounts.values())
+    empty = LedgerState().with_(*state.persons.values()).with_(*state.accounts.values())
     transactions = list(state.transactions.values())
-    add("bulk insert of the transactions (with_transactions)",
-        sec(median_of(lambda: empty.with_transactions(transactions))), f"median of {REPEATS}; into a ledger with accounts only")
+    add("bulk insert of the transactions (with_)",
+        sec(median_of(lambda: empty.with_(*transactions))), f"median of {REPEATS}; into a ledger with accounts only")
 
-    with_txns = empty.with_categories(state.categories.values()).with_transactions(transactions)
-    add("bulk insert of the categorizations (with_categorizations)",
-        sec(median_of(lambda: with_txns.with_categorizations(categorizations))),
+    with_txns = empty.with_(*state.categories.values()).with_(*transactions)
+    add("bulk insert of the categorizations (with_)",
+        sec(median_of(lambda: with_txns.with_(*filed(categorizations)))),
         f"median of {REPEATS}; {len(categorizations)} categorizations, index not yet built")
 
     def fresh_index() -> None:
@@ -333,7 +407,7 @@ def main() -> None:
         # (records, index and checks) made from its records in one pass (the old row timed the lazy index alone).
         LedgerState.load(records_for_index)
 
-    full_state_for_index = state.with_categorizations(categorizations)
+    full_state_for_index = state.with_(*filed(categorizations))
     records_for_index = [record for store in (
         full_state_for_index.persons, full_state_for_index.accounts, full_state_for_index.transactions,
         full_state_for_index.categories, full_state_for_index.categorizations, full_state_for_index.rules,
@@ -351,7 +425,7 @@ def main() -> None:
     apply_time, _ = timed(lambda: categorize(state)(state))
     add("auto-categorize, decide and apply", sec(apply_time), "one run")
 
-    retained, per_step = undo_memory(state.with_categorizations(categorizations))
+    retained, per_step = undo_memory(state.with_(*filed(categorizations)))
     add(f"memory retained by {UNDO_STEPS} undo steps", f"{retained / 1024:.0f} KiB", f"{per_step / 1024:.2f} KiB per step (tracemalloc)")
 
     machine = f"{platform.system()} {platform.machine()}, Python {platform.python_version()}"
@@ -364,5 +438,12 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    arguments = argparse.ArgumentParser(description=__doc__.split("\n")[0] if __doc__ else None)
+    arguments.add_argument("--scaling", action="store_true", help="time one edit and its save at several ledger sizes")
+    arguments.add_argument("--sizes", default="", help="comma-separated numbers of transactions for --scaling")
+    chosen = arguments.parse_args()
+    if chosen.scaling:
+        scaling(tuple(int(each) for each in chosen.sizes.split(",")) if chosen.sizes else SCALING_SIZES)
+    else:
+        main()
     _SCRATCH.cleanup()

@@ -20,10 +20,11 @@ A file of an older supported version is **migrated** first when ``Container.open
 result, reads it back and records the version, the manifest, the revision and a report (design 6.3). Without a
 plan an older file is refused.
 
-**Saving** compares the graph with the last saved one by ``diff`` and writes only the changed rows, in one
-``BEGIN IMMEDIATE`` transaction that first checks the revision (a change made behind the program's back) and the
-version (a migration made by another copy of the program). It stays correct across undo, redo and jumps, because
-it never composes deltas. ``save_as`` writes a whole new file to a temporary name and renames it into place.
+**Saving** asks the graph for its changes since the last saved one (``Graph.changes_since``: the recorded deltas
+when the commits between are alive, the inverse after an undo, the structural ``diff`` otherwise; always the same
+answer) and writes only the changed rows, in one ``BEGIN IMMEDIATE`` transaction that first checks the revision (a
+change made behind the program's back) and the version (a migration made by another copy of the program). It stays
+correct across undo, redo and jumps, because the answer always equals the structural diff. ``save_as`` writes a whole new file to a temporary name and renames it into place.
 
 **Owner tables** (design 9) let a named owner, such as the interface (``"ui"``), keep its own tables in the same
 file. The kernel never reads them, they never change the revision, a migration never touches them and ``save_as``
@@ -41,7 +42,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from budgie.graph.diff import diff
 from budgie.graph.encoding import FORMAT, DataProblem, KindOf, codec_of, from_json
 from budgie.graph.errors import CommitRejected
 from budgie.graph.graph import Graph
@@ -760,7 +760,7 @@ class Container:
         content = _graph_for(self._spec, graph)
         if content is self._saved:
             return SaveResult()
-        changes = diff(self._saved, content)
+        changes = content.changes_since(self._saved)
         if not changes:
             self._saved = content
             return SaveResult()

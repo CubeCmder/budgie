@@ -37,9 +37,9 @@ class Ledger:
         self.root = CategoryRecord(Id.new(CategoryRecord), "Expense", CategoryLevel.One)
         self.rule = RuleRecord(Id.new(RuleRecord), self.root.id, KeywordSpec(("coffee",)))
         self.group = GroupRecord(Id.new(GroupRecord), "Trip")
-        self.state = (LedgerState().with_persons([self.person]).with_accounts([self.account])
-                      .with_transactions([self.txn]).with_categories([self.root]).with_rules([self.rule])
-                      .with_groups([self.group]))
+        self.state = (LedgerState().with_(self.person).with_(self.account)
+                      .with_(self.txn).with_(self.root).with_(self.rule)
+                      .with_(self.group))
         # The id of each record, said as the id of a kind it is not (same value, so the record exists).
         self.as_person = Id(self.account.id, PersonRecord)
         self.as_account = Id(self.person.id, AccountRecord)
@@ -81,7 +81,7 @@ class TestIdsOfTheWrongKindAreRefusedAsTheIdOfARecord(TestCase):
 
     def test_a_categorization_has_an_id_of_its_own_kind(self):
         a = Ledger()
-        state = a.state.with_categorizations({a.txn.id: Categorization(a.root.id)})
+        state = a.state.with_(Categorization(a.root.id).for_transaction(a.txn.id))
         self.assertIs(state.categorizations[a.txn.id].id.kind, Categorization)
 
 
@@ -105,26 +105,26 @@ class TestIdsOfTheWrongKindAreRefusedAsAReference(TestCase):
         s = a.state
         d = datetime(2026, 1, 3)
         cases = {
-            "AccountRecord.owner_id": lambda: s.with_accounts([AccountRecord(
-                Id.new(AccountRecord), "N", AccountType.CASH, owner_id=a.as_person)]),
-            "TransactionRecord.account_id": lambda: s.with_transactions([TransactionRecord(
-                Id.new(TransactionRecord), Id(a.person.id, AccountRecord), as_utc(d), Decimal(1), "x")]),
-            "CategoryRecord.parent_id": lambda: s.with_categories([CategoryRecord(
-                Id.new(CategoryRecord), "Food", CategoryLevel.Two, a.as_category)]),
-            "RuleRecord.category_id": lambda: s.with_rules([RuleRecord(
-                Id.new(RuleRecord), Id(a.account.id, CategoryRecord), KeywordSpec(("x",)))]),
-            "GoalRecord.category_id": lambda: s.with_goals([GoalRecord(
-                Id.new(GoalRecord), Decimal(3), category_id=Id(a.group.id, CategoryRecord), per=GoalUnit.MONTH)]),
-            "GoalRecord.group_id": lambda: s.with_goals([GoalRecord(
-                Id.new(GoalRecord), Decimal(3), group_id=a.as_group)]),
-            "MembershipRecord.group_id": lambda: s.with_memberships([MembershipRecord(
-                Id(a.root.id, GroupRecord), a.txn.id)]),
-            "MembershipRecord.transaction_id": lambda: s.with_memberships([MembershipRecord(
-                a.group.id, a.as_transaction)]),
-            "Categorization.target_id": lambda: s.with_categorizations({a.txn.id: Categorization(
-                Id(a.group.id, CategoryRecord))}),
-            "Categorization.matched_rule_id": lambda: s.with_categorizations({a.txn.id: Categorization(
-                a.root.id, matched_rule_id=Id(a.group.id, RuleRecord))}),
+            "AccountRecord.owner_id": lambda: s.with_(AccountRecord(
+                Id.new(AccountRecord), "N", AccountType.CASH, owner_id=a.as_person)),
+            "TransactionRecord.account_id": lambda: s.with_(TransactionRecord(
+                Id.new(TransactionRecord), Id(a.person.id, AccountRecord), as_utc(d), Decimal(1), "x")),
+            "CategoryRecord.parent_id": lambda: s.with_(CategoryRecord(
+                Id.new(CategoryRecord), "Food", CategoryLevel.Two, a.as_category)),
+            "RuleRecord.category_id": lambda: s.with_(RuleRecord(
+                Id.new(RuleRecord), Id(a.account.id, CategoryRecord), KeywordSpec(("x",)))),
+            "GoalRecord.category_id": lambda: s.with_(GoalRecord(
+                Id.new(GoalRecord), Decimal(3), category_id=Id(a.group.id, CategoryRecord), per=GoalUnit.MONTH)),
+            "GoalRecord.group_id": lambda: s.with_(GoalRecord(
+                Id.new(GoalRecord), Decimal(3), group_id=a.as_group)),
+            "MembershipRecord.group_id": lambda: s.with_(MembershipRecord(
+                Id(a.root.id, GroupRecord), a.txn.id)),
+            "MembershipRecord.transaction_id": lambda: s.with_(MembershipRecord(
+                a.group.id, a.as_transaction)),
+            "Categorization.target_id": lambda: s.with_(Categorization(
+                Id(a.group.id, CategoryRecord)).for_transaction(a.txn.id)),
+            "Categorization.matched_rule_id": lambda: s.with_(Categorization(
+                a.root.id, matched_rule_id=Id(a.group.id, RuleRecord)).for_transaction(a.txn.id)),
         }
         for name, write in cases.items():
             with self.subTest(reference=name):
@@ -134,7 +134,7 @@ class TestIdsOfTheWrongKindAreRefusedAsAReference(TestCase):
         a = Ledger()
         owner: UUID = UUID(int=a.person.id.int)            # a plain UUID, as old call sites and decoded texts hold
         record = AccountRecord(Id.new(AccountRecord), "N", AccountType.CASH, owner_id=owner)
-        self.assertEqual(a.state.with_accounts([record]).accounts[record.id].owner_id, a.person.id)
+        self.assertEqual(a.state.with_(record).accounts[record.id].owner_id, a.person.id)
 
     def test_an_id_and_the_plain_uuid_of_the_same_value_are_the_same_key(self):
         a = Ledger()

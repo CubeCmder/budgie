@@ -64,17 +64,14 @@ class ExportCase(TestCase):
 
         self.trip, self.empty_group = GroupRecord(uuid4(), "Trip"), GroupRecord(uuid4(), "Nothing yet")
         self.state = (
-            LedgerState().with_persons([self.ann, self.bob])
-            .with_accounts([self.ann_card, self.ann_bank, self.bob_bank, self.loose])
-            .with_transactions(self.transactions)
-            .with_categories([self.expense, self.food, self.groceries, self.fun, self.cinema, self.income])
-            .with_rules([self.rule, self.cinema_rule])
-            .with_categorizations({
-                self.food_txn.id: Categorization(self.groceries.id, matched_rule_id=self.rule.id),
-                self.fun_txn.id: Categorization(self.cinema.id),
-            })
-            .with_groups([self.trip, self.empty_group])
-            .with_memberships([MembershipRecord(self.trip.id, self.food_txn.id), MembershipRecord(self.trip.id, self.bob_txn.id)])
+            LedgerState().with_(self.ann, self.bob)
+            .with_(self.ann_card, self.ann_bank, self.bob_bank, self.loose)
+            .with_(*self.transactions)
+            .with_(self.expense, self.food, self.groceries, self.fun, self.cinema, self.income)
+            .with_(self.rule, self.cinema_rule)
+            .with_(Categorization(self.groceries.id, matched_rule_id=self.rule.id).for_transaction(self.food_txn.id), Categorization(self.cinema.id).for_transaction(self.fun_txn.id))
+            .with_(self.trip, self.empty_group)
+            .with_(MembershipRecord(self.trip.id, self.food_txn.id), MembershipRecord(self.trip.id, self.bob_txn.id))
         )
         M = GoalUnit.MONTH
         self.goals = {
@@ -86,7 +83,7 @@ class ExportCase(TestCase):
             "trip": GoalRecord(uuid4(), Decimal("3000"), group_id=self.trip.id),
             "empty": GoalRecord(uuid4(), Decimal("50"), group_id=self.empty_group.id, per=M),
         }
-        self.state = self.state.with_goals(self.goals.values())
+        self.state = self.state.with_(*self.goals.values())
 
     def take(self, *criteria, **switches):
         return extract(self.state, ExportSelection(scope(*criteria), **switches))
@@ -144,14 +141,14 @@ class TestAccounts(ExportCase):
 
     def test_without_a_criterion_on_accounts_a_person_with_no_account_comes_too(self):
         lonely = PersonRecord(uuid4(), "Cy", "#333333")
-        state = self.state.with_persons([lonely])
+        state = self.state.with_(lonely)
         for switches in ({}, {"keep_rules": False}):
             with self.subTest(switches=switches):
                 self.assertIn(lonely.id, extract(state, ExportSelection(**switches)).state.persons)
 
     def test_with_a_criterion_on_accounts_only_their_owners_come(self):
         lonely = PersonRecord(uuid4(), "Cy", "#333333")
-        state = self.state.with_persons([lonely])
+        state = self.state.with_(lonely)
         result = extract(state, ExportSelection(scope(InAccounts(frozenset({self.bob_bank.id, self.ann_card.id})))))
         self.assertEqual({self.ann.id, self.bob.id}, set(result.state.persons))
 
@@ -187,7 +184,7 @@ class TestDates(ExportCase):
     def test_the_day_is_the_utc_day(self):
         late = TransactionRecord(uuid4(), self.loose.id, datetime(2026, 8, 3, 23, 59, 59, tzinfo=timezone.utc),
                                  Decimal("-1"), "LATE")
-        state = self.state.with_transactions([late])
+        state = self.state.with_(late)
         self.assertIn(late.id, extract(state, ExportSelection(scope(DateRange(last=date(2026, 8, 3))))).state.transactions)
         self.assertNotIn(late.id, extract(state, ExportSelection(scope(DateRange(last=date(2026, 8, 2))))).state.transactions)
 
@@ -217,7 +214,7 @@ class TestCategories(ExportCase):
 
     def test_a_type_key_names_the_root_of_that_type(self):
         filed = txn(self.loose, 2, "UNSORTED SPEND")
-        state = self.state.with_transactions([filed]).with_categorizations({filed.id: Categorization(self.expense.id)})
+        state = self.state.with_(filed).with_(Categorization(self.expense.id).for_transaction(filed.id))
         result = extract(state, ExportSelection(scope(InCategories(frozenset({("type", "Expense")})))))
         self.assertEqual({self.expense.id}, set(result.state.categories))
         self.assertEqual({filed.id}, {t.id for t in result.state.transactions.values()})
@@ -290,8 +287,8 @@ class TestSwitches(ExportCase):
 
     def test_a_rule_that_was_pointed_at_another_category_is_left_out_with_its_link(self):
         moved = RuleRecord(uuid4(), self.cinema.id, KeywordSpec("market"))
-        state = self.state.with_rules([moved]).with_categorizations(
-            {self.food_txn.id: Categorization(self.groceries.id, matched_rule_id=moved.id)})
+        state = self.state.with_(moved).with_(
+            Categorization(self.groceries.id, matched_rule_id=moved.id).for_transaction(self.food_txn.id))
         result = extract(state, ExportSelection(scope(InCategories(frozenset({("sub", self.groceries.id)})))))
         self.assertNotIn(moved.id, result.state.rules)
         self.assertIsNone(result.state.categorizations[self.food_txn.id].matched_rule_id)
@@ -318,7 +315,7 @@ class TestTransfers(ExportCase):
         super().setUp()
         self.out = txn(self.ann_bank, 3, "MOVE", "-50", transfer_id="t1")
         self.into = txn(self.bob_bank, 3, "MOVE", "50", transfer_id="t1")
-        self.state = self.state.with_transactions([self.out, self.into])
+        self.state = self.state.with_(self.out, self.into)
 
     def test_a_transfer_with_one_side_out_is_reported(self):
         result = extract(self.state, ExportSelection(scope(InAccounts(frozenset({self.ann_bank.id})))))

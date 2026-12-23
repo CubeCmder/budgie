@@ -29,8 +29,8 @@ def rule(spec, category=COFFEE, **kw):
 
 
 def ledger(*transactions):
-    state = LedgerState().with_accounts([ACCOUNT]).with_categories([EXPENSE, FOOD, COFFEE])
-    return state.with_transactions(transactions)
+    state = LedgerState().with_(ACCOUNT).with_(EXPENSE, FOOD, COFFEE)
+    return state.with_(*transactions)
 
 
 class TestNames(TestCase):

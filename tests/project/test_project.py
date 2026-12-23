@@ -58,22 +58,17 @@ def rich_state() -> LedgerState:
     t2 = TransactionRecord(uuid4(), main.id, datetime(2025, 3, 5, 13, 45, 7, 123456, tzinfo=timezone(timedelta(hours=-5))),
                            Decimal("0.10"), "", "", "", None, None)
     t3 = TransactionRecord(uuid4(), card.id, datetime(2025, 3, 6, tzinfo=UTC), Decimal("1E+2"), "BIG")
-    state = (LedgerState().with_persons([pat, sam]).with_accounts([main, card])
-             .with_categories([expense, food, groceries, income]).with_rules([detached, r_regex, r_nested, r_limited])
-             .with_transactions([t1, t2, t3]))
+    state = (LedgerState().with_(pat, sam).with_(main, card)
+             .with_(expense, food, groceries, income).with_(detached, r_regex, r_nested, r_limited)
+             .with_(t1, t2, t3))
     condo = GroupRecord(uuid4(), "Condo – été", "#7F77DD", "closing & furniture")
     renos = GroupRecord(uuid4(), "Renos")
-    state = state.with_groups([condo, renos]).with_memberships([
-        MembershipRecord(condo.id, t1.id), MembershipRecord(condo.id, t3.id), MembershipRecord(renos.id, t1.id, MembershipSource.RULE)])
-    state = state.with_goals([
-        GoalRecord(uuid4(), Decimal("500.25"), category_id=food.id, per=GoalUnit.MONTH),
+    state = state.with_(condo, renos).with_(MembershipRecord(condo.id, t1.id), MembershipRecord(condo.id, t3.id), MembershipRecord(renos.id, t1.id, MembershipSource.RULE))
+    state = state.with_(GoalRecord(uuid4(), Decimal("500.25"), category_id=food.id, per=GoalUnit.MONTH),
         GoalRecord(uuid4(), Decimal("1E+3"), category_id=groceries.id, per=GoalUnit.YEAR),
         GoalRecord(uuid4(), Decimal("20000.00"), group_id=condo.id),                     # a total: no unit
-        GoalRecord(uuid4(), Decimal("9007199254740993.01"), group_id=renos.id, per=GoalUnit.QUARTER)])   # more digits than a float keeps
-    return state.with_categorizations({
-        t1.id: Categorization(groceries.id, CategorizationSource.AUTO_REGEX, 87.25, "DÉPÔT", r_regex.id),
-        t2.id: Categorization(food.id, CategorizationSource.MANUAL),
-    })
+        GoalRecord(uuid4(), Decimal("9007199254740993.01"), group_id=renos.id, per=GoalUnit.QUARTER))   # more digits than a float keeps
+    return state.with_(Categorization(groceries.id, CategorizationSource.AUTO_REGEX, 87.25, "DÉPÔT", r_regex.id).for_transaction(t1.id), Categorization(food.id, CategorizationSource.MANUAL).for_transaction(t2.id))
 
 
 
@@ -180,7 +175,7 @@ class TestRoundTrip(ProjectCase):
         loaded = self.reopen()
         loaded.verify_index()
         self.assertEqual(2, len(loaded.index.txns_for_account(next(a.id for a in loaded.accounts.values() if a.name == "Main"))))
-        again = loaded.without_persons([next(iter(loaded.persons))])   # cascades work on a loaded state
+        again = loaded.without(next(iter(loaded.persons)))   # cascades work on a loaded state
         again.verify_index()
 
     def test_open_returns_a_clean_project(self):
@@ -192,7 +187,7 @@ class TestRoundTrip(ProjectCase):
     def test_a_sign_convention_survives_a_round_trip_and_none_stays_none(self):
         explicit = AccountRecord(uuid4(), "A", AccountType.CHECKING, sign_convention=SignConvention.PositiveIsExpense)
         implicit = AccountRecord(uuid4(), "B", AccountType.CHECKING)
-        ProjectFile.create(self.path, LedgerState().with_accounts([explicit, implicit]))
+        ProjectFile.create(self.path, LedgerState().with_(explicit, implicit))
         loaded = self.reopen()
         self.assertEqual(SignConvention.PositiveIsExpense, loaded.accounts[explicit.id].sign_convention)
         self.assertIsNone(loaded.accounts[implicit.id].sign_convention)
@@ -229,12 +224,12 @@ def samples_state() -> LedgerState:
     state = LedgerState()
     state = Import(CategorySubject(), JsonCategoryFormat()).prepare(state, folder / manifest["categories"]).verdict()(state)
     people = {p["name"]: PersonRecord(uuid4(), p["name"], p["color"]) for p in manifest["people"]}
-    state = state.with_persons(people.values())
+    state = state.with_(*people.values())
     for entry in manifest["accounts"]:
         convention = SignConvention[entry["sign"]] if entry["sign"] else None
         account = AccountRecord(uuid4(), entry["name"], AccountType[entry["type"]], institution=entry["institution"],
                                 owner_id=people[entry["person"]].id, sign_convention=convention)
-        state = state.with_accounts([account])
+        state = state.with_(account)
         skip = [s.upper() for s in entry["skip"]]
         csv_format = CsvFormat(ColumnMapping(**entry["columns"]))
         batch = csv_format.read(folder / entry["file"])
@@ -261,7 +256,7 @@ class TestRoundTripOfRealisticData(ProjectCase):
         limits = TestSpecsEveryKind.limits
         rules = [RuleRecord(uuid4(), groceries.id, spec, 55.5, 7, bool(i % 2), limit)
                  for i, (spec, limit) in enumerate((s, l) for s in specs_ for l in limits)]
-        state = LedgerState().with_categories([groceries]).with_rules(rules)
+        state = LedgerState().with_(groceries).with_(*rules)
         ProjectFile.create(self.path, state)
         loaded = self.reopen()
         self.assertEqual(len(specs_) * len(limits), len(loaded.rules))
@@ -279,7 +274,7 @@ class TestRoundTripOfRealisticData(ProjectCase):
         state = rich_state()
         project = ProjectFile.create(self.path, state)
         limited = next(r for r in state.rules.values() if r.constraints)
-        project.save(state.with_rules([replace(limited, constraints=())]))
+        project.save(state.with_(replace(limited, constraints=())))
         self.assertEqual((), self.reopen().rules[limited.id].constraints)
 
 
@@ -307,14 +302,14 @@ class TestIncrementalSave(ProjectCase):
 
     def added_transaction(self, state: LedgerState, description: str = "NEW") -> tuple[LedgerState, TransactionRecord]:
         t = TransactionRecord(uuid4(), self.main.id, datetime(2025, 4, 1, tzinfo=UTC), Decimal("-1"), description)
-        return state.with_transactions([t]), t
+        return state.with_(t), t
 
     def test_saving_an_unchanged_state_writes_and_opens_nothing(self):
         with patch("budgie.graph.container.connect", side_effect=AssertionError("the file must not be opened")):
             self.assertEqual(SaveResult(), self.project.save(self.state))
 
     def test_a_state_with_the_same_records_writes_nothing_and_keeps_the_revision(self):
-        again = self.state.with_transactions([next(iter(self.state.transactions.values()))])
+        again = self.state.with_(next(iter(self.state.transactions.values())))
         self.assertIs(self.state, again)      # a no-op change is the same state; a rebuilt one is tested next
         rebuilt = LedgerState.load([record for store in (
             self.state.persons, self.state.accounts, self.state.transactions, self.state.categories,
@@ -339,7 +334,7 @@ class TestIncrementalSave(ProjectCase):
     def test_one_edit_writes_one_row(self):
         target = next(t for t in self.state.transactions.values() if t.description == "BIG")
         before = self.every_row()
-        result = self.project.save(self.state.with_transactions([replace(target, notes="edited")]))
+        result = self.project.save(self.state.with_(replace(target, notes="edited")))
         self.assertEqual(SaveResult(updated=1), result)
         changed = set(self.every_row()) ^ set(before)
         self.assertEqual({str(target.id)}, {row[1] for row in changed})
@@ -350,14 +345,14 @@ class TestIncrementalSave(ProjectCase):
         t = next(iter(self.state.transactions.values()))
         gone = next(t2 for t2 in self.state.transactions.values() if t2.id != t.id)
         after, new = self.added_transaction(self.state)
-        after = after.with_transactions([replace(t, description="EDITED")]).without_transactions([gone.id])
+        after = after.with_(replace(t, description="EDITED")).without(gone.id)
         result = self.project.save(after)
         self.assertEqual((1, 1), (result.inserted, result.updated))
         self.assertGreaterEqual(result.deleted, 1)
         self.assertEqual(contents(after), contents(self.reopen()))
 
     def test_a_cascading_delete_removes_the_dependent_rows(self):
-        after = self.state.without_accounts([self.main.id])
+        after = self.state.without(self.main.id)
         result = self.project.save(after)
         self.assertEqual(1 + 2 + 2 + 2, result.deleted)   # the account, its two transactions, their two categorizations, their two memberships
         self.assertEqual(contents(after), contents(self.reopen()))
@@ -366,7 +361,7 @@ class TestIncrementalSave(ProjectCase):
     def test_a_change_to_a_categorization_is_one_updated_row(self):
         key = next(k for k, z in self.state.categorizations.items() if z.matched_rule_id is not None)   # the rule-made one
         food = next(c for c in self.state.categories.values() if c.name == "Food")
-        after = self.state.with_categorizations({key: Categorization(food.id, CategorizationSource.MANUAL)})
+        after = self.state.with_(Categorization(food.id, CategorizationSource.MANUAL).for_transaction(key))
         self.assertEqual(SaveResult(updated=1), self.project.save(after))
         self.assertEqual(contents(after), contents(self.reopen()))
 
@@ -421,7 +416,7 @@ class TestSafety(ProjectCase):
     def test_a_save_that_fails_halfway_leaves_the_file_as_it_was(self):
         pat = next(iter(self.state.persons.values()))
         main = next(a for a in self.state.accounts.values() if a.name == "Main")
-        after = self.state.with_persons([replace(pat, name="CHANGED")]).with_accounts([replace(main, name="CHANGED")])
+        after = self.state.with_(replace(pat, name="CHANGED")).with_(replace(main, name="CHANGED"))
         before = self.every_row()
         # The revision is the last thing a save writes: the rows of both records are in the transaction by then.
         with patch("budgie.graph.container._set_meta", side_effect=RuntimeError("disk on fire")):
@@ -434,7 +429,7 @@ class TestSafety(ProjectCase):
 
     def test_after_a_failed_save_the_next_one_works(self):
         pat = next(iter(self.state.persons.values()))
-        after = self.state.with_persons([replace(pat, name="X")])
+        after = self.state.with_(replace(pat, name="X"))
         with patch("budgie.graph.container._set_meta", side_effect=sqlite3.OperationalError("database is locked")):
             with self.assertRaises(ProjectError) as context:
                 self.project.save(after)
@@ -445,9 +440,9 @@ class TestSafety(ProjectCase):
     def test_a_file_changed_behind_the_back_is_not_overwritten(self):
         other, other_state = ProjectFile.open(self.path)
         pat = next(iter(self.state.persons.values()))
-        theirs = other_state.with_persons([replace(pat, name="THEIRS")])
+        theirs = other_state.with_(replace(pat, name="THEIRS"))
         other.save(theirs)
-        mine = self.state.with_persons([replace(pat, name="MINE")])
+        mine = self.state.with_(replace(pat, name="MINE"))
         with self.assertRaises(ProjectError) as context:
             self.project.save(mine)
         self.assertIn("changed by something else", str(context.exception))
@@ -500,7 +495,7 @@ class TestSafety(ProjectCase):
 
     def test_save_as_writes_from_memory_not_from_the_file(self):
         pat = next(iter(self.state.persons.values()))
-        changed = self.state.with_persons([replace(pat, name="NOT SAVED YET")])
+        changed = self.state.with_(replace(pat, name="NOT SAVED YET"))
         copy = self.project.save_as(Path(self.directory.name) / "copy.budgie", changed)
         self.assertIs(changed, copy.saved_state)
         self.assertEqual("NOT SAVED YET", ProjectFile.open(copy.path)[1].persons[pat.id].name)
@@ -983,8 +978,8 @@ class TestGroupsInTheFile(ProjectCase):
         self.txns = [TransactionRecord(uuid4(), self.account.id, datetime(2026, 1, i + 1, tzinfo=timezone.utc), Decimal("-5"), f"T{i}")
                      for i in range(3)]
         self.group = GroupRecord(uuid4(), "Condo")
-        self.state = (LedgerState().with_accounts([self.account]).with_transactions(self.txns).with_groups([self.group])
-                      .with_memberships([MembershipRecord(self.group.id, t.id) for t in self.txns[:2]]))
+        self.state = (LedgerState().with_(self.account).with_(*self.txns).with_(self.group)
+                      .with_(*[MembershipRecord(self.group.id, t.id) for t in self.txns[:2]]))
         self.project = ProjectFile.create(self.path, self.state)
 
     def test_groups_and_memberships_survive_a_reopen(self):
@@ -995,18 +990,18 @@ class TestGroupsInTheFile(ProjectCase):
 
     def test_an_edit_to_a_group_writes_only_that_row(self):
         renamed = replace(self.group, name="Condo 2026")
-        result = self.project.save(self.state.with_groups([renamed]))
+        result = self.project.save(self.state.with_(renamed))
         self.assertEqual((0, 1, 0), (result.inserted, result.updated, result.deleted))
         self.assertEqual("Condo 2026", self.reopen().groups[self.group.id].name)
 
     def test_taking_a_transaction_out_deletes_one_row(self):
         membership = MembershipRecord(self.group.id, self.txns[0].id)
-        result = self.project.save(self.state.without_memberships([membership.id]))
+        result = self.project.save(self.state.without(membership.id))
         self.assertEqual((0, 0, 1), (result.inserted, result.updated, result.deleted))
         self.assertEqual({self.txns[1].id}, {m.transaction_id for m in self.reopen().memberships.values()})
 
     def test_deleting_a_group_or_a_transaction_removes_its_memberships_from_the_file(self):
-        self.project.save(self.state.without_groups([self.group.id]))
+        self.project.save(self.state.without(self.group.id))
         loaded = self.reopen()
         self.assertEqual((0, 0, 3), (len(loaded.groups), len(loaded.memberships), len(loaded.transactions)))
 
@@ -1044,7 +1039,7 @@ class TestAutoSave(ProjectCase):
 
     def add(self, description: str):
         t = TransactionRecord(uuid4(), self.main.id, datetime(2025, 5, 1, tzinfo=UTC), Decimal("-2"), description)
-        return self.session.apply(lambda s: s.with_transactions([t]), f"add {description}")
+        return self.session.apply(lambda s: s.with_(t), f"add {description}")
 
     def test_every_change_is_saved(self):
         auto = AutoSave(self.session, self.project)

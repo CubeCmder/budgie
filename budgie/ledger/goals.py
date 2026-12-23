@@ -135,7 +135,7 @@ def set_category_goal(category_id: CategoryId, amount: Decimal, per: GoalUnit) -
     def change(state: LedgerState) -> LedgerState:
         mine = goals_on_category(state, category_id)
         goal = replace(mine[0], amount=amount, per=per) if mine else GoalRecord(Id.new(GoalRecord), amount, category_id=category_id, per=per)
-        return state.without_goals([g.id for g in mine[1:]]).with_goals([goal])
+        return state.edit(put=[goal], delete=[g.id for g in mine[1:]])  # one commit: the goal and the extras leaving
 
     return change
 
@@ -167,14 +167,14 @@ def set_group_goal(group_id: GroupId, amount: Decimal, per: Optional[GoalUnit] =
     def change(state: LedgerState) -> LedgerState:
         existing = next((g for g in goals_on_group(state, group_id) if g.per is per), None)
         goal = replace(existing, amount=amount) if existing else GoalRecord(Id.new(GoalRecord), amount, group_id=group_id, per=per)
-        return state.with_goals([goal])
+        return state.with_(goal)
 
     return change
 
 
 def remove_goal(goal_id: GoalId) -> Change:
     """A change that deletes a goal (an id that is not there changes nothing)."""
-    return lambda state: state.without_goals([goal_id])
+    return lambda state: state.without(goal_id)
 
 
 _UNIT_ORDER = {GoalUnit.WEEK: 0, GoalUnit.MONTH: 1, GoalUnit.QUARTER: 2, GoalUnit.YEAR: 3}

@@ -51,13 +51,13 @@ def txn(account, day, amount, description="X", **kw):
 
 
 def file_under(state, record, target, source=CategorizationSource.MANUAL, confidence=100.0):
-    return state.with_categorizations({record.id: Categorization(target.id, source, confidence)})
+    return state.with_(Categorization(target.id, source, confidence).for_transaction(record.id))
 
 
 def ledger(*transactions):
-    state = LedgerState().with_categories([EXPENSE, INCOME, FOOD, GROCERIES, COFFEE, EMPLOYMENT, SALARY])
-    state = state.with_accounts([CHECKING, CARD])
-    return state.with_transactions(transactions)
+    state = LedgerState().with_(EXPENSE, INCOME, FOOD, GROCERIES, COFFEE, EMPLOYMENT, SALARY)
+    state = state.with_(CHECKING, CARD)
+    return state.with_(*transactions)
 
 
 class TestRows(TestCase):
@@ -211,7 +211,7 @@ class TestWorkbook(TestCase):
         # Many names, so that the ledger's arbitrary order cannot happen to be the sorted one.
         names = [f"Sub {letter}" for letter in "QWERTYUIOPASDFGHJKL"]
         subs = [cat(name, CategoryLevel.Three, FOOD) for name in names]
-        state = ledger().with_categories(subs)
+        state = ledger().with_(*subs)
         _, wb = self.make(state)
         lists = wb["Lists"]
         column = [lists.cell(r, 5).value for r in range(2, 2 + len(names) + 2) if lists.cell(r, 5).value]   # Food & Drink
@@ -308,8 +308,8 @@ class TestSharedAccountNames(TestCase):
         self.ana, self.ben = PersonRecord(uuid4(), "Ana", "#1D9E75"), PersonRecord(uuid4(), "Ben", "#378ADD")
         self.mine = AccountRecord(uuid4(), "Checking", AccountType.CHECKING, owner_id=self.ana.id)
         self.theirs = AccountRecord(uuid4(), "Checking", AccountType.CHECKING, owner_id=self.ben.id)
-        state = LedgerState().with_persons([self.ana, self.ben]).with_accounts([self.mine, self.theirs])
-        self.state = state.with_transactions([txn(self.mine, 1, "-1"), txn(self.theirs, 2, "-2")])
+        state = LedgerState().with_(self.ana, self.ben).with_(self.mine, self.theirs)
+        self.state = state.with_(txn(self.mine, 1, "-1"), txn(self.theirs, 2, "-2"))
 
     def test_rows_carry_the_label_so_two_accounts_of_one_name_stay_apart(self):
         rows = build_rows(self.state, [self.mine, self.theirs])

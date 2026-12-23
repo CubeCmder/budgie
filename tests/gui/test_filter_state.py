@@ -23,7 +23,7 @@ class FilterCase(TestCase):
         account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
         txns = [TransactionRecord(uuid4(), account.id, as_utc(datetime(2026, m, 5)), Decimal(-10),
                                   "COFFEE" if m == 3 else "OTHER") for m in (1, 2, 3, 4)]
-        self.entries = build_entries(LedgerState().with_accounts([account]).with_transactions(txns))
+        self.entries = build_entries(LedgerState().with_(account).with_(*txns))
 
 
 class TestDataSpan(FilterCase):

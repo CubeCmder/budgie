@@ -119,7 +119,7 @@ class TestTheViewStaysPut(GuiCase):
         self.many = [CategoryRecord(uuid4(), f"Cat {i:02d}", CategoryLevel.Two, self.expense.id) for i in range(40)]
         self.subs = [CategoryRecord(uuid4(), f"Sub {i:02d}", CategoryLevel.Three, parent.id)
                      for parent in (self.food, self.many[3]) for i in range(40)]
-        self.projects.apply(lambda s: s.with_categories(self.many + self.subs), "More categories")
+        self.projects.apply(lambda s: s.with_(*self.many + self.subs), "More categories")
         self.page_ = self.page("Categories")
         self.detail = self.page_._detail
         self.window.resize(1300, 700)
@@ -150,8 +150,8 @@ class TestTheViewStaysPut(GuiCase):
 
     def test_an_edit_leaves_the_tree_where_it_was(self):
         self.scroll(self.tree, 500)
-        self.projects.apply(lambda s: s.with_categories([CategoryRecord(uuid4(), "Late", CategoryLevel.Two,
-                                                                         self.expense.id)]), "Add a category")
+        self.projects.apply(lambda s: s.with_(CategoryRecord(uuid4(), "Late", CategoryLevel.Two,
+                                                                         self.expense.id)), "Add a category")
         self.settle()
         self.assertEqual(500, self.tree.verticalScrollBar().value())
 
@@ -163,7 +163,7 @@ class TestTheViewStaysPut(GuiCase):
         self.settle()
         self.assertEqual(400, self.detail.verticalScrollBar().value())
         goal = GoalRecord(uuid4(), Decimal("100"), category_id=self.food.id, per=GoalUnit.MONTH)
-        self.projects.apply(lambda s: s.with_goals([goal]), "Give a goal")      # a change of the ledger
+        self.projects.apply(lambda s: s.with_(goal), "Give a goal")      # a change of the ledger
         self.settle()
         self.assertEqual(400, self.detail.verticalScrollBar().value())
 

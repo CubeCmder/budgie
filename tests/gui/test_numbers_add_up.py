@@ -25,15 +25,15 @@ class TestTheOverviewAddsUp(GuiCase):
         self.seed()
         savings = CategoryRecord(uuid4(), "Savings", CategoryLevel.One)
         tfsa = CategoryRecord(uuid4(), "TFSA", CategoryLevel.Two, savings.id)
-        self.projects.apply(lambda s: s.with_categories([savings, tfsa]), "Savings categories")
+        self.projects.apply(lambda s: s.with_(savings, tfsa), "Savings categories")
         self.before = self.shown()
         lines = [(self.food, "-100", 3, 1), (self.food, "30", 9, 1),               # spending and a refund
                  (tfsa, "-200", 4, 1), (tfsa, "200", 5, 1),                         # money into savings and back out
                  (self.pay, "1000", 1, 1), (self.food, "-60", 12, 2), (tfsa, "-80", 14, 2)]
         txns = [TransactionRecord(uuid4(), self.account.id, as_utc(datetime(2027, month, day)), Decimal(amount), "NEW")
                 for _, amount, day, month in lines]
-        self.projects.apply(lambda s: s.with_transactions(txns).with_categorizations(
-            {t.id: Categorization(cat.id, CategorizationSource.MANUAL) for t, (cat, *_rest) in zip(txns, lines)}), "More")
+        self.projects.apply(lambda s: s.with_(*txns).with_(
+            *[Categorization(cat.id, CategorizationSource.MANUAL).for_transaction(t.id) for t, (cat, *_rest) in zip(txns, lines)]), "More")
         self.page_ = self.page("Dashboard")
 
     def shown(self):

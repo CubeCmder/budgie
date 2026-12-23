@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from budgie.ledger.graph.ledger import Ledger
 
 # A change is any pure function from one state to the next, e.g.
-#   lambda s: s.without_accounts([acct.id])
+#   lambda s: s.without(acct.id)
 Change = Callable[[LedgerState], LedgerState]
 
 

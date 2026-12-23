@@ -22,7 +22,7 @@ def row(day: int, amount: str, description: str, ext_id: str = "", line: int = 0
 
 def make_state(kind: AccountType = AccountType.CHECKING) -> tuple[LedgerState, AccountId]:
     account_id: AccountId = uuid4()
-    return LedgerState().with_accounts([AccountRecord(account_id, "Main", kind)]), account_id
+    return LedgerState().with_(AccountRecord(account_id, "Main", kind)), account_id
 
 
 def plan_of(state: LedgerState, account_id: AccountId, rows: list[ParsedTransaction], **kw: object) -> Plan:
@@ -66,14 +66,14 @@ class TestBuild(TestCase):
         self.assertEqual(Decimal("12.00"), record.amount)
 
     def test_the_accounts_own_sign_convention_beats_its_type(self):
-        state = LedgerState().with_accounts([AccountRecord(
-            uuid4(), "Visa", AccountType.CREDIT_CARD, sign_convention=SignConvention.NegativeIsExpense)])
+        state = LedgerState().with_(AccountRecord(
+            uuid4(), "Visa", AccountType.CREDIT_CARD, sign_convention=SignConvention.NegativeIsExpense))
         (account_id,) = state.accounts
         self.assertEqual(Decimal("12.00"), TransactionSubject(account_id).build(state, row(1, "12.00", "SHOP")).amount)
 
     def test_the_importers_convention_beats_the_accounts_own(self):
-        state = LedgerState().with_accounts([AccountRecord(
-            uuid4(), "Visa", AccountType.CREDIT_CARD, sign_convention=SignConvention.NegativeIsExpense)])
+        state = LedgerState().with_(AccountRecord(
+            uuid4(), "Visa", AccountType.CREDIT_CARD, sign_convention=SignConvention.NegativeIsExpense))
         (account_id,) = state.accounts
         subject = TransactionSubject(account_id, SignConvention.PositiveIsExpense)
         self.assertEqual(Decimal("-12.00"), subject.build(state, row(1, "12.00", "SHOP")).amount)
@@ -185,7 +185,7 @@ class TestOverlapDetection(TestCase):
 
     def test_other_accounts_are_not_compared(self):
         other: AccountId = uuid4()
-        state = self.state.with_accounts([AccountRecord(other, "Other", AccountType.SAVINGS)])
+        state = self.state.with_(AccountRecord(other, "Other", AccountType.SAVINGS))
         self.assertFalse(plan_of(state, other, FILE).needs_decision)
 
 
@@ -329,7 +329,7 @@ class TestStalePlans(TestCase):
 
     def test_a_plan_is_current_for_its_own_state_only(self):
         self.assertTrue(self.plan.is_current(self.state))
-        self.assertFalse(self.plan.is_current(self.state.with_accounts([AccountRecord(uuid4(), "Other", AccountType.SAVINGS)])))
+        self.assertFalse(self.plan.is_current(self.state.with_(AccountRecord(uuid4(), "Other", AccountType.SAVINGS))))
         self.assertFalse(self.plan.is_current(LedgerState()))
 
     def test_applying_to_another_state_raises(self):
@@ -339,12 +339,12 @@ class TestStalePlans(TestCase):
             resolution(after)
 
     def test_a_change_made_since_planning_makes_the_plan_stale(self):
-        self.session.apply(lambda s: s.with_accounts([AccountRecord(uuid4(), "Other", AccountType.SAVINGS)]))
+        self.session.apply(lambda s: s.with_(AccountRecord(uuid4(), "Other", AccountType.SAVINGS)))
         with self.assertRaises(StalePlanError):
             self.session.preview(self.plan.verdict())
 
     def test_a_stale_preview_changes_nothing(self):
-        self.session.apply(lambda s: s.with_accounts([AccountRecord(uuid4(), "Other", AccountType.SAVINGS)]))
+        self.session.apply(lambda s: s.with_(AccountRecord(uuid4(), "Other", AccountType.SAVINGS)))
         current = self.session.state
         with self.assertRaises(StalePlanError):
             self.session.apply(self.plan.verdict())
@@ -358,11 +358,11 @@ class TestStalePlans(TestCase):
 
     def test_verdict_itself_does_not_check(self):
         """Making the verdict is pure; only applying it needs the right state."""
-        self.session.apply(lambda s: s.with_accounts([AccountRecord(uuid4(), "Other", AccountType.SAVINGS)]))
+        self.session.apply(lambda s: s.with_(AccountRecord(uuid4(), "Other", AccountType.SAVINGS)))
         self.plan.verdict()  # must not raise
 
     def test_replanning_against_the_new_state_works(self):
-        self.session.apply(lambda s: s.with_accounts([AccountRecord(uuid4(), "Other", AccountType.SAVINGS)]))
+        self.session.apply(lambda s: s.with_(AccountRecord(uuid4(), "Other", AccountType.SAVINGS)))
         fresh = plan_of(self.session.state, self.account_id, [row(8, "-1.00", "NEW1")])
         self.session.apply(fresh.verdict())
         self.assertEqual(5, len(self.session.state.transactions))

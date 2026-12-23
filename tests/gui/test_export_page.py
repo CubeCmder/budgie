@@ -125,7 +125,7 @@ class TestThePanel(ExportCase):
 
     def test_one_category_choice_narrows_both_the_transactions_and_the_definitions(self):
         tim = next(t for t in self.projects.state.transactions.values() if "TIM" in t.description)
-        self.projects.apply(lambda s: s.with_categorizations({tim.id: Categorization(self.coffee.id)}), "File")
+        self.projects.apply(lambda s: s.with_(Categorization(self.coffee.id).for_transaction(tim.id)), "File")
         flush()
         self.panel.focus_categories({("sub", self.coffee.id)})
         self.page_._refresh_summary()
@@ -136,7 +136,7 @@ class TestThePanel(ExportCase):
 
     def test_an_account_with_no_transaction_is_listed_and_can_be_exported(self):
         idle = AccountRecord(uuid4(), "Idle", AccountType.SAVINGS, owner_id=self.person.id)
-        self.projects.apply(lambda s: s.with_accounts([idle]), "Add account")
+        self.projects.apply(lambda s: s.with_(idle), "Add account")
         flush()
         self.assertIn(idle.id, self.panel._owners.all_ids())
         self.panel._owners.apply({idle.id})
@@ -154,7 +154,7 @@ class TestThePanel(ExportCase):
 
     def test_the_goals_box_reaches_the_selection_and_the_summary(self):
         goal = GoalRecord(uuid4(), Decimal("500"), category_id=self.food.id, per=GoalUnit.MONTH)
-        self.projects.apply(lambda s: s.with_goals([goal]), "Set goal")
+        self.projects.apply(lambda s: s.with_(goal), "Set goal")
         flush()
         self.page_._refresh_summary()
         self.assertEqual(1, self.counts().goals)
@@ -189,7 +189,7 @@ class TestThePanel(ExportCase):
         self.panel._search.setText("payroll")
         self.panel._owners.apply(set())
         extra = AccountRecord(uuid4(), "Extra", AccountType.SAVINGS)
-        self.projects.apply(lambda s: s.with_accounts([extra]), "Add account")
+        self.projects.apply(lambda s: s.with_(extra), "Add account")
         flush()
         self.assertEqual("payroll", self.panel.state().search)
         self.assertEqual({extra.id}, self.panel._owners.checked_ids())        # a new account is ticked, the old one stays off
@@ -259,7 +259,7 @@ class TestWriting(ExportCase):
     def test_a_change_of_the_ledger_keeps_what_was_written(self):
         self.export_to(self.page_, self.sink)
         extra = AccountRecord(uuid4(), "Extra", AccountType.SAVINGS)
-        self.projects.apply(lambda s: s.with_accounts([extra]), "Add account")
+        self.projects.apply(lambda s: s.with_(extra), "Add account")
         flush()
         self.assertIsNotNone(self.page_._written)
 

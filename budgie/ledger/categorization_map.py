@@ -11,13 +11,13 @@ state while the store is untouched.
 """
 from __future__ import annotations
 
-from collections.abc import ItemsView, Iterator, Mapping, ValuesView
+from collections.abc import ItemsView, Iterable, Iterator, Mapping, ValuesView
 from typing import Any, Optional, overload
 from uuid import UUID
 
 from immutables import Map
 
-from budgie.ledger.ids import TransactionId
+from budgie.ledger.ids import CategorizationId, TransactionId
 from budgie.ledger.records.categorization import Categorization
 
 
@@ -95,6 +95,26 @@ class Categorizations(Mapping[TransactionId, Categorization]):
         for found in bucket:
             return self.records[found]
         return default
+
+    def ids_of(self, transaction_ids: Iterable[TransactionId]) -> tuple[CategorizationId, ...]:
+        """The ids of the categorizations of some transactions: what ``LedgerState.without`` takes to clear them.
+
+        A categorization has an id of its own (derived from its transaction, but not the transaction's id), and
+        ``without(transaction_id)`` would delete the *transaction*. This is the way from the one to the other.
+
+        Parameters
+        ----------
+        transaction_ids : Iterable[TransactionId]
+            The transactions to clear. One that has no categorization, or is not in the ledger, is skipped; one
+            named twice gives its categorization once.
+
+        Returns
+        -------
+        tuple[CategorizationId, ...]
+            One id for each of those transactions that has a categorization, in the order of the transactions.
+        """
+        found = dict.fromkeys(c.id for c in map(self.get, transaction_ids) if c is not None)
+        return tuple(found)
 
     def __contains__(self, key: object) -> bool:
         return key in self._by_transaction

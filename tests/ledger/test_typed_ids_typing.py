@@ -59,6 +59,17 @@ SOURCE = textwrap.dedent(
     state.with_categorizations({txn_id: Categorization(account_id)})                  # ERROR
     MembershipRecord(Id.new(GroupRecord), txn_id)
     MembershipRecord(Id.new(GroupRecord), account_id)                                 # ERROR
+    account = AccountRecord(account_id, "Main", AccountType.CASH)
+    state.with_(account, Categorization(Id.new(CategoryRecord)).for_transaction(txn_id))
+    state.with_(uuid4())                                                              # ERROR
+    state.with_(account.id)                                                           # ERROR
+    state.without(account_id, txn_id, *state.categorizations.ids_of([txn_id]))
+    state.without(uuid4())                                                            # ERROR
+    state.without(account)                                                            # ERROR
+    state.without(Id.new(int))                                                        # ERROR
+    state.edit(put=[account], delete=[account_id])
+    state.edit(delete=[uuid4()])                                                      # ERROR
+    state.edit(put=[account_id])                                                      # ERROR
     """
 )
 

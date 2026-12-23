@@ -51,23 +51,23 @@ class World(TestCase):
         self.trip = GroupRecord(uuid4(), "Trip")
         self.mine = AccountRecord(uuid4(), "Mine", AccountType.CHECKING)
         self.theirs = AccountRecord(uuid4(), "Theirs", AccountType.CHECKING)
-        self.state = (LedgerState().with_accounts([self.mine, self.theirs]).with_groups([self.trip])
-                      .with_categories([self.expense, self.income, self.savings, self.transfer, self.food, self.groceries,
-                                        self.coffee, self.fun, self.pay, self.tfsa, self.moves]))
+        self.state = (LedgerState().with_(self.mine, self.theirs).with_(self.trip)
+                      .with_(self.expense, self.income, self.savings, self.transfer, self.food, self.groceries,
+                                        self.coffee, self.fun, self.pay, self.tfsa, self.moves))
 
     def add(self, amount, month, day, target=None, account=None, group=None):
         """Add a transaction to the ledger; it is filed under ``target`` and in ``group`` when given."""
         txn = TransactionRecord(uuid4(), (account or self.mine).id, as_utc(datetime(2026, month, day)), dec(amount), "X")
-        self.state = self.state.with_transactions([txn])
+        self.state = self.state.with_(txn)
         if target is not None:
-            self.state = self.state.with_categorizations({txn.id: Categorization(target.id, CategorizationSource.MANUAL)})
+            self.state = self.state.with_(Categorization(target.id, CategorizationSource.MANUAL).for_transaction(txn.id))
         if group is not None:
-            self.state = self.state.with_memberships([MembershipRecord(group.id, txn.id)])
+            self.state = self.state.with_(MembershipRecord(group.id, txn.id))
         return txn
 
     def goal(self, category=None, amount="500", per=M, group=None):
         record = GoalRecord(uuid4(), dec(amount), category.id if category else None, group.id if group else None, per)
-        self.state = self.state.with_goals([record])
+        self.state = self.state.with_(record)
         return record
 
     def progress(self, goal, as_of=LATE, span=MARCH, mine_only=False):
@@ -243,7 +243,7 @@ class TestTheHierarchyAcrossUnits(World):
         near = self.goal(self.food, "300")
         child = self.goal(self.groceries, "900")
         self.assertEqual(allowance(self.state, child, MARCH).capped_by, top)
-        self.state = self.state.with_goals([GoalRecord(top.id, dec("10000"), top.category_id, None, Y)])
+        self.state = self.state.with_(GoalRecord(top.id, dec("10000"), top.category_id, None, Y))
         self.assertEqual(allowance(self.state, child, MARCH).capped_by, near)         # about 850 for March
 
     def test_a_goal_with_no_unit_takes_no_span(self):
@@ -458,7 +458,7 @@ class TestTheBudget(World):
     def test_a_goal_moves_up_once_the_goal_above_it_is_gone(self):
         food = self.goal(self.food, "500")
         groceries = self.goal(self.groceries, "100")
-        self.state = self.state.without_goals([food.id])
+        self.state = self.state.without(food.id)
         self.assertEqual([groceries], self.shape())
 
     def test_targets_transfers_and_groups_are_not_budgets(self):
@@ -567,8 +567,8 @@ class TestALongerGoal(World):
 
     def test_from_a_month_of_a_year_that_has_not_begun_nothing_is_counted(self):
         txn = TransactionRecord(uuid4(), self.mine.id, as_utc(datetime(2027, 2, 10)), dec(-70), "X")      # dated ahead
-        self.state = self.state.with_transactions([txn]).with_categorizations(
-            {txn.id: Categorization(self.food.id, CategorizationSource.MANUAL)})
+        self.state = self.state.with_(txn).with_(
+            Categorization(self.food.id, CategorizationSource.MANUAL).for_transaction(txn.id))
         p = self.only(Span.of(Period.MONTH, date(2027, 2, 1)), as_of=MID)
         self.assertEqual((p.viewed, p.elapsed, p.standing), (dec(0), dec(0), Standing.ON_TRACK))
 
@@ -583,7 +583,7 @@ class TestALongerGoal(World):
         self.assertEqual(Standing.ON_TRACK, self.only(year, as_of=date(2026, 6, 30)).standing)
 
     def test_a_quarterly_goal_still_has_a_pace(self):
-        self.state = self.state.without_goals([self.yearly.id])
+        self.state = self.state.without(self.yearly.id)
         self.add(-200, 2, 10, self.fun)
         self.goal(self.fun, "300", per=Q)
         q1 = Span.of(Period.QUARTER, date(2026, 1, 1))
@@ -591,7 +591,7 @@ class TestALongerGoal(World):
         self.assertEqual(Standing.AT_RISK, p.standing)
 
     def test_the_goals_above_are_scaled_to_the_same_period(self):
-        self.state = self.state.without_goals([self.yearly.id])
+        self.state = self.state.without(self.yearly.id)
         monthly = self.goal(self.food, "300", per=M)         # Food at 300 a month holds Coffee to 3600 over a year
         coffee = self.goal(self.coffee, "5000", per=Y)
         everything = build_entries(self.state)
@@ -605,7 +605,7 @@ class TestALongerGoal(World):
         self.assertEqual([], budget_tree(self.state, everything, everything, Span(date(2026, 3, 1), date(2026, 3, 12)), MID))
 
     def test_a_goal_of_the_same_unit_has_no_stop_before_the_end_of_the_span(self):
-        self.state = self.state.without_goals([self.yearly.id])
+        self.state = self.state.without(self.yearly.id)
         self.goal(self.food, "500")
         self.add(-30, 3, 20, self.food)                      # after the day that counts as today, in the span
         everything = build_entries(self.state)

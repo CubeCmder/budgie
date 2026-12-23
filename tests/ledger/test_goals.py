@@ -7,6 +7,7 @@ from budgie.ledger.diff import diff
 from budgie.ledger.goals import (
     goal_of, goals_on_category, goals_on_group, limiting_goals, remove_goal, set_category_goal, set_group_goal,
 )
+from budgie.ledger.ids import Id
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.goals import GoalRecord, GoalUnit
 from budgie.ledger.records.groups import GroupRecord
@@ -30,13 +31,13 @@ class GoalCase(TestCase):
         self.coffee = CategoryRecord(uuid4(), "Coffee", CategoryLevel.Three, self.food.id)
         self.fun = CategoryRecord(uuid4(), "Fun", CategoryLevel.Two, self.expense.id)
         self.trip = GroupRecord(uuid4(), "Trip")
-        self.state = (LedgerState().with_categories([self.expense, self.food, self.groceries, self.coffee, self.fun])
-                      .with_groups([self.trip]))
+        self.state = (LedgerState().with_(self.expense, self.food, self.groceries, self.coffee, self.fun)
+                      .with_(self.trip))
 
     def with_goal(self, category, amount, per=M):
         """The state with a goal on a category, and the goal."""
         goal = GoalRecord(uuid4(), dec(amount), category_id=category.id, per=per)
-        self.state = self.state.with_goals([goal])
+        self.state = self.state.with_(goal)
         return goal
 
 
@@ -69,59 +70,59 @@ class TestTheRecord(TestCase):
 class TestTheStore(GoalCase):
     def test_a_goal_needs_its_category(self):
         with self.assertRaises(ValueError):
-            self.state.with_goals([GoalRecord(uuid4(), dec("5"), category_id=uuid4(), per=M)])
+            self.state.with_(GoalRecord(uuid4(), dec("5"), category_id=uuid4(), per=M))
 
     def test_a_goal_needs_its_group(self):
         with self.assertRaises(ValueError):
-            self.state.with_goals([GoalRecord(uuid4(), dec("5"), group_id=uuid4())])
+            self.state.with_(GoalRecord(uuid4(), dec("5"), group_id=uuid4()))
 
     def test_a_goal_can_come_with_its_category_in_one_batch(self):
         extra = CategoryRecord(uuid4(), "Extra", CategoryLevel.Two, self.expense.id)
         goal = GoalRecord(uuid4(), dec("5"), category_id=extra.id, per=M)
-        state = self.state.with_categories([extra]).with_goals([goal])
+        state = self.state.with_(extra).with_(goal)
         self.assertEqual(goal, state.goals[goal.id])
 
     def test_writing_the_same_goal_again_changes_nothing(self):
         goal = self.with_goal(self.food, "500")
-        self.assertIs(self.state, self.state.with_goals([goal]))
+        self.assertIs(self.state, self.state.with_(goal))
 
     def test_a_goal_is_replaced_by_id(self):
         goal = self.with_goal(self.food, "500")
-        state = self.state.with_goals([GoalRecord(goal.id, dec("600"), category_id=self.food.id, per=M)])
+        state = self.state.with_(GoalRecord(goal.id, dec("600"), category_id=self.food.id, per=M))
         self.assertEqual(dec("600"), state.goals[goal.id].amount)
         self.assertEqual(1, len(state.goals))
 
     def test_deleting_a_category_deletes_its_goals(self):
         goal = self.with_goal(self.coffee, "50")
-        self.assertNotIn(goal.id, self.state.without_categories([self.coffee.id]).goals)
+        self.assertNotIn(goal.id, self.state.without(self.coffee.id).goals)
 
     def test_deleting_a_category_deletes_the_goals_of_its_subtree(self):
         under = self.with_goal(self.groceries, "300")
         above = self.with_goal(self.expense, "2000")
-        state = self.state.without_categories([self.food.id])
+        state = self.state.without(self.food.id)
         self.assertNotIn(under.id, state.goals)
         self.assertIn(above.id, state.goals)
 
     def test_deleting_a_group_deletes_its_goals(self):
         goal = GoalRecord(uuid4(), dec("9000"), group_id=self.trip.id)
-        state = self.state.with_goals([goal]).without_groups([self.trip.id])
+        state = self.state.with_(goal).without(self.trip.id)
         self.assertNotIn(goal.id, state.goals)
 
     def test_other_goals_stay(self):
         keep = self.with_goal(self.fun, "100")
         self.with_goal(self.coffee, "50")
-        self.assertIn(keep.id, self.state.without_categories([self.coffee.id]).goals)
+        self.assertIn(keep.id, self.state.without(self.coffee.id).goals)
 
     def test_without_goals_deletes_only_goals(self):
         goal = self.with_goal(self.food, "500")
-        state = self.state.without_goals([goal.id, uuid4()])
+        state = self.state.without(goal.id, Id.new(GoalRecord))
         self.assertEqual({}, dict(state.goals))
         self.assertEqual(set(self.state.categories), set(state.categories))
-        self.assertIs(state, state.without_goals([goal.id]))
+        self.assertIs(state, state.without(goal.id))
 
     def test_an_undo_of_a_category_delete_brings_the_goals_back(self):
         goal = self.with_goal(self.coffee, "50")
-        deleted = self.state.without_categories([self.coffee.id])
+        deleted = self.state.without(self.coffee.id)
         self.assertEqual(set(self.state.goals), set(diff(deleted, self.state).goals.added))
         self.assertEqual(goal, diff(deleted, self.state).goals.added[goal.id])
 
@@ -129,7 +130,7 @@ class TestTheStore(GoalCase):
         a = self.with_goal(self.food, "500")
         b = self.with_goal(self.food, "6000", Y)
         c = GoalRecord(uuid4(), dec("9000"), group_id=self.trip.id)
-        self.state = self.state.with_goals([c])
+        self.state = self.state.with_(c)
         self.assertEqual({a.id, b.id}, set(self.state.index.goals_for_category(self.food.id)))
         self.assertEqual({c.id}, set(self.state.index.goals_for_group(self.trip.id)))
         self.assertEqual(set(), set(self.state.index.goals_for_category(self.fun.id)))
@@ -137,11 +138,11 @@ class TestTheStore(GoalCase):
     def test_the_index_follows_a_goal_that_moves_and_stays_whole(self):
         goal = self.with_goal(self.food, "500")
         self.state.index                                          # build it, so the next edits carry it forward
-        moved = self.state.with_goals([GoalRecord(goal.id, dec("500"), category_id=self.fun.id, per=M)])
+        moved = self.state.with_(GoalRecord(goal.id, dec("500"), category_id=self.fun.id, per=M))
         self.assertEqual(set(), set(moved.index.goals_for_category(self.food.id)))
         self.assertEqual({goal.id}, set(moved.index.goals_for_category(self.fun.id)))
         moved.verify_index()
-        moved.without_categories([self.fun.id]).verify_index()
+        moved.without(self.fun.id).verify_index()
 
     def test_the_diff_and_the_history_name_goals(self):
         goal = self.with_goal(self.food, "500")
@@ -230,7 +231,7 @@ class TestChanges(GoalCase):
         self.assertEqual({}, dict(remove_goal(goal.id)(self.state).goals))
 
     def test_removing_what_is_not_there_changes_nothing(self):
-        self.assertIs(self.state, remove_goal(uuid4())(self.state))
+        self.assertIs(self.state, remove_goal(Id.new(GoalRecord))(self.state))
 
 
 class TestTheGoalsThatLimit(GoalCase):
@@ -274,7 +275,7 @@ class TestTheGoalsThatLimit(GoalCase):
 
     def test_a_group_goal_has_nothing_above_it(self):
         goal = GoalRecord(uuid4(), dec("9000"), group_id=self.trip.id)
-        self.state = self.state.with_goals([goal])
+        self.state = self.state.with_(goal)
         self.assertEqual((), limiting_goals(self.state, goal))
 
     def test_two_goals_on_a_category_use_the_first_by_unit_and_then_id(self):
@@ -284,7 +285,7 @@ class TestTheGoalsThatLimit(GoalCase):
         b = GoalRecord(high, dec("300"), category_id=self.food.id, per=M)
         weekly = GoalRecord(uuid4(), dec("50"), category_id=self.food.id, per=W)
         child = GoalRecord(uuid4(), dec("900"), category_id=self.groceries.id, per=M)
-        state = self.state.with_goals([b, a, child])
+        state = self.state.with_(b, a, child)
         self.assertEqual(a, goal_of(state, self.food.id))
         self.assertEqual((a,), limiting_goals(state, child))
-        self.assertEqual(weekly, goal_of(state.with_goals([weekly]), self.food.id))
+        self.assertEqual(weekly, goal_of(state.with_(weekly), self.food.id))

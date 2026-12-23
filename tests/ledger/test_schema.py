@@ -97,12 +97,12 @@ class TestDerivedIds(TestCase):
 
     def test_a_categorization_id_is_derived_from_its_transaction(self):
         account = AccountRecord(uuid4(), "A", AccountType.CASH)
-        state = LedgerState().with_accounts([account])
+        state = LedgerState().with_(account)
         txn = TransactionRecord(uuid4(), account.id, datetime(2026, 1, 1, tzinfo=timezone.utc), Decimal("-1"), "X")
         root = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-        state = state.with_transactions([txn]).with_categories([root])
-        first = state.with_categorizations({txn.id: Categorization(root.id)})
-        second = state.with_categorizations({txn.id: Categorization(root.id, confidence=50.0)})
+        state = state.with_(txn).with_(root)
+        first = state.with_(Categorization(root.id).for_transaction(txn.id))
+        second = state.with_(Categorization(root.id, confidence=50.0).for_transaction(txn.id))
         # The id is a function of the transaction alone: the content of the categorization does not enter it.
         self.assertEqual(BUDGIE.derive_id(first.categorizations[txn.id]), BUDGIE.derive_id(second.categorizations[txn.id]))
         self.assertEqual(first.graph.index.lookup(type(first.categorizations[txn.id]), "transaction_id", txn.id),
@@ -118,28 +118,28 @@ class TestFixedKinds(TestCase):
 
     def test_a_root_must_be_one_of_the_four_kinds(self):
         with self.assertRaisesRegex(ValueError, "level-One category is one of"):
-            LedgerState().with_categories([self.root("Hobbies")])
+            LedgerState().with_(self.root("Hobbies"))
 
     def test_fewer_than_four_roots_is_fine(self):
-        state = LedgerState().with_categories([self.root("Expense"), self.root("Income")])
+        state = LedgerState().with_(self.root("Expense"), self.root("Income"))
         self.assertEqual(2, len(state.categories))
 
     def test_no_two_roots_share_a_kind(self):
-        state = LedgerState().with_categories([self.root("Expense")])
+        state = LedgerState().with_(self.root("Expense"))
         with self.assertRaises(ValueError):
-            state.with_categories([self.root("Expense")])
+            state.with_(self.root("Expense"))
         with self.assertRaises(ValueError):
-            LedgerState().with_categories([self.root("Income"), self.root("Income")])
+            LedgerState().with_(self.root("Income"), self.root("Income"))
 
     def test_a_root_cannot_be_renamed_to_a_name_that_is_not_a_kind(self):
         root = self.root("Expense")
-        state = LedgerState().with_categories([root])
+        state = LedgerState().with_(root)
         with self.assertRaises(ValueError):
-            state.with_categories([dataclasses.replace(root, name="Spending")])
+            state.with_(dataclasses.replace(root, name="Spending"))
 
     def test_a_deeper_category_may_have_any_name(self):
         root = self.root("Expense")
-        state = LedgerState().with_categories([root, CategoryRecord(uuid4(), "Hobbies", CategoryLevel.Two, root.id)])
+        state = LedgerState().with_(root, CategoryRecord(uuid4(), "Hobbies", CategoryLevel.Two, root.id))
         self.assertEqual(2, len(state.categories))
 
     def test_the_kind_is_matched_without_case_or_surrounding_spaces(self):
@@ -176,23 +176,23 @@ class TestDetachedRules(TestCase):
         self.root = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
         self.food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, self.root.id)
         self.rule = rule(RegexSpec("x"), self.food.id)
-        self.state = LedgerState().with_categories([self.root, self.food]).with_rules([self.rule])
+        self.state = LedgerState().with_(self.root, self.food).with_(self.rule)
 
     def test_deleting_the_category_detaches_the_rule_and_keeps_the_rest_of_it(self):
-        after = self.state.without_categories([self.food.id])
+        after = self.state.without(self.food.id)
         kept = after.rules[self.rule.id]
         self.assertIsNone(kept.category_id)
         self.assertEqual(dataclasses.replace(self.rule, category_id=None), kept)
 
     def test_a_rule_naming_no_category_at_all_is_allowed(self):
         loose = rule(RegexSpec("y"), None)
-        self.assertIn(loose.id, self.state.with_rules([loose]).rules)
+        self.assertIn(loose.id, self.state.with_(loose).rules)
 
     def test_a_rule_naming_a_category_that_does_not_exist_is_refused(self):
         with self.assertRaisesRegex(ValueError, "^Rules reference unknown categories: "):
-            self.state.with_rules([rule(RegexSpec("z"), uuid4())])
+            self.state.with_(rule(RegexSpec("z"), uuid4()))
 
     def test_the_index_forgets_the_old_category(self):
-        after = self.state.without_categories([self.food.id])
+        after = self.state.without(self.food.id)
         self.assertEqual(set(), set(after.index.rules_for_category(self.food.id)))
         after.verify_index()

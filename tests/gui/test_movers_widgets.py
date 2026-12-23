@@ -164,9 +164,9 @@ class TestTheOptions(GuiCase):
         account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
         txns = [TransactionRecord(uuid4(), account.id, as_utc(datetime(2026, 3, 1 + i)), Decimal(-10 * (i + 1)), "X")
                 for i in range(len(cats))]
-        state = (LedgerState().with_categories([expense, *cats]).with_accounts([account]).with_transactions(txns)
-                 .with_categorizations({t.id: Categorization(c.id, CategorizationSource.MANUAL)
-                                        for t, c in zip(txns, cats)}))
+        state = (LedgerState().with_(*[expense, *cats]).with_(account).with_(*txns)
+                 .with_(*[Categorization(c.id, CategorizationSource.MANUAL).for_transaction(t.id)
+                                        for t, c in zip(txns, cats)]))
         entries = build_entries(state)
         ctx = CardContext(entries, CategoryView(state), entries, MARCH, (date(2026, 2, 1), date(2026, 3, 25)), AFTER)
         self.card.refresh(ctx)
@@ -247,7 +247,7 @@ class TestOnThePage(GuiCase):
         self.seed()
         extra = [TransactionRecord(uuid4(), self.account.id, as_utc(datetime(2026, m, 10)), Decimal(amount), "X")
                  for m, amount in ((2, "100"), (3, "300"), (2, "-50"), (3, "-120"))]
-        self.projects.apply(lambda s: s.with_transactions(extra), "Add data")
+        self.projects.apply(lambda s: s.with_(*extra), "Add data")
         self.dash = self.page("Dashboard")
         self.card = next(c for c in self.dash._cards if isinstance(c, MoversCard))
 

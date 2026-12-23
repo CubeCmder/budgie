@@ -101,6 +101,6 @@ class AccountNode(Node[AccountId, AccountRecord]):
         account_id, new_id = self._id, Id.new(TransactionRecord)
         txn = TransactionRecord(new_id, account_id, date, amount, description, merchant, notes, transfer_id)
         return CreateChange(
-            lambda state: state.with_transactions([txn]),
+            lambda state: state.with_(txn),
             f"Add transaction {description!r}", (new_id,),
         )

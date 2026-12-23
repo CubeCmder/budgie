@@ -15,10 +15,11 @@ object, so "was this store touched?" is an identity test.
 from __future__ import annotations
 
 import dataclasses
+import weakref
 from collections.abc import Iterable, Mapping
 from enum import Enum
 from itertools import repeat
-from typing import Any, cast
+from typing import Any, Final, cast
 from uuid import UUID
 
 from immutables import Map
@@ -54,13 +55,21 @@ class Graph:
         The index of those records.
     """
 
-    __slots__ = ("schema", "_maps", "_index", "_plans", "__weakref__")
+    __slots__ = ("schema", "_maps", "_index", "_plans", "_made", "__weakref__")
+
+    #: The longest run of commits ``changes_since`` composes. Composing costs the sum of the sizes of the deltas, the
+    #: structural ``diff`` one pass over each store that differs, whatever lies between. The bound keeps a walk that
+    #: finds nothing (a graph that is no ancestor) short; it is well above the 200 steps a session keeps for undo.
+    MAX_CHAIN: Final = 512
 
     def __init__(self, schema: Schema, maps: Mapping[type, Map[UUID, Node]], index: Index) -> None:
         self.schema = schema
         self._maps: dict[type, Map[UUID, Node]] = dict(maps)
         self._index = index
         self._plans: Plans = plans_of(schema)
+        # How this graph was made: a weak reference to the graph a commit started from, and that commit's delta.
+        # ``None`` for an empty or loaded graph. Weak, so a graph never keeps an older version alive.
+        self._made: tuple[weakref.ReferenceType[Graph], Delta] | None = None
 
     @classmethod
     def empty(cls, schema: Schema) -> Graph:
@@ -393,6 +402,71 @@ class Graph:
                 tx.delete(*each)
         return tx.commit()
 
+    def changes_since(self, base: Graph) -> Delta:
+        """What separates ``base`` from this graph, found from what the commits recorded when it can be.
+
+        The answer always equals ``diff(base, self)``; only the cost differs. In the order tried: the same graph
+        gives an empty delta; when ``base`` is an ancestor (a graph this one was made from, through commits whose
+        graphs are all still alive, at most ``MAX_CHAIN`` back) the recorded deltas are composed with
+        ``Delta.then``; when this graph is an ancestor of ``base`` (an undo) the inverse of that composition;
+        otherwise the structural ``diff``.
+
+        Parameters
+        ----------
+        base : Graph
+            The graph to compare with, of the same schema.
+
+        Returns
+        -------
+        Delta
+            The changes that turn ``base`` into this graph, in the shape of ``diff``.
+
+        Raises
+        ------
+        ValueError
+            When the graphs are bound to different schemas (as ``diff`` does).
+        """
+        from budgie.graph.diff import diff  # local import: diff imports this module
+        if base is self:
+            return Delta()
+        if base.schema is not self.schema:
+            return diff(base, self)
+        forward = self._since(base)
+        if forward is not None:
+            return forward
+        backward = base._since(self)
+        if backward is not None:
+            return backward.inverted()
+        return diff(base, self)
+
+    def _since(self, base: Graph) -> Delta | None:
+        """The composed deltas from ``base`` to this graph, or ``None`` when ``base`` is not a reachable ancestor.
+
+        Parameters
+        ----------
+        base : Graph
+            The candidate ancestor.
+
+        Returns
+        -------
+        Delta | None
+            ``None`` when the walk ends (a loaded graph, a collected graph, or ``MAX_CHAIN`` steps) before ``base``.
+        """
+        deltas: list[Delta] = []
+        here = self
+        while here is not base:
+            if here._made is None or len(deltas) >= self.MAX_CHAIN:
+                return None
+            parent, delta = here._made
+            older = parent()
+            if older is None:
+                return None
+            deltas.append(delta)
+            here = older
+        if len(deltas) == 1:
+            return deltas[0]  # the very delta the commit recorded: nothing to compose, nothing to copy
+        return Delta.compose(reversed(deltas))
+
     def _with_maps(self, replaced: Mapping[type, Map[UUID, Node]]) -> Graph:
         """A copy that holds other maps for some types (same index); used to restore untouched types."""
         maps = dict(self._maps)
@@ -595,6 +669,8 @@ class Tx:
                         found.append(violation)
         if found:
             raise CommitRejected(_ordered(found))
+        if graph is not self._base:
+            graph._made = (weakref.ref(self._base), delta)
         return graph, delta
 
 

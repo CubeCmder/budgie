@@ -293,8 +293,8 @@ class Ledger:
         self.small = CategoryRecord(uuid4(), "Top-up", CategoryLevel.Two, self.root.id)
         self.food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, self.root.id)
         self.account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
-        self.state = (LedgerState().with_categories([self.root, self.big, self.small, self.food])
-                      .with_accounts([self.account]))
+        self.state = (LedgerState().with_(self.root, self.big, self.small, self.food)
+                      .with_(self.account))
         self.day = 0
 
     def buy(self, description: str, value: str, on: "date | None" = None) -> TransactionRecord:
@@ -302,12 +302,12 @@ class Ledger:
         moment = (datetime(on.year, on.month, on.day, tzinfo=timezone.utc) if on
                   else datetime(2025, 1, 1, tzinfo=timezone.utc) + timedelta(days=self.day))
         record = TransactionRecord(uuid4(), self.account.id, moment, Decimal(value), description)
-        self.state = self.state.with_transactions([record])
+        self.state = self.state.with_(record)
         return record
 
     def rule(self, category: CategoryRecord, spec: RuleSpec, constraints=(), **kw) -> RuleRecord:
         record = RuleRecord(uuid4(), category.id, spec, constraints=tuple(constraints), **kw)
-        self.state = self.state.with_rules([record])
+        self.state = self.state.with_(record)
         return record
 
     def decision(self, transaction: TransactionRecord):
@@ -394,7 +394,7 @@ class TestInTheEngine(TestCase):
         limited = ledger.rule(ledger.big, RegexSpec("iga"), (amount("1"),), enabled=False)
         bought = ledger.buy("IGA", "-5")
         self.assertIsNone(ledger.category_of(bought))
-        ledger.state = ledger.state.with_rules([replace(limited, enabled=True)])
+        ledger.state = ledger.state.with_(replace(limited, enabled=True))
         self.assertEqual(ledger.big, ledger.category_of(bought))
 
 
@@ -438,7 +438,7 @@ class TestExportRoundTrip(TestCase):
         state = import_items(LedgerState(), [item(("Expense",), "", (), ("PLAIN",))])
         target = next(c.id for c in state.categories.values() if c.name == "Expense")
         limited = RuleBody(RegexSpec("big"), constraints=(amount("100"),)).to_record(uuid4(), target)
-        Export(CategorySubject(), self.format).run(state.with_rules([limited]), self.sink)
+        Export(CategorySubject(), self.format).run(state.with_(limited), self.sink)
         empty = LedgerState()
         again = Import(CategorySubject(), self.format).prepare(empty, self.sink).verdict()(empty)
         self.assertCountEqual([r.body for r in state.rules.values()] + [limited.body], [r.body for r in again.rules.values()])
@@ -478,7 +478,7 @@ class TestSyncKeepsLimitedRulesApart(SyncCase):
 
     def add_limited(self, spec):
         limited = RuleBody(spec, constraints=(amount("100"),)).to_record(uuid4(), self.groceries_id())
-        self.state = self.state.with_rules([limited])
+        self.state = self.state.with_(limited)
         return limited
 
     def test_a_limited_rule_and_the_same_text_without_limits_are_two_rules(self):
