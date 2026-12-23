@@ -301,7 +301,7 @@ class TestPagesShareTheFilter(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.projects = self.app.projects
-        self.projects._settings = QSettings(str(Path(self.folder.name) / "settings.ini"), QSettings.IniFormat)
+        self.projects.machine.store = QSettings(str(Path(self.folder.name) / "settings.ini"), QSettings.IniFormat)
         self.addCleanup(self.projects.close_project)
         assert self.projects.new_project(Path(self.folder.name) / "p.budgie"), self.projects.last_error
         self.dashboard, self.transactions = DashboardPage(), TransactionsPage()

@@ -1,7 +1,8 @@
 """
 budgie/gui/dialogs/group_dialogs.py
 
-The small forms for groups: make one or edit one, and the colours new groups take in turn.
+The small form for groups: make one or edit one. A view of ``GroupForm``: it shows what the form holds, hands back what was
+typed, and stays open when the form refuses it.
 """
 from __future__ import annotations
 
@@ -12,7 +13,6 @@ from PyQt5.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLineEdit,
-    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
@@ -20,8 +20,9 @@ from PyQt5.QtWidgets import (
 )
 
 from budgie.gui.app import BudgieApp
+from budgie.gui.binding import acting
 from budgie.gui.widgets.dialog_buttons import make_default
-from budgie.ledger.records.groups import GroupRecord
+from budgie.viewmodels.groups import GroupForm
 
 
 def group_colors() -> list[str]:
@@ -30,56 +31,38 @@ def group_colors() -> list[str]:
     return [p.savings, p.accent, p.income, p.expense, p.amber, p.transfer]
 
 
-def next_group_color(existing: int) -> str:
-    """The colour for a group when ``existing`` groups already exist (they rotate)."""
-    colors = group_colors()
-    return colors[existing % len(colors)]
-
-
-def name_taken(name: str, groups: list[GroupRecord], keep: Optional[GroupRecord] = None) -> bool:
-    """Whether another group already has this name (ignoring case).
-
-    Parameters
-    ----------
-    name : str
-        The wanted name.
-    groups : list[GroupRecord]
-        The groups that exist.
-    keep : GroupRecord, optional
-        A group that does not count (the one being renamed).
-    """
-    return any(g.name.lower() == name.lower() for g in groups if keep is None or g.id != keep.id)
-
-
 class GroupDialog(QDialog):
     """Name and note of a group.
 
     Parameters
     ----------
-    group : GroupRecord, optional
-        The group to edit; a blank form for a new one.
+    form : GroupForm
+        What makes or edits the group. The dialog closes when the form says it was done; a refusal is shown and the dialog
+        stays, with what was typed.
     parent : QWidget, optional
         The window it belongs to.
     """
 
-    def __init__(self, group: Optional[GroupRecord] = None, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, form: GroupForm, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Edit Group" if group is not None else "New Group")
+        self._vm = form
+        state = form.state
+        self.setWindowTitle("New Group" if state.is_new else "Edit Group")
         self.setModal(True)
         self.setMinimumWidth(360)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 12)
         layout.setSpacing(10)
-        form = QFormLayout()
-        self._name = QLineEdit(group.name if group is not None else "")
+        fields = QFormLayout()
+        self._name = QLineEdit(state.name)
         self._name.setPlaceholderText("Condo, Trip to Japan…")
-        form.addRow("Name", self._name)
-        self._note = QPlainTextEdit(group.note if group is not None else "")
+        fields.addRow("Name", self._name)
+        self._note = QPlainTextEdit(state.note)
         self._note.setFixedHeight(64)
         self._note.setPlaceholderText("What this group is for (optional)")
-        form.addRow("Note", self._note)
-        layout.addLayout(form)
+        fields.addRow("Note", self._note)
+        layout.addLayout(fields)
 
         footer = QHBoxLayout()
         footer.addStretch()
@@ -95,11 +78,9 @@ class GroupDialog(QDialog):
         self._name.setFocus()
 
     def accept(self) -> None:
-        if not self._name.text().strip():
-            QMessageBox.warning(self, "Invalid name", "Name cannot be empty.")
-            return
-        super().accept()
-
-    def values(self) -> tuple[str, str]:
-        """``(name, note)`` as typed (both trimmed)."""
-        return self._name.text().strip(), self._note.toPlainText().strip()
+        """Hand what was typed to the form; close when it was done, else show why and stay."""
+        done = False
+        with acting(self, self._vm):
+            done = self._vm.submit(self._name.text(), self._note.toPlainText())
+        if done:
+            super().accept()

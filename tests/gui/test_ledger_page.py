@@ -9,6 +9,7 @@ import pytest
 from budgie.ledger.records.categorization import Categorization
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.utils.timeutil import as_utc
+from budgie.viewmodels.keys import key_of
 
 from tests.gui.test_gui_smoke import HAVE_QT, GuiCase, flush
 
@@ -102,7 +103,7 @@ class TestAnalyzeAGroup(GuiCase):
         self.ledger.show_view("transactions")
         self.ledger.transactions._panel._search.setText("zzz")           # a filter that would hide everything
         groups = self.page("Groups")
-        groups._choose(self.condo.id)
+        groups._choose(key_of(self.condo.id))
         groups._analyze()
         self.assertEqual("overview", self.ledger.current_view())
         self.assertEqual(self.window.stack.currentIndex(), self.window._page_index["Ledger"])
@@ -111,7 +112,7 @@ class TestAnalyzeAGroup(GuiCase):
         self.assertEqual({t.id for t in self.members}, {e.id for e in self.ledger.dashboard._visible})
 
     def test_the_transactions_tab_has_the_same_set(self):
-        self.page("Groups")._choose(self.other.id)
+        self.page("Groups")._choose(key_of(self.other.id))
         self.page("Groups")._analyze()
         self.ledger.show_view("transactions")
         self.assertEqual(["PAYROLL DEPOSIT"], [e.txn.description for e in self.ledger.transactions._visible])

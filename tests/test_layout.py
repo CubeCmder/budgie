@@ -19,7 +19,12 @@ ALLOWED = {
     "reports": {"utils", "ledger", "analysis", "interchange"},
     # the application layer: the use cases over the whole domain, with no screen
     "app": {"utils", "ledger", "analysis", "matching", "session", "project", "readers", "interchange", "reports"},
-    "gui": {"utils", "ledger", "analysis", "matching", "session", "project", "readers", "interchange", "reports"},
+    # the viewmodels: what a screen shows and does, in plain Python, on top of the application layer
+    "viewmodels": {"utils", "ledger", "analysis", "matching", "session", "project", "readers", "interchange", "reports",
+                   "app"},
+    # the views: Qt and the viewmodels. The rest is what a page that has not moved yet still imports (NOT_YET_MOVED).
+    "gui": {"utils", "ledger", "analysis", "matching", "session", "project", "readers", "interchange", "reports", "app",
+            "viewmodels"},
 }
 
 
@@ -78,6 +83,88 @@ class TestTheApplicationLayerHasNoScreen(TestCase):
         for path in (PACKAGE / "app").rglob("*.py"):
             with self.subTest(file=path.name):
                 self.assertFalse([m for m in imports_of(path) if m.startswith(("PyQt5", "PyQt6", "PySide", "budgie.gui"))])
+
+
+class TestViewsKnowNothingOfTheDomain(TestCase):
+    """A view imports Qt and the viewmodels. The files below have not been moved yet; the list shrinks, never grows."""
+
+    #: The packages a view may not import (``utils`` holds no domain, and the kernel is checked elsewhere).
+    DOMAIN = frozenset(ALLOWED["viewmodels"]) - {"utils"}
+
+    #: Files of ``gui/`` that still import the domain or the application layer (``budgie/gui``-relative, sorted).
+    NOT_YET_MOVED = (
+        "app.py", "dialogs/categorize_preview.py", "dialogs/category_dialogs.py", "dialogs/category_picker.py",
+        "dialogs/import_wizard.py", "dialogs/rule_editor.py", "dialogs/transaction_editor.py",
+        "logic/account_filter.py", "logic/budget_card.py", "logic/category_filter.py", "logic/category_ops.py",
+        "logic/dashboard_data.py", "logic/drill.py", "logic/export_form.py", "logic/filter_state.py",
+        "logic/goal_form.py", "logic/group_filter.py", "logic/history_rows.py", "logic/import_flow.py",
+        "logic/movers_card.py", "logic/period_choice.py", "logic/presentation.py", "logic/set_summary.py",
+        "logic/stat_changes.py", "logic/stream_card.py", "pages/accounts_page.py", "pages/audit_page.py",
+        "pages/categories_page.py", "pages/dashboard_page.py", "pages/export_page.py", "pages/transactions_page.py",
+        "project_manager.py", "widgets/account_filter.py", "widgets/budget_list.py", "widgets/category_colors.py",
+        "widgets/category_detail.py", "widgets/category_pie.py", "widgets/category_rows.py",
+        "widgets/dashboard_charts.py", "widgets/edits.py", "widgets/filter_panel.py", "widgets/goal_editor.py",
+        "widgets/group_filter.py", "widgets/overview_card.py", "widgets/overview_cards.py", "widgets/set_line.py",
+        "widgets/transaction_card.py", "widgets/transaction_table.py",
+    )
+
+    def found(self) -> list[str]:
+        """The files of ``gui/`` that import a package of the domain or of the application layer."""
+        files = []
+        for path in sorted((PACKAGE / "gui").rglob("*.py")):
+            owners = {m.split(".")[1] for m in imports_of(path) if m.startswith("budgie.")}
+            if owners & self.DOMAIN:
+                files.append(path.relative_to(PACKAGE / "gui").as_posix())
+        return files
+
+    def test_the_files_not_yet_moved_are_exactly_these(self):
+        self.assertEqual(list(self.NOT_YET_MOVED), self.found())
+
+    #: The views that have been moved, with the adapter they use.
+    MOVED = ("binding.py", "pages/groups_page.py", "dialogs/group_dialogs.py", "dialogs/group_pick.py")
+
+    def test_a_moved_page_and_its_adapter_import_no_domain(self):
+        for name in self.MOVED:
+            with self.subTest(file=name):
+                self.assertNotIn(name, self.found())
+
+    def test_a_view_calls_its_viewmodel_only_inside_acting(self):
+        """``acting`` shows the notice of a refusal and keeps a bug from ending the process: a call outside it loses both."""
+        for name in self.MOVED:
+            with self.subTest(file=name):
+                self.assertEqual([], unguarded_intents((PACKAGE / "gui" / name).read_text(encoding="utf-8")))
+
+    def test_the_detector_of_unguarded_calls_sees_them(self):
+        self.assertEqual([1], unguarded_intents("self._vm.delete()"))
+        self.assertEqual([2], unguarded_intents("with other(self):\n    self._vm.delete()"))
+        self.assertEqual([], unguarded_intents("with acting(self, self._vm):\n    x = self._vm.form()\n    if x: self._vm.go()"))
+        self.assertEqual([], unguarded_intents("state = self._vm.state"))
+
+    def test_viewmodels_import_no_qt_and_nothing_of_the_gui(self):
+        for path in (PACKAGE / "viewmodels").rglob("*.py"):
+            with self.subTest(file=path.name):
+                self.assertFalse([m for m in imports_of(path) if m.startswith(("PyQt5", "PyQt6", "PySide", "budgie.gui"))])
+
+
+def unguarded_intents(source: str) -> list[int]:
+    """The lines of a view that call a method of its viewmodel (``self._vm``) outside a ``with acting(...)``."""
+    def is_acting(item: ast.withitem) -> bool:
+        call = item.context_expr
+        return isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "acting"
+
+    def visit(node: ast.AST, guarded: bool) -> None:
+        if isinstance(node, ast.With):
+            guarded = guarded or any(is_acting(item) for item in node.items)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            owner = node.func.value
+            if isinstance(owner, ast.Attribute) and owner.attr == "_vm" and not guarded:
+                found.append(node.lineno)
+        for child in ast.iter_child_nodes(node):
+            visit(child, guarded)
+
+    found: list[int] = []
+    visit(ast.parse(source), False)
+    return found
 
 
 def kernel_imports(source: str) -> list[str]:

@@ -223,7 +223,6 @@ class TestTheOldSpellingsForThePages(Ledger):
             (s.with_transactions([extra]), s.with_(extra)),
             (s.with_categories([cat]), s.with_(cat)),
             (s.with_rules([rule]), s.with_(rule)),
-            (s.with_groups([group]), s.with_(group)),
             (s.with_categorizations({self.t2.id: Categorization(self.food.id)}),
              s.with_(Categorization(self.food.id).for_transaction(self.t2.id))),
         ):
@@ -237,7 +236,6 @@ class TestTheOldSpellingsForThePages(Ledger):
             (s.without_transactions([self.t1.id]), s.without(self.t1.id)),
             (s.without_categories([self.food.id]), s.without(self.food.id)),
             (s.without_rules([self.rule.id]), s.without(self.rule.id)),
-            (s.without_groups([self.group.id]), s.without(self.group.id)),
             (s.without_categorizations([self.t1.id]), s.without(*s.categorizations.ids_of([self.t1.id]))),
         ):
             self.check(old, new)
@@ -247,9 +245,9 @@ class TestTheOldSpellingsForThePages(Ledger):
         self.assertNotIn(self.t1.id, self.state.without_transactions([self.t1.id]).transactions)
 
     def test_a_delegate_still_takes_the_plain_ids_a_page_may_hold(self):
-        self.assertIs(self.state, self.state.without_groups([uuid4()]))
-        self.assertNotIn(self.group.id, self.state.without_groups([UUID(int=self.group.id.int)]).groups)
-        self.assertNotIn(self.group.id, self.state.without_groups([self.group.id]).groups)
+        self.assertIs(self.state, self.state.without_rules([uuid4()]))
+        self.assertNotIn(self.rule.id, self.state.without_rules([UUID(int=self.rule.id.int)]).rules)
+        self.assertNotIn(self.rule.id, self.state.without_rules([self.rule.id]).rules)
 
 
 class TestChangesThatWereSeveralCommits(Ledger):

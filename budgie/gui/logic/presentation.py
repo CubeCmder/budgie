@@ -1,31 +1,16 @@
 """
 budgie/gui/logic/presentation.py
 
-How the pages word what ``budgie.analysis`` knows about a transaction: the pill text and the source badge.
+How the pages word what ``budgie.analysis`` knows about a transaction: the source badge (the pill text moved to
+``budgie.viewmodels.presentation``).
 No Qt in it, so the wording can be tested.
 """
 from __future__ import annotations
 
 from budgie.analysis.entries import Entry
+from budgie.viewmodels.presentation import pill_text      # moved: the viewmodels word an entry now; kept for the pages
 
-
-def pill_text(entry: Entry) -> str:
-    """The text of the card's category pill: the path without the type (the bubble carries it).
-
-    Parameters
-    ----------
-    entry : Entry
-        The transaction.
-
-    Returns
-    -------
-    str
-        ``"Food › Groceries"``, ``"Food"``, ``"Expense"`` for a type, or ``"Uncategorized"``.
-    """
-    if entry.target is None:
-        return "Uncategorized"
-    parts = entry.path[1:] if len(entry.path) > 1 else entry.path
-    return " › ".join(parts)
+__all__ = ["pill_text", "source_badge"]
 
 
 def source_badge(entry: Entry) -> tuple[str, str]:

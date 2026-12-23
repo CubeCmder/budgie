@@ -34,6 +34,10 @@ COMMAND_TEMPLATES = frozenset({
     "Remove {} duplicate line(s) from {}", "Remove {} repeated line(s) from {}",
 })
 
+#: The labels of the pages that have moved onto a viewmodel: no page words them any more, the command is the only place
+#: (a viewmodel runs ``commands.edit_group(...)`` and never writes a label). The list grows as pages move.
+WORDED_BY_COMMANDS_ONLY = frozenset({"New group {}", "New group {} with {} transaction(s)", "Edit group {}", "Delete group {}"})
+
 
 def template(node: ast.JoinedStr) -> str:
     """An f-string with each placeholder replaced by ``{}``."""
@@ -71,7 +75,10 @@ class TestLabelsAreThePagesWords(TestCase):
         self.assertEqual(set(), pages - COMMAND_TEMPLATES)
 
     def test_every_command_label_is_written_by_a_page(self):
-        self.assertEqual(set(), COMMAND_TEMPLATES - page_templates())
+        self.assertEqual(set(), COMMAND_TEMPLATES - WORDED_BY_COMMANDS_ONLY - page_templates())
+
+    def test_a_label_that_moved_is_written_by_no_page(self):
+        self.assertEqual(set(), WORDED_BY_COMMANDS_ONLY & page_templates())
 
     def test_the_money_and_unit_words_of_the_goal_labels_are_the_editors(self):
         for amount in (Decimal(500), Decimal("12.50"), Decimal("1200"), Decimal("0.05"), Decimal("1234567.89")):

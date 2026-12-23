@@ -7,6 +7,8 @@ Run from the project root:
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar, cast
@@ -38,6 +40,7 @@ from budgie.gui.widgets.transparent import make_transparent
 from budgie.gui.dialogs.unsaved import settle_unsaved
 from budgie.session.history import label_of
 from budgie.gui.style import ColorPalette, Icons, Sizing, Typography, build_stylesheet
+from budgie.viewmodels.keys import Key, group_id_of
 
 _ASSETS = Path(__file__).resolve().parents[1] / "assets"
 
@@ -208,14 +211,19 @@ class MainWindow(QMainWindow):
         from budgie.gui.dialogs.import_wizard import ImportPage
         # Pages that are already ported; the others show a placeholder.
         from budgie.gui.pages.categories_page import CategoriesPage
+        from budgie.gui.dialogs.group_dialogs import group_colors
         from budgie.gui.pages.groups_page import GroupsPage
+        from budgie.viewmodels.groups import GroupsViewModel
         from budgie.gui.pages.audit_page import AuditPage
         from budgie.gui.pages.export_page import ExportPage
         from budgie.gui.pages.ledger_page import LedgerPage
-        self._page_factories: dict[str, type] = {
+        # The pages that are views of a viewmodel are made here, the composition root: it gives each its viewmodel, the
+        # colours of the palette, and where to go from it (a callback, until there is a shell viewmodel).
+        groups = GroupsViewModel(BudgieApp.instance().projects.workspace, group_colors(), self._analyze_group)
+        self._page_factories: dict[str, Callable[[], QWidget]] = {
             "Ledger": LedgerPage,
             "Categories": CategoriesPage,
-            "Groups": GroupsPage,
+            "Groups": partial(GroupsPage, groups),
             "Accounts & Persons": AccountsPage,
             "Import": ImportPage,
             "Export": ExportPage,
@@ -288,9 +296,6 @@ class MainWindow(QMainWindow):
             self._show_transactions_for_keys
         )
         self._pages["Dashboard"].showTransactionsInPeriod.connect(self._show_transactions_in_period)
-
-        # Cross-page: "Analyze" on the Groups page shows that group alone on the Overview.
-        self._pages["Groups"].analyzeRequested.connect(self._analyze_group)
 
         layout.addWidget(self.sidebar)
         layout.addWidget(self.stack, stretch=1)
@@ -375,11 +380,11 @@ class MainWindow(QMainWindow):
         """Tell the user that a change could not be saved (it stays in memory; the next change retries)."""
         QMessageBox.warning(self, "Could not save the project", message)
 
-    def _analyze_group(self, group_id) -> None:
-        """Show the Overview with every filter cleared and only this group checked."""
+    def _analyze_group(self, group: Key) -> None:
+        """Show the Overview with every filter cleared and only this group checked ("Analyze" on the Groups page)."""
         self._switch_page(self._page_index["Ledger"])
         self._pages["Ledger"].show_view("overview")      # first, so a page that was stale knows the group
-        self._pages["Dashboard"].focus_group(group_id)
+        self._pages["Dashboard"].focus_group(group_id_of(group))
 
     def _show_transactions(self) -> None:
         """Jump to the Transactions tab of the Ledger page, with the filter as it is."""

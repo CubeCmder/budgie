@@ -50,6 +50,9 @@ ignore_errors = true
 # ones that --strict sets and that a module may set for itself.
 [[tool.mypy.overrides]]
 module = [
+    "budgie.gui.binding",
+    "budgie.gui.dialogs.group_dialogs",
+    "budgie.gui.dialogs.group_pick",
     "budgie.gui.logic.budget_card",
     "budgie.gui.logic.card_grid",
     "budgie.gui.logic.card_registry",
@@ -59,6 +62,7 @@ module = [
     "budgie.gui.logic.stat_changes",
     "budgie.gui.logic.stream_card",
     "budgie.gui.logic.stream_geometry",
+    "budgie.gui.pages.groups_page",
     "budgie.gui.widgets.budget_list",
     "budgie.gui.widgets.card_arranger",
     "budgie.gui.widgets.goal_editor",

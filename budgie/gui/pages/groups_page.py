@@ -2,89 +2,85 @@
 budgie/gui/pages/groups_page.py
 
 The Groups page: the groups on the left, and on the right the chosen group as a list of transactions. "Analyze" shows
-the group alone on the Overview, which does the adding up. Like every page it keeps no data of its own: it redraws from the
-project on every change, and edits only through ``projects.apply`` (so every edit is saved and can be undone).
+the group alone on the Overview, which does the adding up. A view of ``GroupsViewModel``: it keeps no data of its own, draws
+the snapshot it is given on every change, and does everything through the viewmodel's intents.
 """
 from __future__ import annotations
 
-from dataclasses import replace
-from typing import Callable, Optional
+from collections.abc import Callable
+from functools import partial
+from typing import Optional
 
-from PyQt5.QtCore import Qt, pyqtSignal, pyqtSlot
-from PyQt5.QtWidgets import (
-    QDialog,
-    QHBoxLayout,
-    QLabel,
-    QMessageBox,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt5.QtCore import Qt, pyqtSlot
+from PyQt5.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from budgie.gui.app import BudgieApp
-from budgie.gui.logic.money import fmt_money
-from budgie.analysis.groups import GroupLine, GroupSummary, group_lines, summarize
-from budgie.gui.dialogs.group_dialogs import GroupDialog, name_taken, next_group_color
+from budgie.gui.binding import Binding, acting
+from budgie.gui.dialogs.group_dialogs import GroupDialog
 from budgie.gui.dialogs.group_pick import AddTransactionsDialog
-from budgie.analysis.entries import build_entries
 from budgie.gui.style import painted_icon
-from budgie.gui.widgets.lazy import ReloadingPage
-from budgie.gui.widgets.transaction_table import EntryTable
-from budgie.gui.widgets.layouts import clear_layout
 from budgie.gui.widgets.dots import dot_label
+from budgie.gui.widgets.layouts import clear_layout
+from budgie.gui.widgets.lazy import ReloadingPage
 from budgie.gui.widgets.master_detail import SelectableRow, hint_label, master_detail, page_header
-from budgie.gui.logic.text import plural
-from budgie.gui.widgets.edits import apply_or_warn
-from budgie.ledger.grouping import add_to_group, members_of, remove_from_group
-from budgie.ledger.ids import GroupId, Id
-from budgie.ledger.records.groups import GroupRecord
-from budgie.ledger.state import LedgerState
+from budgie.gui.widgets.transaction_table import TransactionTable
+from budgie.viewmodels.groups import GroupDetail, GroupItem, GroupsState, GroupsViewModel
+from budgie.viewmodels.keys import Key
+
+#: The columns of the transaction list of a group.
+HEADERS = ("Date", "Description", "Account", "Category", "Amount")
+
+#: What the detail column adds to the explanation of a group when there is none: how to make one. It is about using the
+#: device, so it belongs here and not to the viewmodel.
+HOW_TO_MAKE_ONE = ("Right-click transactions on the Transactions page and choose Add to group, or make a group here.")
 
 
 class _GroupItem(SelectableRow):
     """One group in the list: colour dot, name, size and total; click to choose it."""
 
-    def __init__(self, line: GroupLine, selected: bool, on_click: Callable[[], None], parent: Optional[QWidget] = None) -> None:
+    def __init__(self, item: GroupItem, selected: bool, on_click: Callable[[], None],
+                 parent: Optional[QWidget] = None) -> None:
         super().__init__(selected, on_click, parent)
         app = BudgieApp.instance()
         p = app.palette
-        self.row.addWidget(dot_label(line.group.color or p.text_hint), alignment=Qt.AlignVCenter)
+        self.row.addWidget(dot_label(item.color or p.text_hint), alignment=Qt.AlignmentFlag.AlignVCenter)
         texts = QVBoxLayout()
         texts.setSpacing(1)
-        name = QLabel(line.group.name)
+        name = QLabel(item.name)
         name.setStyleSheet(self.title_style())
-        detail = QLabel(plural(line.count, 'transaction'))
+        detail = QLabel(item.count_text)
         detail.setStyleSheet(f"color: {p.text_hint}; font-size: {app.typo.size_sm}pt; background: transparent;")
         texts.addWidget(name)
         texts.addWidget(detail)
         self.row.addLayout(texts, stretch=1)
-        total = QLabel(fmt_money(line.total, signed=True) if line.count else "")
+        total = QLabel(item.total_text)
         total.setStyleSheet(f"color: {p.text_muted}; background: transparent;")
-        self.row.addWidget(total, alignment=Qt.AlignVCenter)
+        self.row.addWidget(total, alignment=Qt.AlignmentFlag.AlignVCenter)
         self.seal()
 
 
 class GroupsPage(ReloadingPage):
     """Master-detail view of the groups of the open project.
 
-    Signals
-    -------
-    analyzeRequested : pyqtSignal(object)
-        The user asked to analyze a group; the argument is its ``GroupId``.
+    Parameters
+    ----------
+    viewmodel : GroupsViewModel
+        What the page shows and does. Going to the Overview ("Analyze") is a callback of the viewmodel, given by the
+        composition root.
+    parent : QWidget, optional
+        The owner.
     """
-
-    analyzeRequested = pyqtSignal(object)
 
     LIST_WIDTH = 290
 
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, viewmodel: GroupsViewModel, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         app = BudgieApp.instance()
         p, s = app.palette, app.sizing
         self._p = p
-        self._state: Optional[LedgerState] = None
-        self._selected: Optional[GroupId] = None
-        self._summary: Optional[GroupSummary] = None
+        self._vm = viewmodel
+        self._table: Optional[TransactionTable] = None
+        self._remove_button: Optional[QPushButton] = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(s.spacing_lg, s.spacing_md, s.spacing_lg, s.spacing_md)
@@ -93,19 +89,18 @@ class GroupsPage(ReloadingPage):
         topbar, self._subtitle = page_header("Groups")
         new_button = QPushButton("New group")
         new_button.setProperty("role", "primary")
-        new_button.setCursor(Qt.PointingHandCursor)
+        new_button.setCursor(Qt.CursorShape.PointingHandCursor)
         new_button.setIcon(painted_icon("plus", p.on_accent))
         new_button.clicked.connect(self._new_group)
-        topbar.addWidget(new_button, alignment=Qt.AlignTop)
+        topbar.addWidget(new_button, alignment=Qt.AlignmentFlag.AlignTop)
         layout.addLayout(topbar)
 
         columns = master_detail(self.LIST_WIDTH)
         self._list, self._detail = columns.master, columns.detail
         layout.addLayout(columns.body, stretch=1)
 
-        app.projects.projectChanged.connect(self._request_reload)
-        app.projects.stateChanged.connect(self._request_reload)
-        self._reload()
+        Binding(viewmodel, self).changed.connect(self._request_reload)
+        self._request_reload()
 
     # =========================================================================
     # Drawing
@@ -113,90 +108,70 @@ class GroupsPage(ReloadingPage):
 
     @pyqtSlot()
     def _reload(self) -> None:
-        """Take the open project's ledger and redraw the list and the detail."""
-        self._state = BudgieApp.instance().projects.state
-        state = self._state
-        self._rows = build_entries(state) if state is not None else []
-        lines = group_lines(state.groups.values(), self._rows) if state is not None else []
-        if self._selected not in {line.group.id for line in lines}:
-            self._selected = lines[0].group.id if lines else None
-        self._lines = lines
-        self._subtitle.setText("No project open" if state is None else f"{plural(len(lines), 'group')}")
-        self._draw_list()
-        self._draw_detail()
+        """Take the snapshot of the viewmodel and redraw the list and the detail."""
+        state = self._vm.state
+        self._subtitle.setText(state.subtitle)
+        self._draw_list(state)
+        self._draw_detail(state)
 
-    def _draw_list(self) -> None:
+    def _draw_list(self, state: GroupsState) -> None:
         clear_layout(self._list)
-        for line in self._lines:
-            self._list.addWidget(_GroupItem(line, line.group.id == self._selected, lambda g=line.group.id: self._choose(g)))
+        for item in state.groups:
+            self._list.addWidget(_GroupItem(item, item.key == state.selected, partial(self._choose, item.key)))
         self._list.addStretch()
 
-    def _choose(self, group_id: GroupId) -> None:
-        self._selected = group_id
-        self._draw_list()
-        self._draw_detail()
+    def _choose(self, key: Key) -> None:
+        with acting(self, self._vm):
+            self._vm.select(key)
 
-    def _draw_detail(self) -> None:
+    def _draw_detail(self, state: GroupsState) -> None:
         clear_layout(self._detail)
-        self._summary = None
+        self._table = self._remove_button = None
+        detail = state.detail
+        if detail is None:
+            hint_label(self._detail, state.empty_text + (f"\n\n{HOW_TO_MAKE_ONE}" if state.is_open else ""))
+            return
         p = self._p
-        state = self._state
-        if state is None:
-            self._hint("No project open")
-            return
-        group = state.groups.get(self._selected) if self._selected is not None else None
-        if group is None:
-            self._hint("Groups collect the transactions you want to see together, such as the costs of a condo.\n\n"
-                       "Right-click transactions on the Transactions page and choose Add to group, or make a group here.")
-            return
-        summary = summarize(group, self._rows)
-        self._summary = summary
         app = BudgieApp.instance()
 
         header = QHBoxLayout()
         header.setSpacing(10)
-        header.addWidget(dot_label(group.color or p.text_hint, 14), alignment=Qt.AlignVCenter)
-        name = QLabel(group.name)
+        header.addWidget(dot_label(detail.color or p.text_hint, 14), alignment=Qt.AlignmentFlag.AlignVCenter)
+        name = QLabel(detail.name)
         name.setStyleSheet(f"color: {p.text_primary}; font-size: {app.typo.size_h1}pt; font-weight: {app.typo.weight_bold};")
         header.addWidget(name)
         header.addStretch()
         analyze = QPushButton("Analyze")
         analyze.setProperty("role", "primary")
-        analyze.setCursor(Qt.PointingHandCursor)
+        analyze.setCursor(Qt.CursorShape.PointingHandCursor)
         analyze.setToolTip("Show only this group on the Overview")
         analyze.clicked.connect(self._analyze)
         header.addWidget(analyze)
         for text, handler, danger in (("Edit", self._edit_group, False), ("Delete", self._delete_group, True)):
             button = QPushButton(text)
-            button.setCursor(Qt.PointingHandCursor)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
             if danger:
                 button.setProperty("role", "ghost")
-            button.clicked.connect(lambda _c=False, h=handler: h())
+            button.clicked.connect(handler)
             header.addWidget(button)
         wrapper = QWidget()
         wrapper.setLayout(header)
         self._detail.addWidget(wrapper)
 
-        if group.note:
-            note = QLabel(group.note)
+        if detail.note:
+            note = QLabel(detail.note)
             note.setWordWrap(True)
             note.setStyleSheet(f"color: {p.text_muted};")
             self._detail.addWidget(note)
 
-        span = ""
-        if summary.first is not None and summary.last is not None:
-            span = f" · {summary.first:%b %d, %Y}" + (f" – {summary.last:%b %d, %Y}" if summary.last != summary.first else "")
-        facts = QLabel(f"{plural(summary.count, 'transaction')}{span} · total {fmt_money(summary.total, signed=True)}")
+        facts = QLabel(detail.facts)
         facts.setStyleSheet(f"color: {p.text_muted};")
         self._detail.addWidget(facts)
 
-        self._detail.addLayout(self._table_section(group, summary))
+        self._detail.addLayout(self._table_section(detail))
         self._detail.addStretch()
 
-    def _hint(self, text: str) -> None:
-        hint_label(self._detail, text)
-
-    def _table_section(self, group: GroupRecord, summary: GroupSummary) -> QVBoxLayout:
+    def _table_section(self, detail: GroupDetail) -> QVBoxLayout:
         """The transaction list with its Add and Remove buttons."""
         p = self._p
         section = QVBoxLayout()
@@ -206,110 +181,96 @@ class GroupsPage(ReloadingPage):
         title.setProperty("role", "filter-section")
         bar.addWidget(title)
         bar.addStretch()
-        self._remove_button = QPushButton("Remove selected")
-        self._remove_button.setProperty("role", "ghost")
-        self._remove_button.setCursor(Qt.PointingHandCursor)
-        self._remove_button.setEnabled(False)
-        self._remove_button.clicked.connect(self._remove_selected)
-        bar.addWidget(self._remove_button)
+        remove = QPushButton("Remove selected")
+        remove.setProperty("role", "ghost")
+        remove.setCursor(Qt.CursorShape.PointingHandCursor)
+        remove.setEnabled(False)
+        remove.clicked.connect(self._remove_selected)
+        bar.addWidget(remove)
         add = QPushButton("Add transactions…")
-        add.setCursor(Qt.PointingHandCursor)
+        add.setCursor(Qt.CursorShape.PointingHandCursor)
         add.setIcon(painted_icon("plus", p.text_muted))
         add.clicked.connect(self._add_transactions)
         bar.addWidget(add)
         section.addLayout(bar)
 
-        table = EntryTable()
-        self._table = table
-        table.set_entries(summary.entries)
+        table = TransactionTable(HEADERS)
+        table.set_rows([[row.date, row.description, row.account, row.category, row.amount_text] for row in detail.rows],
+                       [row.amount for row in detail.rows])
         table.fit_height()
-        table.itemSelectionChanged.connect(lambda: self._remove_button.setEnabled(bool(table.selectionModel().selectedRows())))
+        table.itemSelectionChanged.connect(self._on_selection)
         section.addWidget(table)
+        self._table, self._remove_button = table, remove
         return section
 
+    @staticmethod
+    def _selected_rows(table: TransactionTable) -> list[int]:
+        """The rows that are selected in a table, in order."""
+        model = table.selectionModel()
+        assert model is not None, "a table has a selection model"
+        return sorted({index.row() for index in model.selectedRows()})
+
+    @pyqtSlot()
+    def _on_selection(self) -> None:
+        """Rows were chosen or let go of in the table: Remove is on when there is one."""
+        if self._table is not None and self._remove_button is not None:
+            self._remove_button.setEnabled(bool(self._selected_rows(self._table)))
+
+    # =========================================================================
+    # Intents (each is one call of the viewmodel; the viewmodel edits, and the page redraws from its snapshot)
+    # =========================================================================
+
+    @pyqtSlot()
     def _analyze(self) -> None:
         """Ask for the Overview of this group alone."""
-        if self._selected is not None:
-            self.analyzeRequested.emit(self._selected)
+        with acting(self, self._vm):
+            self._vm.analyze()
 
-    # =========================================================================
-    # Editing (every edit is a change of the project: saved, and undoable)
-    # =========================================================================
-
-    def _edit(self, change, label: str) -> bool:
-        return apply_or_warn(self, change, label)
-
+    @pyqtSlot()
     def _new_group(self) -> None:
-        state = self._state
-        if state is None:
-            return
-        dialog = GroupDialog(parent=self.window())
-        if dialog.exec_() != QDialog.Accepted:
-            return
-        name, note = dialog.values()
-        groups = list(state.groups.values())
-        if name_taken(name, groups):
-            QMessageBox.warning(self, "Cannot add group", f"A group named “{name}” already exists.")
-            return
-        group = GroupRecord(Id.new(GroupRecord), name, next_group_color(len(groups)), note)
-        self._selected = group.id
-        self._edit(lambda s: s.with_groups([group]), f"New group {name}")
+        with acting(self, self._vm):
+            form = self._vm.new_form()
+            if form is not None:
+                GroupDialog(form, parent=self.window()).exec_()
 
+    @pyqtSlot()
     def _edit_group(self) -> None:
-        state, group = self._state, self._current()
-        if state is None or group is None:
-            return
-        dialog = GroupDialog(group, parent=self.window())
-        if dialog.exec_() != QDialog.Accepted:
-            return
-        name, note = dialog.values()
-        if name_taken(name, list(state.groups.values()), keep=group):
-            QMessageBox.warning(self, "Cannot rename", f"A group named “{name}” already exists.")
-            return
-        edited = replace(group, name=name, note=note)
-        self._edit(lambda s: s.with_groups([edited]), f"Edit group {name}")
+        with acting(self, self._vm):
+            form = self._vm.edit_form()
+            if form is not None:
+                GroupDialog(form, parent=self.window()).exec_()
 
+    @pyqtSlot()
     def _delete_group(self) -> None:
-        group = self._current()
-        if group is None or self._summary is None:
-            return
-        count = self._summary.count
-        answer = QMessageBox.question(
-            self, "Delete group", f"Delete “{group.name}”?\n\nIts {plural(count, 'transaction')} "
-            "stay where they are; only the group is removed.", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        if answer == QMessageBox.Yes:
-            self._edit(lambda s: s.without_groups([group.id]), f"Delete group {group.name}")
+        with acting(self, self._vm):
+            self._vm.delete_group()
 
+    @pyqtSlot()
     def _remove_selected(self) -> None:
-        group, summary = self._current(), self._summary
-        if group is None or summary is None:
+        detail = self._vm.state.detail
+        if detail is None or self._table is None:
             return
-        rows = sorted({index.row() for index in self._table.selectionModel().selectedRows()})
-        ids = [summary.entries[i].id for i in rows]
-        if ids:
-            self._edit(remove_from_group(group.id, ids), f"Remove {len(ids)} transaction(s) from {group.name}")
+        rows = self._selected_rows(self._table)
+        with acting(self, self._vm):
+            self._vm.remove([detail.rows[i].key for i in rows])
 
+    @pyqtSlot()
     def _add_transactions(self) -> None:
-        state, group = self._state, self._current()
-        if state is None or group is None:
-            return
-        members = members_of(state, group.id)
-        candidates = [r for r in self._rows if r.id not in members]
-        dialog = AddTransactionsDialog(group.name, candidates, parent=self.window())
-        if dialog.exec_() != QDialog.Accepted:
-            return
-        ids = dialog.selected_ids()
-        if ids:
-            self._edit(add_to_group(group.id, ids), f"Add {len(ids)} transaction(s) to {group.name}")
-
-    def _current(self) -> Optional[GroupRecord]:
-        return self._state.groups.get(self._selected) if self._state is not None and self._selected is not None else None
+        with acting(self, self._vm):
+            picker = self._vm.add_transactions()
+            if picker is not None:
+                AddTransactionsDialog(picker, parent=self.window()).exec_()
 
     # =========================================================================
     # Cross-page entry point
     # =========================================================================
 
-    def show_group(self, group_id: GroupId) -> None:
-        """Choose a group (used when another page sends the user here)."""
-        if self._state is not None and group_id in self._state.groups:
-            self._choose(group_id)
+    def show_group(self, key: Key) -> None:
+        """Choose a group (used when another page sends the user here).
+
+        Parameters
+        ----------
+        key : Key
+            The group; a key that names no group is ignored.
+        """
+        self._choose(key)

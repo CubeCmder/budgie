@@ -95,7 +95,7 @@ class GuiCase(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         # The manager's settings (recent projects, auto-save) live in a file of this test, not in the registry:
         # a QSettings object that is cleared and reused loses later writes, and tests must not touch real settings.
-        self.app.projects._settings = QSettings(str(Path(self.folder.name) / "settings.ini"), QSettings.IniFormat)
+        self.app.projects.machine.store = QSettings(str(Path(self.folder.name) / "settings.ini"), QSettings.IniFormat)
         self.projects = self.app.projects
         self.addCleanup(self._destroy_window)   # registered first, so it runs after the cleanups below
         self.addCleanup(self.projects.close_project)
@@ -725,7 +725,7 @@ class TestAutosaveToggle(GuiCase):
         failures = []
         self.projects.saveFailed.connect(failures.append)
         from PyQt5.QtWidgets import QMessageBox
-        with patch.object(self.projects._project, "save", side_effect=ProjectError([FileRefused("disk full")])),                 patch.object(QMessageBox, "warning") as warned:                # the window would show a box
+        with patch.object(ProjectFile, "save", side_effect=ProjectError([FileRefused("disk full")])),                 patch.object(QMessageBox, "warning") as warned:                # the window would show a box
             self.edit()                                                      # auto-save fails
         # Windows of earlier tests are still connected to the shared manager; count only this window's box.
         self.assertEqual(1, sum(1 for call in warned.call_args_list if call.args[0] is self.window))
@@ -771,7 +771,7 @@ class TestLeavingWithUnsavedChanges(GuiCase):
         from PyQt5.QtWidgets import QMessageBox
         from budgie.project import ProjectError
         from budgie.project.violations import FileRefused
-        with patch.object(self.projects._project, "save", side_effect=ProjectError([FileRefused("disk full")])),                 patch.object(QMessageBox, "warning"):
+        with patch.object(ProjectFile, "save", side_effect=ProjectError([FileRefused("disk full")])),                 patch.object(QMessageBox, "warning"):
             self.assertFalse(self.settle(QMessageBox.Save))
         self.assertTrue(self.projects.is_dirty)
 
@@ -1183,16 +1183,20 @@ class TestGroupsUi(GuiCase):
         return group
 
     def answer_group_dialog(self, name, note=""):
-        """Make the next GroupDialog 'typed' with these values and accepted; returns the restore function."""
+        """Make the next GroupDialog 'typed' with these values and its Save pressed; returns the dialogs that were shown."""
         from budgie.gui.dialogs import group_dialogs
         original = group_dialogs.GroupDialog.exec_
+        shown = []
 
         def run(dialog):
+            shown.append(dialog)
             dialog._name.setText(name)
             dialog._note.setPlainText(note)
-            return QDialog.Accepted
+            dialog.accept()                 # what the Save button does: the form makes the group, or refuses
+            return dialog.result()
         group_dialogs.GroupDialog.exec_ = run
         self.addCleanup(setattr, group_dialogs.GroupDialog, "exec_", original)
+        return shown
 
     def test_the_groups_page_is_in_the_sidebar_after_categories(self):
         names = list(self.window._page_index)
@@ -1214,14 +1218,17 @@ class TestGroupsUi(GuiCase):
     def test_a_group_name_that_exists_is_refused(self):
         from PyQt5.QtWidgets import QMessageBox
         self.make_group("Condo")
-        self.answer_group_dialog("condo")
+        dialogs = self.answer_group_dialog("condo", note="kept")
         shown = []
         original = QMessageBox.warning
         QMessageBox.warning = staticmethod(lambda *a, **k: shown.append(a[2]))
         self.addCleanup(setattr, QMessageBox, "warning", original)
         self.transactions._new_group_with([self.tim.id])
         self.assertEqual(1, len(self.projects.state.groups))
-        self.assertTrue(shown and "already exists" in shown[0])
+        self.assertTrue(shown and "There is already a group called" in shown[0])
+        # the form stays open, with what was typed (the dialog used to close and the text was lost)
+        (dialog,) = dialogs
+        self.assertEqual((QDialog.Rejected, "condo", "kept"), (dialog.result(), dialog._name.text(), dialog._note.toPlainText()))
 
     def test_the_menu_actions_add_and_remove_with_one_undo_step_each(self):
         group = self.make_group("Condo")
@@ -1264,10 +1271,10 @@ class TestGroupsUi(GuiCase):
         self.make_group("Condo", self.tim, self.iga, self.payroll)
         page = self.groups_page
         self.assertEqual("1 group", page._subtitle.text())
-        summary = page._summary
-        self.assertEqual(3, summary.count)
+        detail = page._vm.state.detail
+        self.assertEqual(3, detail.count)
         self.assertEqual(3, page._table.rowCount())
-        self.assertAlmostEqual(1000.0 - 4.50 - 30.0, summary.total)
+        self.assertTrue(detail.facts.endswith("total +$966"), detail.facts)          # 1000.00 - 4.50 - 30.00, rounded as always
 
     def test_redrawing_leaves_exactly_one_table_and_no_stale_widgets(self):
         from PyQt5.QtWidgets import QTableWidget
@@ -1289,13 +1296,16 @@ class TestGroupsUi(GuiCase):
         self.assertEqual({self.iga.id}, set(members_of(self.projects.state, group.id)))
         self.assertEqual(4, len(self.projects.state.transactions))
 
-    def test_delete_keeps_the_transactions(self):
-        from PyQt5.QtWidgets import QMessageBox
+    def test_delete_asks_first_and_keeps_the_transactions(self):
+        from unittest import mock
+        from budgie.gui import binding
         group = self.make_group("Condo", self.tim)
-        original = QMessageBox.question
-        QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
-        self.addCleanup(setattr, QMessageBox, "question", original)
-        self.groups_page._delete_group()
+        with mock.patch.object(binding, "_ask", return_value=1) as ask:            # the person says No
+            self.groups_page._delete_group()
+        self.assertIn("Delete “Condo”?", ask.call_args.args[1].text)
+        self.assertIn(group.id, self.projects.state.groups)                         # nothing was changed before the answer
+        with mock.patch.object(binding, "_ask", return_value=0):                    # and Yes
+            self.groups_page._delete_group()
         state = self.projects.state
         self.assertEqual((0, 0, 4), (len(state.groups), len(state.memberships), len(state.transactions)))
         self.assertNotIn(group.id, state.groups)
@@ -1311,14 +1321,13 @@ class TestGroupsUi(GuiCase):
         self.answer_group_dialog("Trip")
         self.groups_page._new_group()
         self.assertEqual(["Trip"], [g.name for g in self.projects.state.groups.values()])
-        self.assertEqual(0, self.groups_page._summary.count)
+        self.assertEqual(0, self.groups_page._vm.state.detail.count)
 
-    def test_the_picker_lists_what_is_not_in_the_group_and_returns_the_checked(self):
+    def test_the_picker_lists_what_is_not_in_the_group_and_adds_the_checked(self):
         from PyQt5.QtCore import Qt
         from budgie.gui.dialogs.group_pick import AddTransactionsDialog
         group = self.make_group("Condo", self.tim)
-        candidates = [r for r in build_entries(self.projects.state) if r.id not in members_of(self.projects.state, group.id)]
-        dialog = AddTransactionsDialog("Condo", candidates)
+        dialog = AddTransactionsDialog(self.groups_page._vm.add_transactions())
         self.addCleanup(dialog.close)
         self.assertEqual(3, dialog._table.rowCount())
         self.assertFalse(dialog._add.isEnabled())
@@ -1326,24 +1335,25 @@ class TestGroupsUi(GuiCase):
         self.assertEqual(1, dialog._table.rowCount())
         dialog._table.item(0, 0).setCheckState(Qt.Checked)
         dialog._search.setText("")                                       # the choice survives a new search
-        self.assertEqual([self.iga.id], dialog.selected_ids())
         self.assertEqual("Add 1", dialog._add.text())
+        dialog.accept()
+        self.assertEqual({self.tim.id, self.iga.id}, set(members_of(self.projects.state, group.id)))
 
-    def test_the_page_adds_what_the_picker_returns(self):
+    def test_the_page_opens_the_picker_for_the_chosen_group_and_it_adds(self):
         from budgie.gui.pages import groups_page
         group = self.make_group("Condo", self.tim)
         original = groups_page.AddTransactionsDialog
-        picked = [self.iga.id, self.mystery.id]
+        picked = [self.iga, self.mystery]
 
         class Fake:
-            def __init__(self, *args, **kwargs):
-                pass
+            def __init__(self, picker, *args, **kwargs):
+                self.picker = picker
 
             def exec_(self):
-                return QDialog.Accepted
-
-            def selected_ids(self):
-                return picked
+                from budgie.viewmodels.keys import key_of
+                for txn in picked:
+                    self.picker.check(key_of(txn.id), True)
+                return QDialog.Accepted if self.picker.submit() else QDialog.Rejected
         groups_page.AddTransactionsDialog = Fake
         self.addCleanup(setattr, groups_page, "AddTransactionsDialog", original)
         self.groups_page._add_transactions()

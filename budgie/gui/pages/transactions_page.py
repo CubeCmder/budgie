@@ -35,10 +35,11 @@ from PyQt5.QtGui import QCursor
 from budgie.ledger.records.categorization import Categorization
 from budgie.gui.app import BudgieApp
 from budgie.gui.dialogs.category_picker import CategoryPicker
-from budgie.gui.dialogs.group_dialogs import GroupDialog, name_taken, next_group_color
+from budgie.gui.dialogs.group_dialogs import GroupDialog, group_colors
 from budgie.gui.widgets.menus import ShadowLessQMenu
-from budgie.ledger.grouping import add_to_group, create_group_with, remove_from_group
-from budgie.ledger.records.groups import GroupRecord
+from budgie.ledger.grouping import add_to_group, remove_from_group
+from budgie.viewmodels.groups import GroupForm
+from budgie.viewmodels.keys import key_of
 from budgie.analysis.entries import CategoryView, Entry, Precision, build_entries
 from budgie.gui.style import painted_icon
 from budgie.ledger.accounts import account_labels
@@ -446,19 +447,10 @@ class TransactionsPage(ReloadingPage):
 
     def _new_group_with(self, transaction_ids: list) -> None:
         """Ask for a name, then make the group and put the transactions in it (one undo step)."""
-        state = self._state
-        if state is None:
+        if self._state is None:
             return
-        dialog = GroupDialog(parent=self.window())
-        if dialog.exec_() != QDialog.Accepted:
-            return
-        name, note = dialog.values()
-        existing = list(state.groups.values())
-        if name_taken(name, existing):
-            QMessageBox.warning(self, "Cannot add group", f"A group named “{name}” already exists.")
-            return
-        group = GroupRecord(Id.new(GroupRecord), name, next_group_color(len(existing)), note)
-        self._edit(create_group_with(group, transaction_ids), f"New group {name} with {len(transaction_ids)} transaction(s)")
+        form = GroupForm(BudgieApp.instance().projects.workspace, group_colors(), transactions=[key_of(i) for i in transaction_ids])
+        GroupDialog(form, parent=self.window()).exec_()
 
     def _select_solo(self, card: TransactionCard) -> None:
         self._selected_ids = {card.entry.id}

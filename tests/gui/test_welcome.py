@@ -31,7 +31,7 @@ class WelcomeCase(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         self.projects = self.app.projects
         # Settings in a file of this test: tests must not touch the real recent list.
-        self.projects._settings = QSettings(str(Path(self.folder.name) / "settings.ini"), QSettings.IniFormat)
+        self.projects.machine.store = QSettings(str(Path(self.folder.name) / "settings.ini"), QSettings.IniFormat)
         self.addCleanup(self.projects.close_project)
         self.main = QWidget()
         self.welcome = WelcomeWindow(self.projects)

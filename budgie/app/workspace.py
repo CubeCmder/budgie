@@ -208,6 +208,12 @@ class Workspace:
             raise Refused([NoProjectOpen()])
         return self._settings
 
+    @property
+    def session(self) -> Optional[Session]:
+        """The open session, or ``None``. For an adapter that still hands the ``Session`` itself to older code (the
+        desktop's ``ProjectManager``); new code uses the methods of the workspace and never holds the session."""
+        return self._session
+
     def _require(self) -> Session:
         """The open session, or ``Refused`` with ``NoProjectOpen``."""
         if self._session is None:
@@ -448,13 +454,15 @@ class Workspace:
 
     # -- changes ---------------------------------------------------------------------------------------------------
 
-    def preview(self, change: Change) -> Preview:
+    def preview(self, change: Change, label: str = "") -> Preview:
         """Compute a change without applying it (see ``Session.preview``).
 
         Parameters
         ----------
         change : Change
             A ``Command``, or any function from a state to a state (its ``label`` and ``report`` are read).
+        label : str
+            The label of the history; it wins over the change's own. Empty: the change's own label, if it has one.
 
         Returns
         -------
@@ -466,7 +474,7 @@ class Workspace:
         Refused
             ``NoProjectOpen``, or the reason the change is refused.
         """
-        return self._require().preview(change)
+        return self._require().preview(change, label)
 
     def commit(self, preview: Preview) -> LedgerState:
         """Apply a previewed change (see ``Session.commit``).
@@ -481,8 +489,15 @@ class Workspace:
         with self._operation():
             return self._require().commit(preview)
 
-    def run(self, change: Change) -> Preview:
+    def run(self, change: Change, label: str = "") -> Preview:
         """Preview and commit a change: one step of the history, saved when autosave is on.
+
+        Parameters
+        ----------
+        change : Change
+            See ``preview``.
+        label : str
+            See ``preview``.
 
         Returns
         -------
@@ -497,7 +512,7 @@ class Workspace:
             A listener raised; the change is made.
         """
         with self._operation():
-            return self._require().apply(change)
+            return self._require().apply(change, label)
 
     def undo(self) -> Optional[Preview]:
         """Undo the last change; ``None`` when there is nothing to undo.

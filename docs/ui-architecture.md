@@ -100,23 +100,37 @@ categories and goals) comes after, so it changes viewmodels and not pages.
 What every page will copy. It is judged on the Groups page before any other page moves.
 
 **One open project.** `ProjectManager` becomes a thin Qt adapter over `budgie.app.Workspace`: the same public methods and
-signals for the pages that have not moved, no logic of its own. `gui/settings.py` gives `MachineSettings` its Qt
-implementation. Viewmodels take the `Workspace`, never the manager.
+signals for the pages that have not moved, no logic of its own (each event is one signal; a `Refused` is the text of
+`last_error` or `saveFailed`). `gui/settings.py` `QtMachineSettings` gives `MachineSettings` its Qt implementation, with the keys
+the app always used. Viewmodels take the `Workspace` (`projects.workspace`), never the manager. *Found in use:* `Workspace`
+lacked a `label` on `preview` and `run` (the history labels of the old `apply`) and a `session` for the adapter, which still
+hands the `Session` to the older pages; both were added.
 
 **`budgie/viewmodels/`** (plain Python; imports `app` and the domain, never Qt, `gui` or `budgie.graph`):
 
 - `base.py`, `ViewModel[S]`: `state -> S`, the immutable snapshot, **built when it is read** after something changed and kept
-  until the next change; `subscribe(callback) -> unsubscribe`, where the callback is told *that* something changed, not what.
+  until the next change (a snapshot built from another version of the ledger is never served, subscribed or not); `subscribe(callback) -> unsubscribe`, where the callback is told *that* something changed, not what.
   So a hidden page costs nothing: it is told, and reads the snapshot when it is shown (what `ReloadingPage` does now).
+  *Found in use:* a viewmodel follows the workspace (`WATCHES`: the events that change its snapshot) only while it has a
+  subscriber, so a window that is deleted leaves no listener behind; a dialog's viewmodel watches nothing.
 - `keys.py`, `Key`: the opaque text a view names things by. Only a viewmodel turns it into an id. A key that names nothing any
   more is ignored by an intent that only looks, and refused by one that edits.
-- `prompts.py`: `Notice(title, text)` ("this could not be done") and `Question(title, text, choices)`, both data in the
-  snapshot (`prompt`). A `Refused` from a command becomes a `Notice` in one place, the base class. Any other exception is a
-  bug and goes through: the Qt adapter catches it, tells the person and prints the traceback, as `apply_or_warn` does.
+- `prompts.py`: `Notice(title, text)` ("this could not be done") and `Question(title, text, choices, default)`, both data in the
+  snapshot (`prompt`); a `Choice` has its words and a role (accept or reject), and `default` is the safe one. A `Refused` from a
+  command becomes a `Notice` in one place, `ViewModel._attempt`. Any other exception is a bug and goes through: `gui/binding.py`
+  `acting` catches it, tells the person (`prompts.fault_notice` says whether the change was made all the same) and prints the
+  traceback, as `apply_or_warn` does. `acting` also shows the prompt the intent raised, after the intent and never from a redraw.
 - One module for a page (`groups.py`), one class for each dialog that a page opens (`GroupForm`, `TransactionPicker`): an intent that
-  needs a dialog returns the dialog's viewmodel, and the view shows it. A form keeps what was typed when it is refused.
+  needs a dialog returns the dialog's viewmodel, and the view shows it. *Found in use:* the dialog's viewmodel does the edit
+  itself on `submit` (the view only hands over what was typed), because the other way (the dialog returns values and the page
+  edits) would leave the refusal with nobody to show it to. A refused form stays open with what was typed. The Transactions page
+  uses the same `GroupForm` with the keys of its selection. The new group is chosen on the page through a callback the form is
+  given and calls just before the group is made.
 - Words shared by pages (`money.py`, `text.py`) move here from `gui/logic/`, where a one-line re-export stays for the pages that have
   not moved.
+
+A view holds its viewmodel as `_vm` and calls it only inside `with acting(self, self._vm):`, opening a dialog included; `state` may be
+read anywhere. A test checks every moved view, because a forgotten `acting` would drop a refusal without a word.
 
 **What is whose.**
 
@@ -127,8 +141,9 @@ implementation. Viewmodels take the `Workspace`, never the manager.
 | raw values beside the text where a view colours or sorts (`amount`) | the colour of a sign, fonts, spacing |
 | the colour a person's data holds (a group's dot), from the list of colours it was given | the palette that list comes from |
 
-**The Qt side.** One adapter (`gui/binding.py`) turns a viewmodel's callback into a signal on the interface thread, ends the subscription
-with the widget, and shows prompts. A page is given its viewmodel in its constructor; `gui/app.py`, the composition root, makes
+**The Qt side.** One adapter (`gui/binding.py`: `Binding`, `acting`) turns a viewmodel's callback into a signal (delivered at once, on
+the thread that changed it), ends the subscription with the widget, and shows prompts. A page that is only a view derives from
+`ReloadingPage` unchanged; a table of texts is `TransactionTable.set_rows`. A page is given its viewmodel in its constructor; `gui/app.py`, the composition root, makes
 both. Going to another page is a callback the composition root gives the viewmodel, until there is a shell viewmodel.
 
 **What keeps it so.** `tests/test_layout.py`: `viewmodels` imports no Qt, no `gui`, no kernel; a file of `gui/` imports nothing of the

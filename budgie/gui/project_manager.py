@@ -1,8 +1,10 @@
 """
 budgie/gui/project_manager.py
 
-Owns the open project (a ``Session`` of the ledger, saved to one ``.budgie`` file) and the persisted
-list of recent projects.
+The desktop's adapter over ``budgie.app.workspace.Workspace``, the one open project (a ``Session`` of the ledger, saved
+to one ``.budgie`` file) and the list of recent projects. It holds no logic of its own: each method calls the workspace,
+and each event of the workspace becomes a Qt signal, so a page that has not moved to a viewmodel still connects to
+signals and asks ``projects`` for the state, while a viewmodel takes ``projects.workspace`` directly.
 
 Pages and sidebar widgets subscribe to the signals instead of having the project threaded through
 their constructors:
@@ -18,25 +20,31 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Optional, TypeVar
 
-from PyQt5.QtCore import QObject, QSettings, pyqtSignal, pyqtSlot
+from PyQt5.QtCore import QObject, pyqtSignal, pyqtSlot
 
-from budgie.gui.settings import app_settings
-from budgie.project import AutoSave, ProjectError, ProjectFile
+from budgie.app.events import (
+    AutosaveChanged, DirtyChanged, Event, FiltersChanged, ProjectClosed, ProjectOpened, SaveFailed, StateChanged,
+)
+from budgie.app.settings import ProjectSettings
+from budgie.app.workspace import MAX_RECENT, PROJECT_SUFFIX, OpenedProject, Workspace
+from budgie.gui.settings import QtMachineSettings
+from budgie.ledger.state import LedgerState
 from budgie.session.history import History
 from budgie.session.session import Change, Preview, Session
-from budgie.ledger.state import LedgerState
+from budgie.utils.errors import Refused, Violation
 
 if TYPE_CHECKING:
     from budgie.gui.tasks import TaskManager
 
-PROJECT_SUFFIX = ".budgie"
+T = TypeVar("T")
+
 FILE_FILTER = f"Budgie projects (*{PROJECT_SUFFIX});;All files (*)"
 
 
 class ProjectManager(QObject):
-    """Single owner of the open project.
+    """Single owner of the open project, as Qt signals and the methods the pages already use.
 
     Every edit goes through ``preview`` / ``commit`` / ``apply`` / ``undo`` / ``redo`` so that the
     signals fire and the project file is saved after each change (``AutoSave``).
@@ -62,6 +70,15 @@ class ProjectManager(QObject):
         Emitted when it ends, whatever the outcome (the project is active by then if it worked).
     openFailed : pyqtSignal(str)
         Emitted with the reason, before ``openFinished``, when the file could not be opened.
+
+    Attributes
+    ----------
+    workspace : Workspace
+        The one open project itself, for the viewmodels (they never take this manager).
+    machine : QtMachineSettings
+        The machine's settings the workspace reads and writes; ``machine.store`` may be replaced (a test does).
+    last_error : str
+        Why the last ``open_project`` or ``new_project`` returned ``False``.
     """
 
     projectChanged = pyqtSignal(object)
@@ -74,50 +91,65 @@ class ProjectManager(QObject):
     openFinished = pyqtSignal()
     openFailed = pyqtSignal(str)
 
-    MAX_RECENT: int = 6
+    MAX_RECENT: int = MAX_RECENT
 
     def __init__(self, parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
-        self._session: Optional[Session] = None
-        self._project: Optional[ProjectFile] = None
-        self._autosave: Optional[AutoSave] = None
-        self._unsubscribe = lambda: None
-        self._settings = app_settings()
-        self._dirty = False
+        self.machine = QtMachineSettings()
+        self.workspace = Workspace(self.machine)
+        self.workspace.subscribe(self._on_event)
         self.last_error: str = ""
         self._opening = False
+
+    def _on_event(self, event: Event) -> None:
+        """Turn an event of the workspace into the signal of the same meaning."""
+        match event:
+            case ProjectOpened():
+                self.projectChanged.emit(self.workspace.session)
+            case ProjectClosed():
+                self.projectChanged.emit(None)
+            case StateChanged(state):
+                self.stateChanged.emit(state)
+            case SaveFailed(violations):
+                self.saveFailed.emit(_sentence(violations))
+            case DirtyChanged(dirty):
+                self.dirtyChanged.emit(dirty)
+            case AutosaveChanged(enabled):
+                self.autosaveChanged.emit(enabled)
+            case FiltersChanged():
+                self.filtersChanged.emit()
 
     # ── State ────────────────────────────────────────────────────────────────
 
     @property
     def session(self) -> Optional[Session]:
         """The open project's session, or ``None`` when no project is open."""
-        return self._session
+        return self.workspace.session
 
     @property
     def state(self) -> Optional[LedgerState]:
         """The current ledger, or ``None`` when no project is open."""
-        return self._session.state if self._session is not None else None
+        return self.workspace.state
 
     @property
     def path(self) -> Optional[Path]:
         """Path of the open project file, or ``None`` when no project is open."""
-        return self._project.path if self._project is not None else None
+        return self.workspace.path
 
     @property
     def name(self) -> str:
         """Display name of the open project (file stem), or ``"No project"``."""
-        return self.path.stem if self.path is not None else "No project"
+        return self.workspace.name or "No project"
 
     @property
     def autosave_enabled(self) -> bool:
         """Whether every change is saved as it is made. A per-machine setting, on by default."""
-        return bool(self._settings.value("autosave", True, type=bool))
+        return self.workspace.autosave_enabled
 
     @property
     def is_dirty(self) -> bool:
         """Whether the open project has changes that are not saved (always ``False`` with no project)."""
-        return self._autosave is not None and self._autosave.is_dirty
+        return self.workspace.is_dirty
 
     def set_autosave_enabled(self, enabled: bool) -> bool:
         """Turn auto-save on or off, for this project now and for every project from now on.
@@ -135,16 +167,7 @@ class ProjectManager(QObject):
             ``False`` when turning it on had to save and the save failed (``saveFailed`` was emitted and
             the setting is on anyway: the next change tries again); ``True`` otherwise.
         """
-        self._settings.setValue("autosave", enabled)
-        ok = True
-        if self._autosave is not None:
-            if enabled:
-                ok = self._autosave.resume()
-            else:
-                self._autosave.pause()
-        self.autosaveChanged.emit(enabled)
-        self._refresh_dirty()
-        return ok
+        return self._told(lambda: self.workspace.set_autosave(enabled))
 
     def save(self) -> bool:
         """Save the open project now (whatever the auto-save setting).
@@ -155,11 +178,18 @@ class ProjectManager(QObject):
             ``True`` when the project is saved (also when it already was); ``False`` when no project is
             open or the save failed (``saveFailed`` was emitted).
         """
-        if self._autosave is None:
+        if not self.workspace.is_open:
             return False
-        ok = self._autosave.save_now()
-        self._refresh_dirty()
-        return ok
+        return self._told(self.workspace.save)
+
+    def _told(self, save: Callable[[], None]) -> bool:
+        """Run a save that was asked for: a refusal is told as ``saveFailed`` (``False``), as an automatic one is."""
+        try:
+            save()
+        except Refused as refusal:
+            self.saveFailed.emit(str(refusal))
+            return False
+        return True
 
     def recent_projects(self, include_missing: bool = False) -> list[Path]:
         """Recently opened project files, most recent first.
@@ -175,27 +205,20 @@ class ProjectManager(QObject):
         list[Path]
             No path twice, capped at ``MAX_RECENT``.
         """
-        raw = self._settings.value("recent_projects", [], type=list)
-        seen: list[Path] = []
-        for entry in raw:
-            path = Path(entry)
-            if (include_missing or path.exists()) and path not in seen:
-                seen.append(path)
-        return seen[: self.MAX_RECENT]
+        return self.workspace.recent_projects(include_missing)
 
     def forget_recent(self, path: str | Path) -> None:
         """Take a project off the recent list. The file is not touched."""
-        kept = [str(p) for p in self.recent_projects(include_missing=True) if p != Path(path)]
-        self._settings.setValue("recent_projects", kept)
+        self.workspace.forget_recent(path)
 
     @property
     def reopen_last(self) -> bool:
         """Whether the app opens the most recent project at startup (default ``True``)."""
-        return self._settings.value("reopen_last", True, type=bool)
+        return self.machine.reopen_last
 
     @reopen_last.setter
     def reopen_last(self, value: bool) -> None:
-        self._settings.setValue("reopen_last", bool(value))
+        self.machine.reopen_last = value
 
     # ── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -213,12 +236,15 @@ class ProjectManager(QObject):
             ``True`` on success. ``False`` when the file cannot be opened; ``last_error`` says why
             and the previous project, if any, stays active.
         """
+        return self._opened(lambda: self.workspace.open(path))
+
+    def _opened(self, open_it: Callable[[], None]) -> bool:
+        """Run an open or a create; a refusal is kept as ``last_error`` and the answer is ``False``."""
         try:
-            project, state = ProjectFile.open(Path(path))
-        except (ProjectError, OSError) as error:
-            self.last_error = str(error)
+            open_it()
+        except Refused as refusal:
+            self.last_error = str(refusal)
             return False
-        self._activate(project, state)
         return True
 
     @property
@@ -250,7 +276,7 @@ class ProjectManager(QObject):
         source = Path(path)
         spec = TaskSpec(
             title=f"Open {source.stem}",
-            work=lambda _context: ProjectFile.open(source),
+            work=lambda _context: Workspace.read(source),
             on_done=self._finish_open,
             exclusive="open-project",
             scoped=False,                       # its result is the new project, not a result about the old one
@@ -264,10 +290,9 @@ class ProjectManager(QObject):
         self.openStarted.emit(source.stem)
         return True
 
-    def _finish_open(self, result: tuple[ProjectFile, LedgerState]) -> None:
+    def _finish_open(self, opened: OpenedProject) -> None:
         """Make the project that a worker read the active one (runs on the interface thread)."""
-        project, state = result
-        self._activate(project, state)
+        self.workspace.activate(opened)
 
     @pyqtSlot(object)
     def _on_open_task_finished(self, task: object) -> None:
@@ -288,23 +313,11 @@ class ProjectManager(QObject):
             ``True`` on success. ``False`` when the file cannot be created (it exists, or the
             folder is missing); ``last_error`` says why.
         """
-        target = Path(path)
-        if not target.suffix:
-            target = target.with_suffix(PROJECT_SUFFIX)
-        try:
-            project = ProjectFile.create(target)
-        except (ProjectError, OSError) as error:
-            self.last_error = str(error)
-            return False
-        self._activate(project, project.saved_state)
-        return True
+        return self._opened(lambda: self.workspace.create(path))
 
     def close_project(self) -> None:
         """Close the open project and emit ``projectChanged(None)``. Nothing is lost: every change was saved."""
-        if self._session is None:
-            return
-        self._release()
-        self.projectChanged.emit(None)
+        self.workspace.close()
 
     # ── Filters the user keeps ───────────────────────────────────────────────
     #
@@ -313,7 +326,7 @@ class ProjectManager(QObject):
     @property
     def remember_filter(self) -> bool:
         """Whether a project opens with the filter it was closed with. A per-machine setting, off by default."""
-        return bool(self._settings.value("remember_filter", False, type=bool))
+        return self.machine.remember_filter
 
     def set_remember_filter(self, enabled: bool) -> None:
         """Turn on or off the return to the last filter when a project opens.
@@ -323,17 +336,11 @@ class ProjectManager(QObject):
         enabled : bool
             The new setting.
         """
-        self._settings.setValue("remember_filter", enabled)
+        self.machine.remember_filter = enabled
 
     def saved_filters(self) -> dict[str, str]:
         """The filters the user named, name to text (empty with no project open)."""
-        if self._project is None:
-            return {}
-        try:
-            return self._project.saved_filters()
-        except ProjectError as error:
-            self.saveFailed.emit(str(error))
-            return {}
+        return self._read(lambda settings: settings.saved_filters(), {})
 
     def save_filter(self, name: str, body: str) -> bool:
         """Keep a filter under a name and tell ``filtersChanged``.
@@ -343,35 +350,23 @@ class ProjectManager(QObject):
         bool
             ``False`` when no project is open or the file could not be written (``saveFailed`` says why).
         """
-        return self._keep_in_file(lambda project: project.save_filter(name, body))
+        return self._write(lambda settings: settings.save_filter(name, body))
 
     def delete_filter(self, name: str) -> bool:
         """Forget a named filter and tell ``filtersChanged`` (``False`` as for ``save_filter``)."""
-        return self._keep_in_file(lambda project: project.delete_filter(name))
+        return self._write(lambda settings: settings.delete_filter(name))
 
     def last_filter(self) -> Optional[str]:
         """The filter in use when the project was last closed, or ``None``."""
-        if self._project is None:
-            return None
-        try:
-            return self._project.last_filter()
-        except ProjectError as error:
-            self.saveFailed.emit(str(error))
-            return None
+        return self._read(lambda settings: settings.last_filter(), None)
 
     def set_last_filter(self, body: Optional[str]) -> bool:
         """Keep the filter in use for the next time the project opens (``None`` forgets it)."""
-        return self._keep_in_file(lambda project: project.set_last_filter(body), announce=False)
+        return self._write(lambda settings: settings.set_last_filter(body))
 
     def view_setting(self, name: str) -> Optional[str]:
         """A text that the interface keeps with the open project (``ProjectFile.view_setting``), or ``None``."""
-        if self._project is None:
-            return None
-        try:
-            return self._project.view_setting(name)
-        except ProjectError as error:
-            self.saveFailed.emit(str(error))
-            return None
+        return self._read(lambda settings: settings.view_setting(name), None)
 
     def set_view_setting(self, name: str, body: Optional[str]) -> bool:
         """Keep a text of the interface with the open project (``None`` forgets it).
@@ -388,42 +383,50 @@ class ProjectManager(QObject):
         bool
             ``False`` when no project is open or the file could not be written (``saveFailed`` says why).
         """
-        return self._keep_in_file(lambda project: project.set_view_setting(name, body), announce=False)
+        return self._write(lambda settings: settings.set_view_setting(name, body))
 
-    def _keep_in_file(self, write: Callable[[ProjectFile], None], announce: bool = True) -> bool:
-        """Run a write on the project file; report a failure through ``saveFailed``."""
-        if self._project is None:
+    def _read(self, read: Callable[[ProjectSettings], T], default: T) -> T:
+        """Read from the settings of the open project; ``default`` with none open or when the file cannot be read."""
+        if not self.workspace.is_open:
+            return default
+        try:
+            return read(self.workspace.settings)
+        except Refused as refusal:
+            self.saveFailed.emit(str(refusal))
+            return default
+
+    def _write(self, write: Callable[[ProjectSettings], None]) -> bool:
+        """Write to the settings of the open project; ``False`` with none open or when the file cannot be written."""
+        if not self.workspace.is_open:
             return False
         try:
-            write(self._project)
-        except ProjectError as error:
-            self.saveFailed.emit(str(error))
+            write(self.workspace.settings)
+        except Refused as refusal:
+            self.saveFailed.emit(str(refusal))
             return False
-        if announce:
-            self.filtersChanged.emit()
         return True
 
     # ── Changes ──────────────────────────────────────────────────────────────
 
     def preview(self, change: Change, label: str = "") -> Preview:
-        """Compute a change without applying it. See ``Session.preview``."""
-        return self._require().preview(change, label)
+        """Compute a change without applying it. See ``Workspace.preview``."""
+        return self.workspace.preview(change, label)
 
     def commit(self, preview: Preview) -> LedgerState:
-        """Apply a previewed change. See ``Session.commit``."""
-        return self._require().commit(preview)
+        """Apply a previewed change. See ``Workspace.commit``."""
+        return self.workspace.commit(preview)
 
     def apply(self, change: Change, label: str = "") -> Preview:
-        """Preview and commit a change in one step. See ``Session.apply``."""
-        return self._require().apply(change, label)
+        """Preview and commit a change in one step. See ``Workspace.run``."""
+        return self.workspace.run(change, label)
 
     def undo(self) -> Optional[Preview]:
         """Undo the last change; ``None`` when there is nothing to undo."""
-        return self._require().undo()
+        return self.workspace.undo()
 
     def redo(self) -> Optional[Preview]:
         """Redo the last undone change; ``None`` when there is nothing to redo."""
-        return self._require().redo()
+        return self.workspace.redo()
 
     def jump_to(self, position: int) -> int:
         """Go to the state after ``position`` commits, undoing or redoing several at once (one redraw).
@@ -438,85 +441,37 @@ class ProjectManager(QObject):
         int
             Commits undone (negative) or redone (positive); 0 when already there.
         """
-        return self._require().jump_to(position)
+        return self.workspace.jump_to(position)
 
     def history(self) -> History:
         """The commits the open project remembers (empty with no project open). See ``Session.history``."""
-        if self._session is None:
-            return History((), 0, LedgerState())
-        return self._session.history()
+        return self.workspace.history()
 
     def saved_position(self) -> Optional[int]:
         """Where in ``history()`` the project file stands, or ``None`` (no project, or no kept state is the saved one)."""
-        if self._session is None or self._project is None:
-            return None
-        return self._session.history().saved_position(self._project.saved_state)
+        return self.workspace.saved_position()
 
     @property
     def can_undo(self) -> bool:
         """Whether there is a change to undo."""
-        return self._session is not None and self._session.can_undo
+        return self.workspace.can_undo
 
     @property
     def can_redo(self) -> bool:
         """Whether there is an undone change to redo."""
-        return self._session is not None and self._session.can_redo
+        return self.workspace.can_redo
 
     @property
     def undo_label(self) -> Optional[str]:
         """What undo would revert, or ``None``."""
-        return self._session.undo_label if self._session is not None else None
+        return self.workspace.undo_label
 
     @property
     def redo_label(self) -> Optional[str]:
         """What redo would reapply, or ``None``."""
-        return self._session.redo_label if self._session is not None else None
+        return self.workspace.redo_label
 
-    # ── Internals ────────────────────────────────────────────────────────────
 
-    def _require(self) -> Session:
-        """The open session; ``RuntimeError`` when no project is open."""
-        if self._session is None:
-            raise RuntimeError("no project is open")
-        return self._session
-
-    def _release(self) -> None:
-        """Stop listening to and saving for the current project."""
-        self._unsubscribe()
-        if self._autosave is not None:
-            self._autosave.stop()
-        self._session = self._project = self._autosave = None
-        self._unsubscribe = lambda: None
-        self._refresh_dirty()
-
-    def _activate(self, project: ProjectFile, state: LedgerState) -> None:
-        """Make ``project`` (holding ``state``) the active one, replacing any current project."""
-        self._release()
-        session = Session(state)
-        self._session = session
-        self._project = project
-        self._autosave = AutoSave(session, project, on_error=lambda error: self.saveFailed.emit(str(error)))
-        if not self.autosave_enabled:
-            self._autosave.pause()
-        # Subscribed after AutoSave, so the save has happened by the time listeners are told.
-        self._unsubscribe = session.subscribe(self._on_state)
-        self._push_recent(project.path)
-        self.projectChanged.emit(session)
-        self._refresh_dirty()
-
-    def _on_state(self, state: LedgerState) -> None:
-        """Session listener: tell the pages, then update the unsaved flag."""
-        self.stateChanged.emit(state)
-        self._refresh_dirty()
-
-    def _refresh_dirty(self) -> None:
-        """Emit ``dirtyChanged`` when ``is_dirty`` is not what listeners were last told."""
-        dirty = self.is_dirty
-        if dirty != self._dirty:
-            self._dirty = dirty
-            self.dirtyChanged.emit(dirty)
-
-    def _push_recent(self, path: Path) -> None:
-        """Move ``path`` to the front of the persisted recent list."""
-        entries = [str(path)] + [str(p) for p in self.recent_projects() if p != path]
-        self._settings.setValue("recent_projects", entries[: self.MAX_RECENT])
+def _sentence(violations: tuple[Violation, ...]) -> str:
+    """The violations of a save that nobody asked for, as the one text of ``saveFailed``."""
+    return str(Refused(violations))

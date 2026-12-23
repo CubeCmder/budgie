@@ -358,10 +358,6 @@ class LedgerState:
         """``with_`` for rules."""
         return self.with_(*rules)
 
-    def with_groups(self, groups: Iterable[GroupRecord]) -> LedgerState:
-        """``with_`` for groups."""
-        return self.with_(*groups)
-
     def without_persons(self, person_ids: Iterable[PersonId]) -> LedgerState:
         """``without`` for person ids."""
         return self.without(*(Id(i, PersonRecord) for i in person_ids))
@@ -385,10 +381,6 @@ class LedgerState:
     def without_rules(self, rule_ids: Iterable[RuleId]) -> LedgerState:
         """``without`` for rule ids."""
         return self.without(*(Id(i, RuleRecord) for i in rule_ids))
-
-    def without_groups(self, group_ids: Iterable[GroupId]) -> LedgerState:
-        """``without`` for group ids."""
-        return self.without(*(Id(i, GroupRecord) for i in group_ids))
 
 
 #: The node types of the ledger: what ``without`` accepts an id of.

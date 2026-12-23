@@ -15,14 +15,7 @@ from PyQt5.QtWidgets import QMessageBox, QWidget
 from budgie.gui.app import BudgieApp
 from budgie.ledger.state import LedgerState
 from budgie.utils.errors import Refused
-
-#: The title of the box that says the ledger refused a change (the person can act on it).
-REFUSED_TITLE = "Cannot apply change"
-#: The title and the words of the box for a fault of Budgie itself (the person cannot act on it).
-FAULT_TITLE = "Unexpected error"
-FAULT_TEXT = "Something went wrong in Budgie. Nothing was changed."
-#: The same when the fault came after the change was made (a listener that failed): it stands, and can be undone.
-FAULT_AFTER_TEXT = "Your change was made, but something went wrong in Budgie afterwards."
+from budgie.viewmodels.prompts import FAULT_AFTER_TEXT, FAULT_TEXT, FAULT_TITLE, REFUSED_TITLE
 
 
 def apply_or_warn(parent: QWidget, change: Callable[[LedgerState], LedgerState], label: str) -> bool:
