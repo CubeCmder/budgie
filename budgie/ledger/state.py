@@ -24,13 +24,13 @@ from immutables import Map
 from budgie.graph import CommitRejected, Graph, Node
 from budgie.ledger.categorization_map import Categorizations
 from budgie.ledger.ids import (
-    AccountId, CategoryId, GoalId, GroupId, Id, LedgerId, MembershipId, PersonId, RuleId, TransactionId,
+    AccountId, CategoryGoalId, CategoryId, GroupGoalId, GroupId, Id, LedgerId, MembershipId, PersonId, RuleId, TransactionId,
 )
 from budgie.ledger.index import LedgerIndex
 from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.categorization import Categorization
-from budgie.ledger.records.goals import GoalRecord
+from budgie.ledger.records.goals import CategoryGoalRecord, GroupGoalRecord
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import RuleRecord
@@ -40,7 +40,7 @@ from budgie.ledger.schema import BUDGIE
 
 #: Any record of the ledger: what ``LedgerState.with_`` and ``edit(put=)`` accept.
 type LedgerRecord = (PersonRecord | AccountRecord | TransactionRecord | CategoryRecord | Categorization | RuleRecord
-                     | GroupRecord | MembershipRecord | GoalRecord)
+                     | GroupRecord | MembershipRecord | CategoryGoalRecord | GroupGoalRecord)
 
 #: The slot of the kernel's index that finds the categorization of a transaction.
 _BY_TRANSACTION = (Categorization, "transaction_id")
@@ -54,7 +54,7 @@ class LedgerState:
 
     Attributes
     ----------
-    persons, accounts, transactions, categories, rules, groups, memberships, goals : Map
+    persons, accounts, transactions, categories, rules, groups, memberships, category_goals, group_goals : Map
         The stores: each is the kernel's own persistent map of that type, keyed by the record's id.
     categorizations : Categorizations
         A read-only mapping from a transaction id to its ``Categorization``. A transaction is uncategorized exactly
@@ -67,7 +67,7 @@ class LedgerState:
     """
 
     __slots__ = ("__weakref__", "_graph", "_index", "persons", "accounts", "transactions", "categories",
-                 "categorizations", "rules", "groups", "memberships", "goals")
+                 "categorizations", "rules", "groups", "memberships", "category_goals", "group_goals")
 
     _graph: Graph
     _index: Optional[LedgerIndex]
@@ -79,7 +79,8 @@ class LedgerState:
     rules: Map[RuleId, RuleRecord]
     groups: Map[GroupId, GroupRecord]
     memberships: Map[MembershipId, MembershipRecord]
-    goals: Map[GoalId, GoalRecord]
+    category_goals: Map[CategoryGoalId, CategoryGoalRecord]
+    group_goals: Map[GroupGoalId, GroupGoalRecord]
 
     def __init__(self, graph: Optional[Graph] = None) -> None:
         self._set(graph if graph is not None else Graph.empty(BUDGIE), None)
@@ -110,7 +111,8 @@ class LedgerState:
         put(self, "rules", graph.all(RuleRecord))
         put(self, "groups", graph.all(GroupRecord))
         put(self, "memberships", graph.all(MembershipRecord))
-        put(self, "goals", graph.all(GoalRecord))
+        put(self, "category_goals", graph.all(CategoryGoalRecord))
+        put(self, "group_goals", graph.all(GroupGoalRecord))
 
     def __setattr__(self, name: str, value: Any) -> NoReturn:
         raise dataclasses.FrozenInstanceError(f"cannot assign to field {name!r}: a LedgerState is immutable")
@@ -275,7 +277,7 @@ class LedgerState:
         *records : LedgerRecord
             Records of the ledger's types (``PersonRecord``, ``AccountRecord``, ``TransactionRecord``,
             ``CategoryRecord``, ``Categorization``, ``RuleRecord``, ``GroupRecord``, ``MembershipRecord``,
-            ``GoalRecord``), any mix.
+            ``CategoryGoalRecord``, ``GroupGoalRecord``), any mix.
 
         Returns
         -------

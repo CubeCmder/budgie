@@ -11,7 +11,7 @@ from budgie.interchange.exporter import ExportSelection, categories_named_by, ex
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.categorization import Categorization
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit, GroupGoalRecord
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import KeywordSpec, RuleRecord
@@ -19,7 +19,8 @@ from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
 from budgie.project import ProjectError, ProjectFile
 
-STORES = ("persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups", "memberships", "goals")
+STORES = ("persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups", "memberships",
+          "category_goals", "group_goals")
 
 
 def txn(account, day, text, amount="-10", month=7, **extra):
@@ -75,13 +76,13 @@ class ExportCase(TestCase):
         )
         M = GoalUnit.MONTH
         self.goals = {
-            "food": GoalRecord(uuid4(), Decimal("500"), category_id=self.food.id, per=M),
-            "groceries": GoalRecord(uuid4(), Decimal("300"), category_id=self.groceries.id, per=M),
-            "fun": GoalRecord(uuid4(), Decimal("100"), category_id=self.fun.id, per=M),
-            "cinema": GoalRecord(uuid4(), Decimal("60"), category_id=self.cinema.id, per=M),
-            "expense": GoalRecord(uuid4(), Decimal("12000"), category_id=self.expense.id, per=GoalUnit.YEAR),
-            "trip": GoalRecord(uuid4(), Decimal("3000"), group_id=self.trip.id),
-            "empty": GoalRecord(uuid4(), Decimal("50"), group_id=self.empty_group.id, per=M),
+            "food": CategoryGoalRecord(self.food.id, Decimal("500"), M),
+            "groceries": CategoryGoalRecord(self.groceries.id, Decimal("300"), M),
+            "fun": CategoryGoalRecord(self.fun.id, Decimal("100"), M),
+            "cinema": CategoryGoalRecord(self.cinema.id, Decimal("60"), M),
+            "expense": CategoryGoalRecord(self.expense.id, Decimal("12000"), GoalUnit.YEAR),
+            "trip": GroupGoalRecord(self.trip.id, Decimal("3000"), None),
+            "empty": GroupGoalRecord(self.empty_group.id, Decimal("50"), M),
         }
         self.state = self.state.with_(*self.goals.values())
 
@@ -401,7 +402,7 @@ class TestGoals(ExportCase):
     def exported(self, result):
         """The goals of a result by the name this test gave them."""
         names = {goal.id: name for name, goal in self.goals.items()}
-        return {names[gid] for gid in result.state.goals}
+        return {names[gid] for gid in (*result.state.category_goals, *result.state.group_goals)}
 
     def test_everything_brings_every_goal_with_its_id(self):
         result = self.take()
@@ -410,7 +411,7 @@ class TestGoals(ExportCase):
 
     def test_the_goals_can_be_left_out(self):
         result = self.take(keep_goals=False)
-        self.assertEqual({}, dict(result.state.goals))
+        self.assertEqual(({}, {}), (dict(result.state.category_goals), dict(result.state.group_goals)))
         self.assertEqual(0, result.counts.goals)
         self.assertEqual(len(self.state.categories), len(result.state.categories))
 
@@ -425,9 +426,10 @@ class TestGoals(ExportCase):
 
     def test_a_goal_never_points_at_a_category_that_is_not_in_the_export(self):
         result = self.take(InCategories(frozenset({("sub", self.groceries.id)})))
-        for goal in result.state.goals.values():
-            if goal.category_id is not None:
-                self.assertIn(goal.category_id, result.state.categories)
+        for goal in result.state.category_goals.values():
+            self.assertIn(goal.category_id, result.state.categories)
+        for group_goal in result.state.group_goals.values():
+            self.assertIn(group_goal.group_id, result.state.groups)
 
     def test_a_group_goal_comes_with_its_group(self):
         result = self.take()
@@ -463,5 +465,6 @@ class TestGoals(ExportCase):
         selection = ExportSelection(scope(InCategories(frozenset({("sub", self.cinema.id)}))))
         done = export_project(self.state, selection, sink)
         _, opened = ProjectFile.open(sink)
-        self.assertEqual(dict(extract(self.state, selection).state.goals), dict(opened.goals))
-        self.assertEqual(len(opened.goals), done.counts.goals)
+        self.assertEqual(dict(extract(self.state, selection).state.category_goals), dict(opened.category_goals))
+        self.assertEqual(dict(extract(self.state, selection).state.group_goals), dict(opened.group_goals))
+        self.assertEqual(len(opened.category_goals) + len(opened.group_goals), done.counts.goals)

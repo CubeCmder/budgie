@@ -26,7 +26,7 @@ from budgie.ledger.ids import Id
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit, GroupGoalRecord
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import RegexSpec, RuleRecord
@@ -64,8 +64,8 @@ class LinkCase(TestCase):
         self.by_hand = Categorization(self.fun.id, CategorizationSource.MANUAL)
         self.trip = GroupRecord(uuid4(), "Trip")
         self.member = MembershipRecord(self.trip.id, self.t1.id)
-        self.food_goal = GoalRecord(uuid4(), Decimal(300), category_id=self.food.id, per=GoalUnit.MONTH)
-        self.trip_goal = GoalRecord(uuid4(), Decimal(900), group_id=self.trip.id)
+        self.food_goal = CategoryGoalRecord(self.food.id, Decimal(300), GoalUnit.MONTH)
+        self.trip_goal = GroupGoalRecord(self.trip.id, Decimal(900), None)
         state = (LedgerState().with_(self.ann).with_(self.checking, self.shared)
                  .with_(self.expense, self.food, self.groceries, self.fun).with_(self.rule)
                  .with_(self.t1, self.t2)
@@ -107,8 +107,8 @@ class TestTheTable(TestCase):
             ("Categorization", "matched_rule_id", "unlink", False),
             ("MembershipRecord", "group_id", "cascade", False),
             ("MembershipRecord", "transaction_id", "cascade", False),
-            ("GoalRecord", "category_id", "cascade", True),
-            ("GoalRecord", "group_id", "cascade", True),
+            ("CategoryGoalRecord", "category_id", "cascade", False),
+            ("GroupGoalRecord", "group_id", "cascade", False),
             ("RuleRecord", "category_id", "unlink", False),
         ]), seen)
 
@@ -285,7 +285,7 @@ class TestTransactionsToMemberships(LinkCase):
         after = self.settled(self.state.without(self.t1.id))
         self.assertEqual(0, len(after.memberships))
         self.assertIn(self.trip.id, after.groups)
-        self.assertIn(self.trip_goal.id, after.goals)
+        self.assertIn(self.trip_goal.id, after.group_goals)
 
     def test_a_membership_of_a_missing_transaction_is_refused(self):
         self.assertRefused("Memberships reference unknown transactions",
@@ -303,15 +303,15 @@ class TestCategoriesToGoals(LinkCase):
 
     def test_deleting_a_category_deletes_the_goals_on_it(self):
         after = self.settled(self.state.without(self.food.id))
-        self.assertNotIn(self.food_goal.id, after.goals)
-        self.assertIn(self.trip_goal.id, after.goals)
+        self.assertNotIn(self.food_goal.id, after.category_goals)
+        self.assertIn(self.trip_goal.id, after.group_goals)
 
     def test_deleting_a_subcategory_leaves_the_goal_of_its_parent(self):
         after = self.settled(self.state.without(self.groceries.id))
-        self.assertIn(self.food_goal.id, after.goals)
+        self.assertIn(self.food_goal.id, after.category_goals)
 
     def test_a_goal_on_a_missing_category_is_refused(self):
-        goal = GoalRecord(uuid4(), Decimal(10), category_id=uuid4(), per=GoalUnit.WEEK)
+        goal = CategoryGoalRecord(uuid4(), Decimal(10), GoalUnit.WEEK)
         self.assertRefused("Goals reference unknown categories", lambda: self.state.with_(goal))
 
 
@@ -320,16 +320,17 @@ class TestGroupsToGoals(LinkCase):
 
     def test_deleting_a_group_deletes_the_goals_on_it(self):
         after = self.settled(self.state.without(self.trip.id))
-        self.assertNotIn(self.trip_goal.id, after.goals)
-        self.assertIn(self.food_goal.id, after.goals)
+        self.assertNotIn(self.trip_goal.id, after.group_goals)
+        self.assertIn(self.food_goal.id, after.category_goals)
 
     def test_a_goal_on_a_missing_group_is_refused(self):
-        goal = GoalRecord(uuid4(), Decimal(10), group_id=uuid4())
+        goal = GroupGoalRecord(uuid4(), Decimal(10), None)
         self.assertRefused("Goals reference unknown groups", lambda: self.state.with_(goal))
 
     def test_removing_a_goal_changes_nothing_else(self):
         after = self.settled(self.state.without(self.food_goal.id))
-        self.assertEqual({self.trip_goal.id}, set(after.goals.keys()))
+        self.assertEqual({self.trip_goal.id}, set(after.group_goals.keys()))
+        self.assertEqual(set(), set(after.category_goals.keys()))
         self.assertIn(self.food.id, after.categories)
 
 

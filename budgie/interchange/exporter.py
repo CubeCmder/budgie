@@ -27,10 +27,10 @@ from uuid import UUID
 
 from budgie.analysis.entries import CategoryKey, CategoryView, build_entries
 from budgie.analysis.scope import InCategories, Scope, UnderCategory
-from budgie.ledger.ids import CategoryId, GoalId, GroupId, Id, RuleId, TransactionId
+from budgie.ledger.ids import AnyGoalId, CategoryId, GroupId, Id, RuleId, TransactionId
 from budgie.ledger.records.categories import CategoryRecord
 from budgie.ledger.records.categorization import Categorization
-from budgie.ledger.records.goals import GoalRecord
+from budgie.ledger.records.goals import AnyGoal
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.rules import RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
@@ -149,7 +149,7 @@ def extract(state: LedgerState, selection: ExportSelection) -> Extraction:
 
 
 def _goals(state: LedgerState, categories: Mapping[CategoryId, CategoryRecord], groups: Mapping[GroupId, GroupRecord],
-           notes: list[str]) -> dict[GoalId, GoalRecord]:
+           notes: list[str]) -> dict[AnyGoalId, AnyGoal]:
     """The goals that can come: the ones on exported categories and on exported groups.
 
     A goal on a category is a part of what the person chose, like the rules of that category. A goal on a group comes with
@@ -169,17 +169,18 @@ def _goals(state: LedgerState, categories: Mapping[CategoryId, CategoryRecord], 
 
     Returns
     -------
-    dict[GoalId, GoalRecord]
+    dict[AnyGoalId, AnyGoal]
         The goals by id.
     """
-    taken: dict[GoalId, GoalRecord] = {}
+    taken: dict[AnyGoalId, AnyGoal] = {}
     left_out = 0
-    for goal in state.goals.values():
-        if goal.category_id is not None and goal.category_id in categories:
-            taken[goal.id] = goal
-        elif goal.group_id is not None and goal.group_id in groups:
-            taken[goal.id] = goal
-        elif goal.group_id is not None:
+    for category_goal in state.category_goals.values():
+        if category_goal.category_id in categories:
+            taken[category_goal.id] = category_goal
+    for group_goal in state.group_goals.values():
+        if group_goal.group_id in groups:
+            taken[group_goal.id] = group_goal
+        else:
             left_out += 1
     if left_out:
         notes.append(f"{left_out} {'goal' if left_out == 1 else 'goals'} on groups that are not in the export "
@@ -202,7 +203,7 @@ def _count(state: LedgerState) -> ExportCounts:
     """
     return ExportCounts(len(state.persons), len(state.accounts), len(state.transactions), len(state.categories),
                         len(state.categorizations), len(state.rules), len(state.groups), len(state.memberships),
-                        len(state.goals))
+                        len(state.category_goals) + len(state.group_goals))
 
 
 @dataclass(frozen=True)

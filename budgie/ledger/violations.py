@@ -60,14 +60,6 @@ class Dangling(Enum):
     RULE_CATEGORY = "Rules reference unknown categories"
 
 
-class GoalProblem(Enum):
-    """What can be wrong with a goal on its own."""
-
-    AMOUNT_NOT_POSITIVE = "amount_not_positive"
-    TARGET_NOT_ONE = "target_not_one"
-    UNIT_MISSING = "unit_missing"
-
-
 class AmountProblem(Enum):
     """What can be wrong with an amount limit of a rule."""
 
@@ -408,26 +400,22 @@ class DeleteBlocked:
 
 @dataclass(frozen=True, slots=True)
 class GoalInvalid:
-    """A goal that cannot be (a record's own check).
+    """A goal whose amount is not a positive number (the kernel's ``positive`` check of the amount, said for a person).
+
+    The two other ways a goal could be wrong, a target that is not exactly one thing and a category goal with no unit, cannot
+    be written any more: the types of the goals do not allow them.
 
     Attributes
     ----------
-    problem : GoalProblem
-        What is wrong.
     amount : Decimal
         The amount it was given.
     """
 
-    problem: GoalProblem
     amount: Decimal
     code: ClassVar[Enum] = LedgerCode.GOAL_INVALID
 
     def render(self) -> str:
-        if self.problem is GoalProblem.AMOUNT_NOT_POSITIVE:
-            return f"a goal needs a positive amount, got {self.amount}"
-        if self.problem is GoalProblem.TARGET_NOT_ONE:
-            return "a goal is set on a category or on a group, and on exactly one of them"
-        return "a goal on a category needs a unit of time (per week, month, quarter or year)"
+        return f"a goal needs a positive amount, got {self.amount}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -557,6 +545,6 @@ ALL: Final[tuple[type, ...]] = (
 __all__ = [
     "ALL", "AccountNameTaken", "AmountLimitInvalid", "AmountProblem", "CategoryNameTaken", "CategoryTooDeep",
     "ConfidenceOutOfRange", "Dangling", "DateLimitInvalid", "DateProblem", "DeleteBlocked", "GoalInvalid",
-    "GoalProblem", "GroupNameTaken", "KeyTaken", "LedgerCode", "LedgerRefused", "LedgerMisused", "PersonNameTaken", "RecordInvalid",
+    "GroupNameTaken", "KeyTaken", "LedgerCode", "LedgerRefused", "LedgerMisused", "PersonNameTaken", "RecordInvalid",
     "RecordMissing", "ReferenceLoop", "RootNotAKind", "TimestampNotAware", "root_kind_sentence", "said",
 ]

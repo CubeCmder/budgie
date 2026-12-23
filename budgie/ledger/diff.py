@@ -13,11 +13,13 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from budgie.graph import Change, TypeDelta
-from budgie.ledger.ids import AccountId, CategoryId, GoalId, GroupId, MembershipId, PersonId, RuleId, TransactionId
+from budgie.ledger.ids import (
+    AccountId, AnyGoalId, CategoryGoalId, CategoryId, GroupGoalId, GroupId, MembershipId, PersonId, RuleId, TransactionId,
+)
 from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.records.categories import CategoryRecord
 from budgie.ledger.records.categorization import Categorization
-from budgie.ledger.records.goals import GoalRecord
+from budgie.ledger.records.goals import AnyGoal, CategoryGoalRecord, GroupGoalRecord
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import RuleRecord
@@ -88,7 +90,32 @@ class StateDiff:
     rules:           MapDiff[RuleId, RuleRecord]                = field(default_factory=_no_changes)
     groups:          MapDiff[GroupId, GroupRecord]              = field(default_factory=_no_changes)
     memberships:     MapDiff[MembershipId, MembershipRecord]    = field(default_factory=_no_changes)
-    goals:           MapDiff[GoalId, GoalRecord]                = field(default_factory=_no_changes)
+    category_goals:  MapDiff[CategoryGoalId, CategoryGoalRecord] = field(default_factory=_no_changes)
+    group_goals:     MapDiff[GroupGoalId, GroupGoalRecord]       = field(default_factory=_no_changes)
+
+    @property
+    def goals(self) -> MapDiff[AnyGoalId, AnyGoal]:
+        """The two stores of goals as one: what was added, removed and changed among the goals of either type.
+
+        A change of the unit of a category goal is one goal changed; a change of the unit of a group goal is another
+        goal (the unit is part of its identity), so it is one removed and one added. The ids of the two types never
+        meet (each type derives its ids in a namespace of its own).
+
+        Returns
+        -------
+        MapDiff[AnyGoalId, AnyGoal]
+            The diff of the only store that changed, the shared empty diff when none did, else a merged copy.
+        """
+        by_category, by_group = self.category_goals, self.group_goals
+        if not by_group:
+            return by_category     # type: ignore[return-value]
+        if not by_category:
+            return by_group        # type: ignore[return-value]
+        return MapDiff(
+            {**by_category.added, **by_group.added},
+            {**by_category.removed, **by_group.removed},
+            {**by_category.changed, **by_group.changed},
+        )
 
     def __bool__(self) -> bool:
         """True when any collection differs."""
@@ -105,7 +132,8 @@ class StateDiff:
             "rules": self.rules,
             "groups": self.groups,
             "memberships": self.memberships,
-            "goals": self.goals,
+            "category_goals": self.category_goals,
+            "group_goals": self.group_goals,
         }
 
     def summary(self) -> str:
@@ -231,5 +259,6 @@ def diff(before: LedgerState, after: LedgerState) -> StateDiff:
         rules=_map_diff(delta.of(RuleRecord)),
         groups=_map_diff(delta.of(GroupRecord)),
         memberships=_map_diff(delta.of(MembershipRecord)),
-        goals=_map_diff(delta.of(GoalRecord)),
+        category_goals=_map_diff(delta.of(CategoryGoalRecord)),
+        group_goals=_map_diff(delta.of(GroupGoalRecord)),
     )

@@ -30,7 +30,8 @@ def store_names() -> set[str]:
 class TestEveryStoreIsListed(TestCase):
     def test_the_state_has_stores_to_check(self):
         self.assertGreaterEqual(len(store_names()), 9)
-        self.assertIn("goals", store_names())
+        self.assertIn("category_goals", store_names())
+        self.assertIn("group_goals", store_names())
 
     def test_the_diff_has_one_part_for_each_store(self):
         self.assertEqual({f.name for f in dataclasses.fields(StateDiff)}, store_names())
@@ -58,13 +59,15 @@ class TestEveryStoreIsListed(TestCase):
                 self.assertEqual(dict(getattr(state, store)), dict(getattr(loaded, store)))
 
     def test_an_export_counts_each_store(self):
-        self.assertEqual({f.name for f in dataclasses.fields(ExportCounts)}, store_names())
+        # the two stores of goals are one noun for a person, so an export counts them as one number
+        stores = {name for name in store_names() if not name.endswith("_goals")} | {"goals"}
+        self.assertEqual({f.name for f in dataclasses.fields(ExportCounts)}, stores)
 
     def test_the_schema_registers_one_node_type_for_each_store(self):
         # the kernel keeps the records, the index and the diff of every registered type, so a store the schema lacks has none
         self.assertEqual(len(BUDGIE.types), len(store_names()))
         self.assertEqual({"persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups",
-                          "memberships", "goals"}, store_names())
+                          "memberships", "category_goals", "group_goals"}, store_names())
 
 
 class TestTheUnitsOfTimeAgree(TestCase):

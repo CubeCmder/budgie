@@ -14,7 +14,7 @@ from budgie.gui.widgets.export_panel import ExportFilterPanel
 from budgie.gui.widgets.filter_panel import FilterPanel
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categorization import Categorization
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit
 from budgie.project import ProjectFile
 from tests.gui.test_gui_smoke import GuiCase, flush
 
@@ -153,7 +153,7 @@ class TestThePanel(ExportCase):
         self.assertEqual(0, self.counts().rules)
 
     def test_the_goals_box_reaches_the_selection_and_the_summary(self):
-        goal = GoalRecord(uuid4(), Decimal("500"), category_id=self.food.id, per=GoalUnit.MONTH)
+        goal = CategoryGoalRecord(self.food.id, Decimal("500"), GoalUnit.MONTH)
         self.projects.apply(lambda s: s.with_(goal), "Set goal")
         flush()
         self.page_._refresh_summary()

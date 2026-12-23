@@ -16,7 +16,7 @@ from budgie.analysis.entries import CategoryView
 from budgie.analysis.goal_progress import GoalKind, typical_cap
 from budgie.ledger.goals import goal_of
 from budgie.ledger.ids import CategoryId
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit
 from budgie.ledger.state import LedgerState
 
 #: A dollar sign, digits with or without thousands commas, and at most two decimals.
@@ -90,7 +90,7 @@ class GoalLine:
 
     Attributes
     ----------
-    goal : GoalRecord
+    goal : CategoryGoalRecord
         The goal, with the amount the person typed.
     unit : str
         The unit after the amount (``"a month"``).
@@ -99,19 +99,19 @@ class GoalLine:
         the goal's own amount applies.
     """
 
-    goal: GoalRecord
+    goal: CategoryGoalRecord
     unit: str
     held: Optional[str]
 
 
-def held_note(goal: GoalRecord, limit: GoalRecord, amount: Decimal, name: str) -> str:
+def held_note(goal: CategoryGoalRecord, limit: CategoryGoalRecord, amount: Decimal, name: str) -> str:
     """The note for a goal that a goal above holds down.
 
     Parameters
     ----------
-    goal : GoalRecord
+    goal : CategoryGoalRecord
         The goal that is held down.
-    limit : GoalRecord
+    limit : CategoryGoalRecord
         The goal above that holds it.
     amount : Decimal
         What ``limit`` lets through in the unit of ``goal`` (``analysis.goal_progress.typical_cap``).

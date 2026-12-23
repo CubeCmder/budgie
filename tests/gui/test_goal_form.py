@@ -7,7 +7,7 @@ from budgie.analysis.entries import CategoryView
 from budgie.gui.logic.goal_form import (
     DEFAULT_UNIT, UNITS, edit_text, format_amount, goal_line, held_note, parse_amount, unit_phrase)
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit
 from budgie.ledger.state import LedgerState
 
 M, Y, Q, W = GoalUnit.MONTH, GoalUnit.YEAR, GoalUnit.QUARTER, GoalUnit.WEEK
@@ -55,7 +55,7 @@ class TestLine(TestCase):
         self.state = LedgerState().with_(self.expense, self.food, self.coffee)
 
     def give(self, category, amount, per=M):
-        self.state = self.state.with_(GoalRecord(uuid4(), dec(amount), category_id=category.id, per=per))
+        self.state = self.state.with_(CategoryGoalRecord(category.id, dec(amount), per))
 
     def line(self, category):
         return goal_line(self.state, CategoryView(self.state), category.id)
@@ -101,7 +101,7 @@ class TestLine(TestCase):
         self.assertIs(M, DEFAULT_UNIT)
 
     def test_the_note_of_a_whole_figure_has_no_cents(self):
-        above = GoalRecord(uuid4(), dec("1200"), category_id=self.food.id, per=Y)
-        below = GoalRecord(uuid4(), dec("500"), category_id=self.coffee.id, per=M)
+        above = CategoryGoalRecord(self.food.id, dec("1200"), Y)
+        below = CategoryGoalRecord(self.coffee.id, dec("500"), M)
         self.assertEqual("Held to about $100 a month by Food ($1,200 a year)",
                          held_note(below, above, dec("99.9999"), "Food"))

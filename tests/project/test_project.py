@@ -20,7 +20,7 @@ from budgie.project.format import APPLICATION_ID, LEGACY_APPLICATION_ID, SPEC, U
 
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit, GroupGoalRecord
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord, MembershipSource
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import (
@@ -31,7 +31,8 @@ from budgie.session.session import Session
 from budgie.ledger.state import LedgerState
 from budgie.utils.timeutil import UTC
 
-STORES = ("persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups", "memberships", "goals")
+STORES = ("persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups", "memberships",
+          "category_goals", "group_goals")
 
 
 def contents(state: LedgerState) -> dict[str, dict]:
@@ -64,10 +65,10 @@ def rich_state() -> LedgerState:
     condo = GroupRecord(uuid4(), "Condo – été", "#7F77DD", "closing & furniture")
     renos = GroupRecord(uuid4(), "Renos")
     state = state.with_(condo, renos).with_(MembershipRecord(condo.id, t1.id), MembershipRecord(condo.id, t3.id), MembershipRecord(renos.id, t1.id, MembershipSource.RULE))
-    state = state.with_(GoalRecord(uuid4(), Decimal("500.25"), category_id=food.id, per=GoalUnit.MONTH),
-        GoalRecord(uuid4(), Decimal("1E+3"), category_id=groceries.id, per=GoalUnit.YEAR),
-        GoalRecord(uuid4(), Decimal("20000.00"), group_id=condo.id),                     # a total: no unit
-        GoalRecord(uuid4(), Decimal("9007199254740993.01"), group_id=renos.id, per=GoalUnit.QUARTER))   # more digits than a float keeps
+    state = state.with_(CategoryGoalRecord(food.id, Decimal("500.25"), GoalUnit.MONTH),
+        CategoryGoalRecord(groceries.id, Decimal("1E+3"), GoalUnit.YEAR),
+        GroupGoalRecord(condo.id, Decimal("20000.00"), None),                     # a total: no unit
+        GroupGoalRecord(renos.id, Decimal("9007199254740993.01"), GoalUnit.QUARTER))   # more digits than a float keeps
     return state.with_(Categorization(groceries.id, CategorizationSource.AUTO_REGEX, 87.25, "DÉPÔT", r_regex.id).for_transaction(t1.id), Categorization(food.id, CategorizationSource.MANUAL).for_transaction(t2.id))
 
 
@@ -204,8 +205,8 @@ class TestRoundTrip(ProjectCase):
         self.assertEqual(2, len({c.parent_id is None for c in state.categories.values()}))
         self.assertEqual(2, len({r.category_id is None for r in state.rules.values()}))
         self.assertEqual(2, len({g.color is None for g in state.groups.values()}))
-        self.assertEqual({None, GoalUnit.MONTH, GoalUnit.YEAR, GoalUnit.QUARTER}, {g.per for g in state.goals.values()})
-        self.assertEqual(2, len({g.category_id is None for g in state.goals.values()}))
+        self.assertEqual({GoalUnit.MONTH, GoalUnit.YEAR}, {g.per for g in state.category_goals.values()})
+        self.assertEqual({None, GoalUnit.QUARTER}, {g.per for g in state.group_goals.values()})
         self.assertEqual({MembershipSource.MANUAL, MembershipSource.RULE}, {m.source for m in state.memberships.values()})
 
 
@@ -313,7 +314,8 @@ class TestIncrementalSave(ProjectCase):
         self.assertIs(self.state, again)      # a no-op change is the same state; a rebuilt one is tested next
         rebuilt = LedgerState.load([record for store in (
             self.state.persons, self.state.accounts, self.state.transactions, self.state.categories,
-            self.state.categorizations, self.state.rules, self.state.groups, self.state.memberships, self.state.goals)
+            self.state.categorizations, self.state.rules, self.state.groups, self.state.memberships, self.state.category_goals,
+            self.state.group_goals)
             for record in store.values()])
         self.assertIsNot(self.state, rebuilt)
         with patch("budgie.graph.container.connect", side_effect=AssertionError("the file must not be opened")):
@@ -586,10 +588,16 @@ class TestRefusingBadFiles(ProjectCase):
             "rule": "UPDATE nodes SET fields = '{not json' WHERE type = 'rule'",
             "rule ": "UPDATE nodes SET fields = json_set(fields, '$.spec.type', 'telepathy') WHERE type = 'rule'",
             "category": "UPDATE nodes SET fields = json_set(fields, '$.level', 'Nine') WHERE type = 'category'",
-            "goal": "UPDATE nodes SET fields = json_set(fields, '$.amount', '-5') WHERE type = 'goal'",
+            "category_goal": "UPDATE nodes SET fields = json_set(fields, '$.amount', '-5') WHERE type = 'category_goal'",
+            "group_goal": "UPDATE nodes SET fields = json_set(fields, '$.amount', '-5') WHERE type = 'group_goal'",
             "person": "UPDATE nodes SET fields = json_set(fields, '$.surprise', 1) WHERE type = 'person'",
-            # a goal that is on neither a category nor a group: its own check refuses it, as it does when it is built
-            "goal ": "UPDATE nodes SET fields = json_set(fields, '$.category_id', NULL, '$.group_id', NULL) WHERE type = 'goal'",
+            # a goal of a category with no unit: the type has no way to say it
+            "category_goal ": "UPDATE nodes SET fields = json_set(fields, '$.per', NULL) WHERE type = 'category_goal'",
+            # a goal that is not the goal its category (or its group and unit) gives: the id is derived, so it is refused
+            "category_goal  ": "UPDATE nodes SET fields = json_set(fields, '$.category_id', (SELECT c.id FROM nodes c WHERE c.type = 'category' AND c.id <> json_extract(nodes.fields, '$.category_id') LIMIT 1)) WHERE type = 'category_goal' AND id = (SELECT id FROM nodes WHERE type = 'category_goal' LIMIT 1)",
+            "group_goal ": "UPDATE nodes SET fields = json_set(fields, '$.per', 'MONTH') WHERE type = 'group_goal' AND json_extract(fields, '$.per') IS NULL",
+            # two goals for one category: a copy of the goal under another id (the id of a goal is its category's)
+            "category_goal   ": "INSERT INTO nodes SELECT type, 'b2a4bb9f-7c31-4d57-9b0a-3c0a2d9f9a11', fields FROM nodes WHERE type = 'category_goal' LIMIT 1",
         }
         original = self.path.read_bytes()
         for label, statement in cases.items():
@@ -600,8 +608,13 @@ class TestRefusingBadFiles(ProjectCase):
                 with self.assertRaises(ProjectError) as context:
                     ProjectFile.open(self.path)
                 message = str(context.exception)
-                self.assertIn(label.strip(), message)                       # the type
-                self.assertTrue(any(id_ in message for id_ in victims), message)   # and at least one record, by id
+                kind = label.strip()                                        # the type: by its name, or by its class
+                self.assertTrue(kind in message or kind.title().replace("_", "") + "Record" in message, message)
+                if "'$.amount', '-5'" in statement and kind.endswith("_goal"):
+                    # the kernel's check of an amount (``positive``) says the type, the field and the value, and not the id
+                    self.assertIn(f"{kind.title().replace('_', '')}Record.amount must be positive, not -5", message)
+                else:
+                    self.assertTrue(any(id_ in message for id_ in victims), message)   # and at least one record, by id
 
     def test_damage_that_reading_the_records_does_not_meet_is_found_too(self):
         project = ProjectFile.create(self.path)
@@ -1017,7 +1030,7 @@ class TestInfo(ProjectCase):
         info = ProjectFile.info(self.path)
         self.assertEqual(
             {"persons": 2, "accounts": 2, "categories": 4, "rules": 4, "transactions": 3, "categorizations": 2,
-             "groups": 2, "memberships": 3, "goals": 4}, info.counts)
+             "groups": 2, "memberships": 3, "category_goals": 2, "group_goals": 2}, info.counts)
         self.assertEqual((SCHEMA_VERSION, 0), (info.version, info.revision))
         self.assertTrue(info.created_at and info.saved_at)
         self.assertEqual(self.path, info.path)

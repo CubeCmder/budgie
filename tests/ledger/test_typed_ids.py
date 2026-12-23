@@ -13,7 +13,7 @@ from budgie.ledger.ids import AccountId, Id
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.categorization import Categorization
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit, GroupGoalRecord
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import KeywordSpec, RuleRecord
@@ -61,7 +61,8 @@ class TestIdsOfTheWrongKindAreRefusedAsTheIdOfARecord(TestCase):
             CategoryRecord: lambda i: CategoryRecord(i, "Income"),
             RuleRecord: lambda i: RuleRecord(i, a.root.id, KeywordSpec(("x",))),
             GroupRecord: lambda i: GroupRecord(i, "Other"),
-            GoalRecord: lambda i: GoalRecord(i, Decimal(5), category_id=a.root.id, per=GoalUnit.MONTH),
+            CategoryGoalRecord: lambda i: CategoryGoalRecord(a.root.id, Decimal(5), GoalUnit.MONTH, id=i),
+            GroupGoalRecord: lambda i: GroupGoalRecord(a.group.id, Decimal(5), None, id=i),
         }
         for kind, build in builders.items():
             with self.subTest(kind=kind.__name__):
@@ -113,10 +114,8 @@ class TestIdsOfTheWrongKindAreRefusedAsAReference(TestCase):
                 Id.new(CategoryRecord), "Food", a.as_category)),
             "RuleRecord.category_id": lambda: s.with_(RuleRecord(
                 Id.new(RuleRecord), Id(a.account.id, CategoryRecord), KeywordSpec(("x",)))),
-            "GoalRecord.category_id": lambda: s.with_(GoalRecord(
-                Id.new(GoalRecord), Decimal(3), category_id=Id(a.group.id, CategoryRecord), per=GoalUnit.MONTH)),
-            "GoalRecord.group_id": lambda: s.with_(GoalRecord(
-                Id.new(GoalRecord), Decimal(3), group_id=a.as_group)),
+            "CategoryGoalRecord.category_id": lambda: s.with_(CategoryGoalRecord(Id(a.group.id, CategoryRecord), Decimal(3), GoalUnit.MONTH)),
+            "GroupGoalRecord.group_id": lambda: s.with_(GroupGoalRecord(a.as_group, Decimal(3), None)),
             "MembershipRecord.group_id": lambda: s.with_(MembershipRecord(
                 Id(a.root.id, GroupRecord), a.txn.id)),
             "MembershipRecord.transaction_id": lambda: s.with_(MembershipRecord(
@@ -149,7 +148,7 @@ class TestTheAliasesNameTheirRecord(TestCase):
     def test_a_record_class_still_reads_its_hints_at_run_time(self):
         # The kernel reads the hints of every record; the alias of the id must not break that.
         for record in (PersonRecord, AccountRecord, TransactionRecord, CategoryRecord, RuleRecord, GroupRecord,
-                       GoalRecord, MembershipRecord):
+                       CategoryGoalRecord, GroupGoalRecord, MembershipRecord):
             with self.subTest(record=record.__name__):
                 hints = typing.get_type_hints(record)
                 self.assertIn("id", hints)

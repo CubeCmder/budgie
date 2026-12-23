@@ -17,7 +17,8 @@ from budgie.graph.encoding import codec_of
 from budgie.ledger.ids import Id
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit, GroupGoalRecord
+from budgie.ledger.records.groups import GroupRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import AmountConstraint, DateConstraint, Direction, KeywordSpec, RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
@@ -26,7 +27,7 @@ from budgie.ledger.schema import BUDGIE
 from budgie.ledger.state import LedgerState
 from budgie.ledger.violations import (
     AccountNameTaken, AmountLimitInvalid, AmountProblem, CategoryNameTaken, Dangling, DateLimitInvalid, DateProblem,
-    CategoryTooDeep, DeleteBlocked, GoalInvalid, GoalProblem, KeyTaken, LedgerRefused, LedgerMisused, RecordInvalid,
+    CategoryTooDeep, DeleteBlocked, GoalInvalid, KeyTaken, LedgerRefused, LedgerMisused, RecordInvalid,
     RecordMissing, ReferenceLoop, RootNotAKind, TimestampNotAware,
 )
 from budgie.utils.errors import Refused, Violation
@@ -235,21 +236,18 @@ class TestRecordsRefuseWithTypedViolations(TestCase):
         self.assertIsInstance(caught.exception, ValueError)
         return violation
 
-    def test_goals(self):
-        some = Id.new(CategoryRecord)
-        cases = {
-            GoalProblem.AMOUNT_NOT_POSITIVE: lambda: GoalRecord(Id.new(GoalRecord), Decimal(0), category_id=some,
-                                                                 per=GoalUnit.MONTH),
-            GoalProblem.TARGET_NOT_ONE: lambda: GoalRecord(Id.new(GoalRecord), Decimal(5), per=GoalUnit.MONTH),
-            GoalProblem.UNIT_MISSING: lambda: GoalRecord(Id.new(GoalRecord), Decimal(5), category_id=some),
-        }
-        for problem, build in cases.items():
-            with self.subTest(problem=problem):
-                violation = self.only(build)
+    def test_a_goal_is_refused_at_the_commit_for_its_amount(self):
+        """A goal has no check of its own any more: the kernel's ``positive`` on the amount refuses it at the commit, and
+        the ledger says it as a typed ``GoalInvalid``. (Unit and target are guaranteed by the two types.)"""
+        some = LedgerState().with_(CategoryRecord(Id.new(CategoryRecord), "Expense"))
+        (root,) = some.categories.values()
+        group = GroupRecord(Id.new(GroupRecord), "Trip")
+        for goal in (CategoryGoalRecord(root.id, Decimal(0), GoalUnit.MONTH), GroupGoalRecord(group.id, Decimal(0), None)):
+            with self.subTest(goal=type(goal).__name__):
+                violation = self.only(lambda: some.with_(group, goal))
                 self.assertIsInstance(violation, GoalInvalid)
-                self.assertIs(violation.problem, problem)
-        self.assertEqual(self.only(cases[GoalProblem.AMOUNT_NOT_POSITIVE]).render(),
-                         "a goal needs a positive amount, got 0")
+                self.assertEqual(violation.amount, Decimal(0))
+                self.assertEqual("a goal needs a positive amount, got 0", violation.render())
 
     def test_an_amount_limit(self):
         cases = {
@@ -290,13 +288,14 @@ class TestRecordsRefuseWithTypedViolations(TestCase):
         self.assertIsInstance(naive, TimestampNotAware)
         self.assertIn("a transaction date must be timezone-aware", naive.render())
 
-    def test_the_decoder_still_reports_such_a_record_as_rejected(self):
-        goal = GoalRecord(Id.new(GoalRecord), Decimal(5), category_id=Id.new(CategoryRecord), per=GoalUnit.MONTH)
+    def test_a_goal_with_an_amount_that_is_not_positive_is_read_and_then_refused_by_the_load(self):
+        group = GroupRecord(Id.new(GroupRecord), "Trip")
+        goal = GroupGoalRecord(group.id, Decimal(5), GoalUnit.MONTH)
         codec = codec_of(BUDGIE)
         data = codec.encode_fields(goal)
         data["amount"] = "0"
-        records, problems = codec.decode_rows([("goal", str(goal.id), __import__("json").dumps(data))])
-        self.assertEqual(records, [])
-        (problem,) = problems
-        self.assertIs(problem.code, DataCode.REJECTED)
-        self.assertIn("a goal needs a positive amount, got 0", problem.render())
+        records, problems = codec.decode_rows([("group_goal", str(goal.id), __import__("json").dumps(data))])
+        self.assertEqual([], problems)
+        with self.assertRaises(LedgerRefused) as caught:
+            LedgerState.load([group, *records])
+        self.assertIn("a goal needs a positive amount, got 0", caught.exception.violations[0].render())

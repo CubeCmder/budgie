@@ -448,7 +448,7 @@ class TestOnThePage(GuiCase):
         self.assertTrue(detail.startswith("$60 of"))
 
     def test_a_goal_that_is_removed_takes_the_row_away(self):
-        goal, = self.projects.state.goals.values()
+        goal, = self.projects.state.category_goals.values()
         from budgie.ledger.goals import remove_goal
         self.projects.apply(remove_goal(goal.id), "Remove the goal")
         self.assertTrue(self.card._list.isHidden())
@@ -685,7 +685,7 @@ class TestRowsCountedByPeriods(BudgetCase, GuiCase):
         self.assertTrue(self.card._left_out.isVisibleTo(self.card))
 
     def test_when_no_budget_has_a_period_the_message_stands_alone(self):
-        self.state = self.state.without(*list(self.state.goals))
+        self.state = self.state.without(*list(self.state.category_goals), *list(self.state.group_goals))
         self.goal(self.housing, 5000, per=GoalUnit.YEAR)
         self.show(FREE, AFTER)
         self.assertTrue(self.card._list.isHidden())

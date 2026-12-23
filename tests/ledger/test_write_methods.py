@@ -9,13 +9,13 @@ from decimal import Decimal
 from unittest import TestCase
 from uuid import uuid4
 
-from budgie.ledger.goals import goals_on_category, set_category_goal
+from budgie.ledger.goals import goal_of, set_category_goal
 from budgie.ledger.grouping import create_group_with
 from budgie.ledger.ids import Id
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import RegexSpec, RuleRecord
@@ -24,7 +24,7 @@ from budgie.ledger.refusals import LedgerMisused
 from budgie.ledger.state import LedgerState
 
 STORES = ("persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups", "memberships",
-          "goals")
+          "category_goals", "group_goals")
 
 
 def made_in_one_commit(before: LedgerState, after: LedgerState) -> bool:
@@ -54,7 +54,7 @@ class Ledger(TestCase):
         self.filed = Categorization(self.food.id, CategorizationSource.AUTO_REGEX, 90.0, "one", self.rule.id)
         self.group = GroupRecord(Id.new(GroupRecord), "Trip")
         self.member = MembershipRecord(self.group.id, self.t1.id)
-        self.goal = GoalRecord(Id.new(GoalRecord), Decimal(100), category_id=self.food.id, per=GoalUnit.MONTH)
+        self.goal = CategoryGoalRecord(self.food.id, Decimal(100), GoalUnit.MONTH)
         self.state = LedgerState().with_(
             self.pat, self.account, self.other, self.t1, self.t2, self.expense, self.food, self.rule,
             self.filed.for_transaction(self.t1.id), self.group, self.member, self.goal)
@@ -136,7 +136,7 @@ class TestWithout(Ledger):
         unlinked = self.state.without(self.rule.id)       # unlink: the categorization stays, its link to the rule cleared
         self.assertIsNone(unlinked.categorizations[self.t1.id].matched_rule_id)
         detached = self.state.without(self.food.id)       # a category takes its categorizations and goals, keeps its rule
-        self.assertEqual((0, 0), (len(detached.categorizations), len(detached.goals)))
+        self.assertEqual((0, 0), (len(detached.categorizations), len(detached.category_goals)))
         self.assertIsNone(detached.rules[self.rule.id].category_id)
 
 
@@ -179,7 +179,7 @@ class TestEdit(Ledger):
 
     def test_nothing_is_the_same_state(self):
         self.assertIs(self.state, self.state.edit())
-        self.assertIs(self.state, self.state.edit(put=[self.pat], delete=[Id.new(GoalRecord)]))
+        self.assertIs(self.state, self.state.edit(put=[self.pat], delete=[Id.new(CategoryGoalRecord)]))
 
     def test_a_put_and_a_delete_of_the_same_id_is_a_misuse(self):
         with self.assertRaises(LedgerMisused):
@@ -206,13 +206,13 @@ class TestEdit(Ledger):
 class TestChangesThatWereSeveralCommits(Ledger):
     """A change of the ledger is one commit, so it is checked, undone and saved as one."""
 
-    def test_setting_a_goal_that_has_extras_is_one_commit(self):
-        extra = GoalRecord(Id.new(GoalRecord), Decimal(7), category_id=self.food.id, per=GoalUnit.WEEK)
-        crowded = self.state.with_(extra)
-        after = set_category_goal(self.food.id, Decimal(250), GoalUnit.MONTH)(crowded)
-        self.assertTrue(made_in_one_commit(crowded, after))
-        (only,) = goals_on_category(after, self.food.id)
-        self.assertEqual(Decimal(250), only.amount)
+    def test_setting_a_goal_is_one_commit_that_edits_the_goal_the_category_has(self):
+        after = set_category_goal(self.food.id, Decimal(250), GoalUnit.WEEK)(self.state)
+        self.assertTrue(made_in_one_commit(self.state, after))
+        only = goal_of(after, self.food.id)
+        assert only is not None
+        self.assertEqual((self.goal.id, Decimal(250), GoalUnit.WEEK), (only.id, only.amount, only.per))
+        self.assertEqual(1, len(after.category_goals))
 
     def test_a_new_group_with_its_members_is_one_commit(self):
         fresh = GroupRecord(Id.new(GroupRecord), "Fresh")

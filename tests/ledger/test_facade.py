@@ -28,7 +28,7 @@ from budgie.ledger.schema import BUDGIE
 from budgie.ledger.state import LedgerState
 
 STORES = ("persons", "accounts", "transactions", "categories", "categorizations", "rules", "groups", "memberships",
-          "goals")
+          "category_goals", "group_goals")
 
 
 def txn(account: AccountRecord, text: str = "X") -> TransactionRecord:

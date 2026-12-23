@@ -40,9 +40,9 @@ class TestRegistration(TestCase):
         self.assertEqual(len(set(NAMESPACES.values())), len(NAMESPACES))        # no two types share a namespace
         self.assertEqual(set(NAMESPACES), {*BUDGIE.nodes, *BUDGIE.enums})
 
-    def test_the_nine_stores_are_the_nine_node_types(self):
+    def test_the_ten_stores_are_the_ten_node_types(self):
         self.assertEqual({"person", "account", "transaction", "category", "categorization", "rule", "group",
-                          "membership", "goal"}, set(BUDGIE.nodes))
+                          "membership", "category_goal", "group_goal"}, set(BUDGIE.nodes))
 
     def test_the_manifest_is_stable_and_round_trips(self):
         manifest = build_manifest(BUDGIE, 1)

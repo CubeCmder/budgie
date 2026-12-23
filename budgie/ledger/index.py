@@ -14,11 +14,11 @@ from collections.abc import Collection
 from typing import Optional, cast
 
 from budgie.graph import Graph, Id
-from budgie.ledger.ids import AccountId, CategoryId, GoalId, GroupId, MembershipId, PersonId, RuleId, TransactionId
+from budgie.ledger.ids import AccountId, CategoryGoalId, CategoryId, GroupGoalId, GroupId, MembershipId, PersonId, RuleId, TransactionId
 from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.records.categories import CategoryRecord
 from budgie.ledger.records.categorization import Categorization
-from budgie.ledger.records.goals import GoalRecord
+from budgie.ledger.records.goals import CategoryGoalRecord, GroupGoalRecord
 from budgie.ledger.records.groups import MembershipRecord
 from budgie.ledger.records.rules import RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
@@ -97,13 +97,13 @@ class LedgerIndex:
         """Ids of the memberships of a transaction (one per group it is in)."""
         return self._referrers(MembershipRecord, "transaction_id", transaction_id)
 
-    def goals_for_category(self, category_id: CategoryId) -> Collection[GoalId]:
-        """Ids of the goals set on a category."""
-        return self._referrers(GoalRecord, "category_id", category_id)
+    def goals_for_category(self, category_id: CategoryId) -> Collection[CategoryGoalId]:
+        """Id of the goal set on a category: none or one, since the id of a category goal derives from the category."""
+        return self._referrers(CategoryGoalRecord, "category_id", category_id)
 
-    def goals_for_group(self, group_id: GroupId) -> Collection[GoalId]:
-        """Ids of the goals set on a group."""
-        return self._referrers(GoalRecord, "group_id", group_id)
+    def goals_for_group(self, group_id: GroupId) -> Collection[GroupGoalId]:
+        """Ids of the goals set on a group: at most one for each unit, and one for a total."""
+        return self._referrers(GroupGoalRecord, "group_id", group_id)
 
     def verify(self) -> None:
         """Assert the carried-forward index equals one rebuilt from the records (for tests).

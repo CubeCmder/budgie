@@ -24,7 +24,8 @@ _NOUNS: dict[str, tuple[str, str]] = {
     "rules": ("rule", "rules"),
     "groups": ("group", "groups"),
     "memberships": ("grouped transaction", "grouped transactions"),
-    "goals": ("goal", "goals"),
+    "category_goals": ("goal", "goals"),
+    "group_goals": ("goal", "goals"),      # the same noun: a person does not tell the two types of goal apart
 }
 
 DEFAULT_LABEL = "Change"
@@ -44,10 +45,16 @@ def describe_diff(diff: StateDiff) -> str:
         For example ``"+12 categories, +80 rules"`` or ``"~1 transaction"``: ``+`` added, ``-`` removed,
         ``~`` edited, each with the collection's name. ``"no changes"`` for an empty diff.
     """
-    parts: list[str] = []
-    for name, (singular, plural) in _NOUNS.items():
+    # Stores that share a noun (the two kinds of goal) are counted together, at the place of the first.
+    sizes: dict[tuple[str, str], list[int]] = {}
+    for name, nouns in _NOUNS.items():
         part: Any = getattr(diff, name)
-        for sign, size in (("+", len(part.added)), ("-", len(part.removed)), ("~", len(part.changed))):
+        counted = sizes.setdefault(nouns, [0, 0, 0])
+        for position, size in enumerate((len(part.added), len(part.removed), len(part.changed))):
+            counted[position] += size
+    parts: list[str] = []
+    for (singular, plural), counted in sizes.items():
+        for sign, size in zip("+-~", counted):
             if size:
                 parts.append(f"{sign}{size} {singular if size == 1 else plural}")
     return ", ".join(parts) or "no changes"

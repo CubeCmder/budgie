@@ -5,9 +5,9 @@ from uuid import uuid4
 
 import pytest
 
-from budgie.ledger.goals import goals_on_category
+from budgie.ledger.goals import goal_of
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit
 from tests.gui.test_gui_smoke import HAVE_QT, GuiCase, flush
 
 pytestmark = pytest.mark.integration
@@ -52,12 +52,13 @@ class GoalEditorCase(GuiCase):
         return next(b for b in self.editor().findChildren(QToolButton) if b.toolTip() == tooltip)
 
     def give(self, category, amount, per=M):
-        goal = GoalRecord(uuid4(), dec(amount), category_id=category.id, per=per)
+        goal = CategoryGoalRecord(category.id, dec(amount), per)
         self.projects.apply(lambda s: s.with_(goal), "Give a goal")
         return goal
 
     def goals(self, category):
-        return goals_on_category(self.projects.state, category.id)
+        found = goal_of(self.projects.state, category.id)       # none or one: a category has one goal
+        return (found,) if found is not None else ()
 
     def last_label(self):
         return self.projects.history().current.label

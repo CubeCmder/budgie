@@ -54,13 +54,14 @@ from budgie.graph import CommitRejected, Graph, Node
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
 from budgie.ledger.records.categories import CategoryRecord, CategoryType, canonical_kind
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit, GroupGoalRecord
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord, MembershipSource
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import (
     AllOf, AmountConstraint, AnyOf, DateConstraint, KeywordSpec, MatchField, Not, RegexSpec, RuleRecord,
 )
 from budgie.ledger.records.transaction import TransactionRecord
+from budgie.ledger.refusals import refuse_invalid
 from budgie.ledger.schema import BUDGIE
 from budgie.ledger.state import LedgerState
 from budgie.project import specs
@@ -381,8 +382,44 @@ def check_id_clashes(data: LegacyData, namer: Namer) -> list[Problem]:
             for ident, tables in owner.items() if len(tables) > 1]
 
 
+#: What to do about several goals on one category, in the words of the old app. Its Goal section shows one goal, the one with the
+#: shortest unit (the lower id when two have one unit); a change of that goal, to another amount or another unit, keeps it and deletes
+#: the others, so changing it to what is wanted is the way to one goal. (Its x button deletes the shown goal and then shows the next,
+#: so it cannot tell when one is left.)
+_TODO_CATEGORY_GOALS: Final = (
+    "In the app that made the file, open Categories, select the category and look at its Goal section: it shows one goal, "
+    "the one with the shortest unit. Change that goal to the amount and unit that should stay (change the amount, or pick "
+    "another unit; if it already is what should stay, change the amount to another number and then back). The change "
+    "deletes the other goals of the category and keeps one.")
+
+#: What to do about several goals on one group and unit. No page of the app, old or new, shows or removes a goal on a group.
+_TODO_GROUP_GOALS: Final = (
+    "No page of the app shows or removes the goals of a group, so they cannot be corrected there. Either delete the group in the app "
+    "(Groups, select it, Delete: this removes the group with all of its goals and its list of transactions, never the "
+    "transactions, so add the group again and put the transactions back in it if it is wanted), or ask the developer of "
+    "Budgie to remove the extra goals from a copy of the file.")
+
+
 def check_goals(data: LegacyData, namer: Namer) -> list[Problem]:
-    """Two goals for one category, two for one group and unit, and two roots of one kind that both carry a goal."""
+    """Two goals that the new model would make one: it has one for a category, and one for a group and unit.
+
+    The new model derives the id of a goal from what it is set on, so two old goals for one category (whatever their units
+    or amounts), two for one group and unit, or two for the level-One categories of one kind that become one category
+    (``repair_roots``) would be one record. The tool stops here, before anything is built, and says which goals they
+    are; ``build_records`` and ``prove`` check once more that none slipped through.
+
+    Parameters
+    ----------
+    data : LegacyData
+        The decoded file.
+    namer : Namer
+        Names the rows for the report.
+
+    Returns
+    -------
+    list[Problem]
+        ``"goals_category"``, ``"goals_group"`` and ``"goals_roots"`` problems, one for each set of goals that clash.
+    """
     found: list[Problem] = []
     by_category: dict[uuid.UUID, list[Row]] = {}
     by_group: dict[tuple[uuid.UUID, str | None], list[Row]] = {}
@@ -397,15 +434,15 @@ def check_goals(data: LegacyData, namer: Namer) -> list[Problem]:
                 "goals_category", namer.category(category), str(category),
                 f"it has {len(goals)} goals ({'; '.join(f'{g['amount']} {g['per']}' for g in goals)}); the new model "
                 f"keeps one",
-                "In the app, open Categories, select the category and remove its goal in the Goal section until one "
-                "is left (the app uses the first one it finds)."))
+                _TODO_CATEGORY_GOALS))
     for (group, per), goals in by_group.items():
         if len(goals) > 1:
             unit = per if per else "no unit (a total)"
             found.append(Problem(
                 "goals_group", namer.group(group), str(group),
-                f"it has {len(goals)} goals for the same unit ({unit}: {'; '.join(str(g['amount']) for g in goals)})",
-                "In the app, open Groups, select the group and remove the extra goals until one is left for each unit."))
+                f"it has {len(goals)} goals for the same unit ({unit}: {'; '.join(str(g['amount']) for g in goals)}); "
+                f"the new model keeps one for each unit",
+                _TODO_GROUP_GOALS))
     roots = [row for row in data.rows["categories"] if row["parent_id"] is None]
     for kind in KINDS:
         carrying = [row for row in roots if canonical_kind(row["name"]) == kind and row["id"] in by_category]
@@ -415,8 +452,8 @@ def check_goals(data: LegacyData, namer: Namer) -> list[Problem]:
             found.append(Problem(
                 "goals_roots", f'the level-One categories called {kind}', ", ".join(str(r["id"]) for r in carrying),
                 f"{len(carrying)} of them carry a goal: {names}. They become one category, which can hold one goal",
-                f"In the app, open Categories and remove the goal of all but one of the level-One categories called "
-                f"{kind}."))
+                f"In the app that made the file, open Categories, select each of the level-One categories called {kind} "
+                f"except the one whose goal should stay, and press the x beside its goal in the Goal section."))
     return found
 
 
@@ -746,8 +783,41 @@ def _build(table: str, row: Row) -> Node:
         return GroupRecord(row["id"], row["name"], row["color"], row["note"])
     if table == "memberships":
         return MembershipRecord(row["group_id"], row["transaction_id"], MembershipSource(row["source"]))
-    return GoalRecord(row["id"], row["amount"], row["category_id"], row["group_id"],
-                      None if row["per"] is None else GoalUnit(row["per"]))
+    return _build_goal(row)
+
+
+def _build_goal(row: Row) -> CategoryGoalRecord | GroupGoalRecord:
+    """The goal of the new model for one (repaired) row of the old table: its id is derived, so the old id is not kept.
+
+    Parameters
+    ----------
+    row : Row
+        An old goal: an amount, a category or a group, and a unit.
+
+    Returns
+    -------
+    CategoryGoalRecord or GroupGoalRecord
+        A goal on a category (it needs a unit) or on a group (the unit may be none: a total).
+
+    Raises
+    ------
+    ValueError
+        When the goal is on both or on neither, a goal on a category has no unit, or the amount is not a positive number
+        (the ledger's own sentence).
+    """
+    category_id, group_id = row["category_id"], row["group_id"]
+    per = None if row["per"] is None else GoalUnit(row["per"])
+    goal: CategoryGoalRecord | GroupGoalRecord
+    if (category_id is None) == (group_id is None):
+        raise ValueError("a goal is set on a category or on a group, and on exactly one of them")
+    if category_id is not None:
+        if per is None:
+            raise ValueError("a goal on a category needs a unit of time (per week, month, quarter or year)")
+        goal = CategoryGoalRecord(category_id, row["amount"], per)
+    else:
+        goal = GroupGoalRecord(group_id, row["amount"], per)
+    refuse_invalid(goal)       # the amount: the kernel's check, in the ledger's sentence
+    return goal
 
 
 def build_records(rows: dict[str, list[Row]], namer: Namer) -> tuple[list[Node], list[Problem]]:
@@ -767,15 +837,27 @@ def build_records(rows: dict[str, list[Row]], namer: Namer) -> tuple[list[Node],
     """
     records: list[Node] = []
     problems: list[Problem] = []
+    goal_rows: dict[uuid.UUID, Row] = {}                     # the goal that made each derived id, to see two make one
     for table in legacy_v7.TABLE_COLUMNS:
         for row in rows[table]:
             try:
-                records.append(_build(table, row))
+                record = _build(table, row)
             except (ValueError, TypeError, ArithmeticError, KeyError) as error:
                 problems.append(Problem(
                     "refused", namer.row(table, row), _key(table, row), f"the new model refuses it: {error}",
                     "In the app, open it and correct the value the message names (or delete it if it is not needed), then "
                     "run this tool again."))
+                continue
+            if table == "goals":
+                earlier = goal_rows.setdefault(record.id, row)
+                if earlier is not row:                       # ``check_goals`` stops this first; this is its second lock
+                    problems.append(Problem(
+                        "goals_clash", namer.row(table, row), _key(table, row),
+                        f"it would be the same goal as {namer.row(table, earlier)} ({_key(table, earlier)}): the new model "
+                        f"has one goal for a category, and one for a group and unit",
+                        _TODO_GROUP_GOALS if row["group_id"] is not None else _TODO_CATEGORY_GOALS))
+                    continue
+            records.append(record)
     return records, problems
 
 
@@ -863,7 +945,8 @@ def rows_of_state(state: LedgerState) -> dict[str, dict[str, Row]]:
     """The content of a ledger state as plain rows, in the shape the proof compares: ``{table: {key: row}}``.
 
     Written here, with its own code, so the proof does not lean on the code that wrote the file. A membership has no
-    ``id`` (it is derived by the new model). A category's ``level`` is not in the file: it is the derived one
+    ``id`` (it is derived by the new model), and a goal is keyed by what it is set on (``_goal_target``), also without an
+    ``id``: the ids of the old goals are not kept. A category's ``level`` is not in the file: it is the derived one
     (``LedgerState.level_of``), so the proof compares it with the level the source held.
 
     Parameters
@@ -905,11 +988,55 @@ def rows_of_state(state: LedgerState) -> dict[str, dict[str, Row]]:
     for m in state.memberships.values():
         out["memberships"][f"{m.group_id}/{m.transaction_id}"] = _canon({
             "group_id": m.group_id, "transaction_id": m.transaction_id, "source": m.source.value})
-    for goal in state.goals.values():
-        out["goals"][str(goal.id)] = _canon({
-            "id": goal.id, "amount": goal.amount, "category_id": goal.category_id, "group_id": goal.group_id,
-            "per": None if goal.per is None else goal.per.value})
+    for category_goal in state.category_goals.values():
+        out["goals"][_goal_target(category_goal.category_id, None, category_goal.per.value)] = _canon({
+            "amount": category_goal.amount, "category_id": category_goal.category_id, "group_id": None,
+            "per": category_goal.per.value})
+    for group_goal in state.group_goals.values():
+        out["goals"][_goal_target(None, group_goal.group_id, None if group_goal.per is None else group_goal.per.value)] = _canon({
+            "amount": group_goal.amount, "category_id": None, "group_id": group_goal.group_id,
+            "per": None if group_goal.per is None else group_goal.per.value})
     return out
+
+
+def _goal_target(category_id: uuid.UUID | None, group_id: uuid.UUID | None, per: str | None) -> str:
+    """What a goal is set on, as the new model tells goals apart: a category, or a group and a unit (none is a total).
+
+    The ids of the old goals are not kept (the new ones derive from this), so this is what pairs an old goal with a new one.
+    """
+    if category_id is not None:
+        return f"category {category_id}"
+    return f"group {group_id} {per or 'total'}"
+
+
+def pair_goals(goals: dict[str, Row]) -> tuple[dict[str, Row], list[str]]:
+    """The expected goals, by what each is set on instead of by the id of the old goal.
+
+    Parameters
+    ----------
+    goals : dict[str, Row]
+        The goals of the source after the log of changes (``expected_rows``), by old id, in the proof's form.
+
+    Returns
+    -------
+    tuple[dict[str, Row], list[str]]
+        The goals by target, without their old ids, and one line for each set of goals that would be one: the new
+        model could not hold them apart, so the new file would hold fewer goals than the source.
+    """
+    paired: dict[str, Row] = {}
+    first: dict[str, str] = {}                              # the old id of the goal that took each target
+    clashes: list[str] = []
+    for old_id in sorted(goals):
+        row = goals[old_id]
+        target = _goal_target(None if row["category_id"] is None else uuid.UUID(row["category_id"]),
+                              None if row["group_id"] is None else uuid.UUID(row["group_id"]), row["per"])
+        if target in paired:
+            clashes.append(f"two goals of the source are one goal in the new model ({target}): {first[target]} and {old_id}")
+            continue
+        first[target] = old_id
+        paired[target] = {name: value for name, value in row.items() if name != "id"}
+    return paired, clashes
+
 
 
 def expected_rows(data: LegacyData, changes: Iterable[Change]) -> tuple[dict[str, dict[str, Row]], list[str]]:
@@ -985,6 +1112,9 @@ def prove(data: LegacyData, changes: Sequence[Change], project: Path) -> list[st
     expected, errors = expected_rows(data, changes)
     differences += errors
     actual = rows_of_state(state)
+    old_goals = len(expected["goals"])
+    expected["goals"], clashes = pair_goals(expected["goals"])      # the ids of the goals are not kept: pair them by target
+    differences += clashes
     for table in legacy_v7.TABLE_COLUMNS:
         want, have = expected[table], actual[table]
         for key in sorted(want.keys() - have.keys()):
@@ -997,15 +1127,17 @@ def prove(data: LegacyData, changes: Sequence[Change], project: Path) -> list[st
                     if want[key].get(name) != have[key].get(name):
                         differences.append(f"{_NOUN[table]} {key}: {name} is {have[key].get(name)!r} in the new file, "
                                            f"expected {want[key].get(name)!r}")
-        if len(want) != len(have):
-            differences.append(f"count of {table}: {len(have)} in the new file, {len(want)} expected")
+        if len(want) != len(have) or (table == "goals" and old_goals != len(have)):
+            differences.append(f"count of {table}: {len(have)} in the new file, {old_goals if table == 'goals' else len(want)} expected")
     stored = {"persons": info.counts["persons"], "accounts": info.counts["accounts"],
               "transactions": info.counts["transactions"], "categories": info.counts["categories"],
               "categorizations": info.counts["categorizations"], "rules": info.counts["rules"],
-              "groups": info.counts["groups"], "memberships": info.counts["memberships"], "goals": info.counts["goals"]}
+              "groups": info.counts["groups"], "memberships": info.counts["memberships"],
+              "goals": info.counts["category_goals"] + info.counts["group_goals"]}
     for table, count in stored.items():
-        if count != len(expected[table]):
-            differences.append(f"the file's own count of {table} is {count}, expected {len(expected[table])}")
+        wanted = old_goals if table == "goals" else len(expected[table])
+        if count != wanted:
+            differences.append(f"the file's own count of {table} is {count}, expected {wanted}")
     sums: defaultdict[str, Decimal] = defaultdict(Decimal)
     for row in data.rows["transactions"]:
         sums[str(row["account_id"])] += row["amount"]

@@ -14,7 +14,7 @@ from budgie.ledger.ids import Id
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import RegexSpec, RuleRecord
@@ -59,7 +59,7 @@ class Household(TestCase):
         self.rule = RuleRecord(Id.new(RuleRecord), self.food.id, RegexSpec("LOBLAWS"))
         self.trip = GroupRecord(Id.new(GroupRecord), "Trip", "#BA7517")
         self.condo = GroupRecord(Id.new(GroupRecord), "Condo")
-        self.goal = GoalRecord(Id.new(GoalRecord), Decimal(300), category_id=self.food.id, per=GoalUnit.MONTH)
+        self.goal = CategoryGoalRecord(self.food.id, Decimal(300), GoalUnit.MONTH)
         self.seed = LedgerState().with_(
             self.ana, self.ben, self.chequing, self.visa, self.bens, self.joint,
             self.expense, self.income, self.transfer, self.food, self.rent, self.groceries, self.salary, self.card,

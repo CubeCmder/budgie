@@ -233,9 +233,11 @@ def rows_from_state(state: Any) -> dict[str, list[tuple[Any, ...]]]:
     for m in state.memberships.values():
         rows["memberships"].append((membership_row_id(str(m.group_id), str(m.transaction_id)), str(m.group_id),
                                     str(m.transaction_id), m.source.value))
-    for goal in state.goals.values():
-        rows["goals"].append((str(goal.id), str(goal.amount), _text(goal.category_id), _text(goal.group_id),
-                              None if goal.per is None else goal.per.value))
+    for goal in state.category_goals.values():
+        rows["goals"].append((str(goal.id), str(goal.amount), str(goal.category_id), None, goal.per.value))
+    for group_goal in state.group_goals.values():
+        rows["goals"].append((str(group_goal.id), str(group_goal.amount), None, str(group_goal.group_id),
+                              None if group_goal.per is None else group_goal.per.value))
     return rows
 
 

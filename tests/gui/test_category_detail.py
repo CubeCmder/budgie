@@ -9,7 +9,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QLineEdit, QMessageBox, QPushButton, QToolButton
 
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit
 from tests.gui.test_gui_smoke import GuiCase, flush
 
 pytestmark = pytest.mark.integration
@@ -162,7 +162,7 @@ class TestTheViewStaysPut(GuiCase):
         self.detail.show_node(self.projects.state, self.page_._view, self.page_._rows, ("cat", self.food.id))
         self.settle()
         self.assertEqual(400, self.detail.verticalScrollBar().value())
-        goal = GoalRecord(uuid4(), Decimal("100"), category_id=self.food.id, per=GoalUnit.MONTH)
+        goal = CategoryGoalRecord(self.food.id, Decimal("100"), GoalUnit.MONTH)
         self.projects.apply(lambda s: s.with_(goal), "Give a goal")      # a change of the ledger
         self.settle()
         self.assertEqual(400, self.detail.verticalScrollBar().value())

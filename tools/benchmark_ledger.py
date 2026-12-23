@@ -45,7 +45,7 @@ from budgie.ledger.ids import Id, TransactionId  # noqa: E402
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention  # noqa: E402
 from budgie.ledger.records.categories import CategoryRecord  # noqa: E402
 from budgie.ledger.records.categorization import Categorization, CategorizationSource  # noqa: E402
-from budgie.ledger.records.goals import GoalRecord, GoalUnit  # noqa: E402
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit, GroupGoalRecord  # noqa: E402
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord  # noqa: E402
 from budgie.ledger.records.person import PersonRecord  # noqa: E402
 from budgie.ledger.records.rules import RegexSpec, RuleRecord  # noqa: E402
@@ -148,8 +148,9 @@ def build_synthetic(seed: int = SEED, n_transactions: int = N_TRANSACTIONS) -> t
     groups = [GroupRecord(_uid(rng, GroupRecord), "Condo"), GroupRecord(_uid(rng, GroupRecord), "Trip")]
     memberships = [MembershipRecord(groups[i % 2].id, t.id) for i, t in enumerate(transactions[:600])]
     expense_mids = [c for c in mids if c.name.startswith("Expense")]
-    goals = [GoalRecord(_uid(rng, GoalRecord), Decimal(300 + 50 * i), category_id=expense_mids[i].id, per=GoalUnit.MONTH)
-             for i in range(3)] + [GoalRecord(_uid(rng, GoalRecord), Decimal(5000), group_id=groups[0].id)]
+    goals: list[CategoryGoalRecord | GroupGoalRecord] = [
+        *(CategoryGoalRecord(expense_mids[i].id, Decimal(300 + 50 * i), GoalUnit.MONTH) for i in range(3)),
+        GroupGoalRecord(groups[0].id, Decimal(5000), None)]
 
     state = (LedgerState().with_(*persons).with_(*accounts).with_(*categories)
              .with_(*rules).with_(*groups).with_(*transactions)
@@ -360,7 +361,7 @@ def main() -> None:
     build_time, (state, categorizations) = timed(build_synthetic)
     add("build synthetic ledger (not a benchmark)", sec(build_time),
         f"{len(state.transactions)} txns, {len(state.accounts)} accounts, {len(state.categories)} categories, "
-        f"{len(state.rules)} rules, {len(state.memberships)} memberships, {len(state.goals)} goals")
+        f"{len(state.rules)} rules, {len(state.memberships)} memberships, {len(state.category_goals) + len(state.group_goals)} goals")
 
     samples_time, samples = timed(load_samples)
     add("import the scrambled samples", sec(samples_time), f"{len(samples.transactions)} txns, {len(samples.accounts)} accounts")
@@ -413,7 +414,8 @@ def main() -> None:
     records_for_index = [record for store in (
         full_state_for_index.persons, full_state_for_index.accounts, full_state_for_index.transactions,
         full_state_for_index.categories, full_state_for_index.categorizations, full_state_for_index.rules,
-        full_state_for_index.groups, full_state_for_index.memberships, full_state_for_index.goals)
+        full_state_for_index.groups, full_state_for_index.memberships, full_state_for_index.category_goals,
+        full_state_for_index.group_goals)
         for record in store.values()]
     add("build a state and its index from records (LedgerState.load)", sec(median_of(fresh_index)),
         f"median of {REPEATS}")

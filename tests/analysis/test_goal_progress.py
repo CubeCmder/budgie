@@ -14,7 +14,7 @@ from budgie.analysis.span import Span
 from budgie.ledger.records.account import AccountRecord, AccountType
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit, GroupGoalRecord
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
@@ -66,7 +66,7 @@ class World(TestCase):
         return txn
 
     def goal(self, category=None, amount="500", per=M, group=None):
-        record = GoalRecord(uuid4(), dec(amount), category.id if category else None, group.id if group else None, per)
+        record = (CategoryGoalRecord(category.id, dec(amount), per) if category else GroupGoalRecord(group.id, dec(amount), per))
         self.state = self.state.with_(record)
         return record
 
@@ -243,7 +243,7 @@ class TestTheHierarchyAcrossUnits(World):
         near = self.goal(self.food, "300")
         child = self.goal(self.groceries, "900")
         self.assertEqual(allowance(self.state, child, MARCH).capped_by, top)
-        self.state = self.state.with_(GoalRecord(top.id, dec("10000"), top.category_id, None, Y))
+        self.state = self.state.with_(CategoryGoalRecord(top.category_id, dec("10000"), Y))
         self.assertEqual(allowance(self.state, child, MARCH).capped_by, near)         # about 850 for March
 
     def test_a_goal_with_no_unit_takes_no_span(self):
@@ -286,8 +286,14 @@ class TestTheTypicalCap(World):
         child = self.goal(self.groceries, "900")
         self.assertEqual(typical_cap(self.state, child)[0], near)
 
-    def test_a_goal_with_no_unit_is_not_held(self):
-        self.assertIsNone(typical_cap(self.state, self.goal(group=self.trip, amount="350", per=None)))
+    def test_a_goal_on_a_group_is_never_held_by_a_category_goal(self):
+        """A group goal has nothing above it, whatever the categories hold: not for a span, not for the average unit."""
+        self.goal(self.expense, "10")
+        self.goal(self.food, "10")
+        for per in (None, M, Y):
+            with self.subTest(per=per):
+                held = allowance(self.state, self.goal(group=self.trip, amount="350", per=per), MARCH)
+                self.assertIsNone(held.capped_by)
 
 
 class TestTheStanding(World):
@@ -403,14 +409,24 @@ class TestAllGoals(World):
         found = goals_progress(self.state, everything, everything, MARCH, LATE)
         self.assertEqual([p.goal for p in found], [food, food_year, fun, trip])
 
-    def test_goals_that_a_file_gave_one_category_go_from_the_shortest_unit_to_the_longest(self):
-        goals = {unit: self.goal(self.food, "100", per=unit)
-                 for unit in (GoalUnit.YEAR, GoalUnit.WEEK, GoalUnit.QUARTER, GoalUnit.MONTH)}
+    def test_the_goals_of_a_group_go_from_the_total_to_the_longest_unit(self):
+        goals = {unit: self.goal(group=self.trip, amount="100", per=unit)
+                 for unit in (GoalUnit.YEAR, None, GoalUnit.WEEK, GoalUnit.QUARTER, GoalUnit.MONTH)}
         everything = build_entries(self.state)
         found = goals_progress(self.state, everything, everything, MARCH, LATE)
         self.assertEqual([p.goal.per for p in found],
-                         [GoalUnit.WEEK, GoalUnit.MONTH, GoalUnit.QUARTER, GoalUnit.YEAR])
+                         [None, GoalUnit.WEEK, GoalUnit.MONTH, GoalUnit.QUARTER, GoalUnit.YEAR])
         self.assertEqual({p.goal for p in found}, set(goals.values()))
+
+    def test_the_goals_of_two_groups_go_by_the_name_of_the_group_after_those_of_the_categories(self):
+        ahead = GroupRecord(uuid4(), "Ahead")
+        self.state = self.state.with_(ahead)
+        trip = self.goal(group=self.trip, amount="100", per=M)
+        first = self.goal(group=ahead, amount="100", per=M)
+        food = self.goal(self.food, "500")
+        everything = build_entries(self.state)
+        found = goals_progress(self.state, everything, everything, MARCH, LATE)
+        self.assertEqual([p.goal for p in found], [food, first, trip])
 
     def test_there_are_none_without_goals(self):
         self.assertEqual(goals_progress(self.state, [], [], MARCH, LATE), [])
@@ -495,7 +511,7 @@ class TestTheWindow(World):
     WEEK_INTO_2027 = Span.of(Period.WEEK, date(2026, 12, 30))           # Monday 28 December to Sunday 3 January
 
     def window(self, per, span=MARCH):
-        return goal_window(GoalRecord(uuid4(), dec(100), self.food.id, None, per), span)
+        return goal_window(CategoryGoalRecord(self.food.id, dec(100), per), span)
 
     def test_a_goal_of_a_shorter_or_equal_unit_is_followed_over_the_span(self):
         for per in (W, M):
@@ -525,7 +541,7 @@ class TestTheWindow(World):
             self.assertIsNone(self.window(per, free))
 
     def test_a_goal_with_no_unit_takes_any_span(self):
-        total = GoalRecord(uuid4(), dec(100), None, self.trip.id, None)
+        total = GroupGoalRecord(self.trip.id, dec(100), None)
         self.assertEqual(Span(date(2026, 3, 1), date(2026, 3, 20)), goal_window(total, Span(date(2026, 3, 1), date(2026, 3, 20))))
 
 

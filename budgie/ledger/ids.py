@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from budgie.ledger.records.account import AccountRecord
     from budgie.ledger.records.categories import CategoryRecord
     from budgie.ledger.records.categorization import Categorization
-    from budgie.ledger.records.goals import GoalRecord
+    from budgie.ledger.records.goals import CategoryGoalRecord, GroupGoalRecord
     from budgie.ledger.records.groups import GroupRecord, MembershipRecord
     from budgie.ledger.records.person import PersonRecord
     from budgie.ledger.records.rules import RuleRecord
@@ -37,12 +37,15 @@ type CategoryId = Id[CategoryRecord]
 type RuleId = Id[RuleRecord]
 type GroupId = Id[GroupRecord]
 type MembershipId = Id[MembershipRecord]
-type GoalId = Id[GoalRecord]
+type CategoryGoalId = Id[CategoryGoalRecord]
+type GroupGoalId = Id[GroupGoalRecord]
+#: The id of a goal of either type (``AnyGoal`` in ``budgie.ledger.records.goals``).
+type AnyGoalId = CategoryGoalId | GroupGoalId
 type CategorizationId = Id[Categorization]
 #: The id of any record of the ledger: what ``LedgerState.without`` and ``edit(delete=)`` accept. A transaction's id and
 #: its categorization's id are different ids (``Categorizations.ids_of`` finds the second from the first).
 type LedgerId = (PersonId | AccountId | TransactionId | CategoryId | CategorizationId | RuleId | GroupId | MembershipId
-                 | GoalId)
+                 | CategoryGoalId | GroupGoalId)
 
 __all__ = ["Id", "Ref", "PersonId", "AccountId", "TransactionId", "CategoryId", "RuleId", "GroupId", "MembershipId",
-           "GoalId", "CategorizationId", "LedgerId"]
+           "CategoryGoalId", "GroupGoalId", "AnyGoalId", "CategorizationId", "LedgerId"]

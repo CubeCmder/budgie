@@ -902,13 +902,17 @@ No migration step is needed; the tool converts into the final model.
      a fourth level. The kernel refuses a cycle by itself.
    - The conversion tool drops the column. It still reports a level that contradicts the tree of an old file, because it cannot
      know which of the two the person meant.
-2. **Goals: two types.** `CategoryGoalRecord` (`identity=("category_id",)`, a unit is required) and `GroupGoalRecord`
+2. **Goals: two types (done 2026-12-23).** `CategoryGoalRecord` (`identity=("category_id",)`, a unit is required) and `GroupGoalRecord`
    (`identity=("group_id", "per")`, the unit optional: none is a total). One goal for a category, and one for a group and unit, by
    construction. The "edit the one that exists" logic goes, and so do the two delete overrides and the checks of "exactly one
    target" and "a category needs a unit". The amount is `field(check=positive)`.
    The tool refuses duplicate goals (§10.1) and gives each goal the id its identity derives.
    No page makes or shows a goal on a group yet, in the old app either. The type stays all the same: the owner has plans for it
    (2026-12-23), so it is kept complete (record, commands, analysis, export) and tested below the pages.
+   Built as written: the stores are `category_goals` and `group_goals` (stable names `category_goal`, `group_goal`); a bad amount is
+   refused at the commit by the kernel check and worded by the ledger as before; the kernel needed no change (an optional enum in an
+   identity was already supported, and is tested with the ledger's schema). The manifest hash of the format is now
+   `e8810aec2d8ba47227e38c491b8529f7a274950aa4a5c185155186b90eac8239`.
 
 The optional `Ownership` link node is not built: the override on `Account.owner_id` says what it means in one word.
 

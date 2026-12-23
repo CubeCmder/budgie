@@ -11,13 +11,13 @@ from budgie.app import commands
 from budgie.app.violations import (
     GoalNotAvailable, PersonOwnsAccounts, RecordGone, RecordKind,
 )
-from budgie.ledger.goals import goals_on_category
+from budgie.ledger.goals import goal_of, group_goal_of
 from budgie.ledger.ids import Id
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
 from budgie.ledger.records.categorization import CategorizationSource
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
-from budgie.ledger.records.groups import membership_id
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit, GroupGoalRecord
+from budgie.ledger.records.groups import GroupRecord, membership_id
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import KeywordSpec, RuleBody, RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
@@ -315,7 +315,7 @@ class TestCategories(Refuses):
         after = self.run_one(commands.delete_category(self.state, self.food.id), "Delete category Food")
         self.assertEqual({self.groceries.id, self.food.id}, set(self.state.categories) - set(after.categories))
         self.assertEqual(0, len(after.categorizations))
-        self.assertEqual(0, len(after.goals))
+        self.assertEqual(0, len(after.category_goals))
         self.assertIsNone(after.rules[self.rule.id].category_id)
 
     def test_delete_a_subcategory_says_subcategory(self):
@@ -424,7 +424,7 @@ class TestGoals(Refuses):
     def test_the_first_goal_of_a_category_is_set(self):
         after = self.run_one(commands.set_category_goal(self.state, self.rent.id, Decimal("1200"), GoalUnit.MONTH),
                              "Set a limit of $1,200 a month on Rent")
-        (goal,) = goals_on_category(after, self.rent.id)
+        goal = goal_of(after, self.rent.id)
         self.assertEqual((Decimal("1200"), GoalUnit.MONTH), (goal.amount, goal.per))
 
     def test_an_income_category_gets_a_target(self):
@@ -434,7 +434,7 @@ class TestGoals(Refuses):
     def test_setting_again_edits_the_goal_and_keeps_its_id(self):
         after = self.run_one(commands.set_category_goal(self.state, self.food.id, Decimal(350), GoalUnit.QUARTER),
                              "Change the limit of Food to $350 a quarter")
-        (goal,) = goals_on_category(after, self.food.id)
+        goal = goal_of(after, self.food.id)
         self.assertEqual((self.goal.id, Decimal(350), GoalUnit.QUARTER), (goal.id, goal.amount, goal.per))
 
     def test_a_goal_amount_must_be_positive(self):
@@ -455,19 +455,88 @@ class TestGoals(Refuses):
 
     def test_remove_a_goal(self):
         after = self.run_one(commands.remove_goal(self.state, self.goal.id), "Remove the limit of $300 a month on Food")
-        self.assertEqual(0, len(after.goals))
+        self.assertEqual(0, len(after.category_goals))
 
     def test_remove_a_target_and_a_goal_on_a_group(self):
         self.workspace.run(commands.set_category_goal(self.state, self.salary.id, Decimal(900), GoalUnit.YEAR))
-        (target,) = goals_on_category(self.workspace.state, self.salary.id)
+        target = goal_of(self.workspace.state, self.salary.id)
         self.run_one(commands.remove_goal(self.workspace.state, target.id), "Remove the target of $900 a year on Salary")
-        on_group = GoalRecord(Id.new(GoalRecord), Decimal(50), group_id=self.trip.id)
+        on_group = GroupGoalRecord(self.trip.id, Decimal(50), None)
         self.workspace.run(lambda s: s.with_(on_group))
-        self.run_one(commands.remove_goal(self.workspace.state, on_group.id), "Remove the goal of $50 on Trip")
+        self.run_one(commands.remove_goal(self.workspace.state, on_group.id), "Remove the total limit of $50 on Trip")
 
     def test_removing_a_goal_that_is_gone_is_refused(self):
         with self.assertRaises(Refused):
-            commands.remove_goal(self.state, Id.new(GoalRecord))
+            commands.remove_goal(self.state, Id.new(CategoryGoalRecord))
+        with self.assertRaises(Refused):
+            commands.remove_goal(self.state, Id.new(GroupGoalRecord))
+
+
+class TestGoalsOnGroups(Refuses):
+    """A group has one limit for each unit and one with no unit (a total): the words, the editing and the refusals."""
+
+    def test_the_first_limit_of_a_group_for_a_unit_is_set(self):
+        after = self.run_one(commands.set_group_goal(self.state, self.condo.id, Decimal(500), GoalUnit.MONTH),
+                             "Set a limit of $500 a month on Condo")
+        goal = group_goal_of(after, self.condo.id, GoalUnit.MONTH)
+        assert goal is not None
+        self.assertEqual((Decimal(500), GoalUnit.MONTH), (goal.amount, goal.per))
+
+    def test_a_total_has_no_unit_and_says_so(self):
+        after = self.run_one(commands.set_group_goal(self.state, self.condo.id, Decimal("5000.50")),
+                             "Set a total limit of $5,000.50 on Condo")
+        total = group_goal_of(after, self.condo.id, None)
+        assert total is not None
+        self.assertIsNone(total.per)
+
+    def test_setting_the_same_unit_again_edits_the_goal_and_keeps_its_id(self):
+        self.workspace.run(commands.set_group_goal(self.state, self.condo.id, Decimal(500), GoalUnit.MONTH))
+        first = group_goal_of(self.workspace.state, self.condo.id, GoalUnit.MONTH)
+        assert first is not None
+        after = self.run_one(commands.set_group_goal(self.workspace.state, self.condo.id, Decimal(650), GoalUnit.MONTH),
+                             "Change the limit of Condo to $650 a month")
+        again = group_goal_of(after, self.condo.id, GoalUnit.MONTH)
+        assert again is not None
+        self.assertEqual((first.id, Decimal(650)), (again.id, again.amount))
+        self.assertEqual(1, len(after.group_goals))
+
+    def test_changing_a_total_says_total(self):
+        self.workspace.run(commands.set_group_goal(self.state, self.condo.id, Decimal(5000)))
+        self.run_one(commands.set_group_goal(self.workspace.state, self.condo.id, Decimal(6000)),
+                     "Change the total limit of Condo to $6,000")
+
+    def test_another_unit_is_another_goal_beside_the_first(self):
+        self.workspace.run(commands.set_group_goal(self.state, self.condo.id, Decimal(500), GoalUnit.MONTH))
+        after = self.run_one(commands.set_group_goal(self.workspace.state, self.condo.id, Decimal(6000), GoalUnit.YEAR),
+                             "Set a limit of $6,000 a year on Condo")
+        self.assertEqual({GoalUnit.MONTH, GoalUnit.YEAR}, {goal.per for goal in after.group_goals.values()})
+
+    def test_an_amount_that_is_not_a_positive_number_is_refused_when_the_command_is_built(self):
+        for amount in (Decimal(0), Decimal(-5), Decimal("NaN"), Decimal("Infinity"), Decimal("-Infinity")):
+            with self.subTest(amount=amount):
+                violation = self.assertRefused(lambda: commands.set_group_goal(self.state, self.condo.id, amount,
+                                                                              GoalUnit.MONTH), GoalInvalid)
+                self.assertIn("a goal needs a positive amount", violation.render())
+
+    def test_a_group_that_is_gone_is_refused(self):
+        with self.assertRaises(Refused):
+            commands.set_group_goal(self.state, Id.new(GroupRecord), Decimal(1), GoalUnit.MONTH)
+
+    def test_remove_a_limit_and_a_total_with_their_words(self):
+        self.workspace.run(commands.set_group_goal(self.state, self.condo.id, Decimal(500), GoalUnit.MONTH))
+        self.workspace.run(commands.set_group_goal(self.workspace.state, self.condo.id, Decimal(9000)))
+        monthly = group_goal_of(self.workspace.state, self.condo.id, GoalUnit.MONTH)
+        total = group_goal_of(self.workspace.state, self.condo.id, None)
+        assert monthly is not None and total is not None
+        after = self.run_one(commands.remove_goal(self.workspace.state, monthly.id),
+                             "Remove the limit of $500 a month on Condo")
+        self.assertEqual({total.id}, set(after.group_goals))
+        self.run_one(commands.remove_goal(self.workspace.state, total.id), "Remove the total limit of $9,000 on Condo")
+
+    def test_the_history_counts_a_goal_of_either_type_as_one_noun(self):
+        self.workspace.run(commands.set_group_goal(self.state, self.condo.id, Decimal(500), GoalUnit.MONTH))
+        self.workspace.run(commands.set_category_goal(self.workspace.state, self.rent.id, Decimal(900), GoalUnit.MONTH))
+        self.assertEqual(["+1 goal", "+1 goal"], [entry.summary for entry in self.workspace.history().entries[-2:]])
 
 
 class TestAuditFixes(Refuses):

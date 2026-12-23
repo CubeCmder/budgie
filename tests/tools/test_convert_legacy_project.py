@@ -388,7 +388,8 @@ class TestConversion(Case):
         target, out = self.convert_ok(path)
         self.assertIn("RESULT: converted", out)
         _, loaded = ProjectFile.open(target)
-        for store in ("persons", "accounts", "transactions", "categories", "rules", "groups", "memberships", "goals"):
+        for store in ("persons", "accounts", "transactions", "categories", "rules", "groups", "memberships",
+                      "category_goals", "group_goals"):
             self.assertEqual(len(getattr(state, store)), len(getattr(loaded, store)), store)
         self.assertEqual(len(state.categorizations), len(loaded.categorizations))
         self.assertEqual({t.id: t.amount for t in state.transactions.values()},
@@ -415,7 +416,7 @@ class TestConversion(Case):
         self.assertEqual("BANK-1", by_desc["COFFEE SHOP"].external_id)
         self.assertEqual("T-1", by_desc["COFFEE SHOP"].transfer_id)
         self.assertEqual(14, by_desc["ZERO"].date.hour)                  # 09:00 at -05:00 is 14:00 UTC, the same moment
-        goals = sorted((g.amount, g.per.value if g.per else None) for g in state.goals.values())
+        goals = sorted((g.amount, g.per.value if g.per else None) for g in (*state.category_goals.values(), *state.group_goals.values()))
         self.assertIn((Decimal("5000"), None), goals)
         self.assertIn((Decimal("1200.50"), "monthly"), goals)
         self.assertEqual(7, len(state.rules))
@@ -510,13 +511,17 @@ class TestProblems(Case):
     def test_two_goals_for_one_category(self):
         b, ids = basic()
         b.goal("400", ids["food"], per="weekly")
-        self.assert_stops(self.old(b), "goals_category", 'category "Expense > Food"', "remove its goal", "300", "400")
+        out = self.assert_stops(self.old(b), "goals_category", 'category "Expense > Food"', "Goal section", "shortest unit",
+                                "300", "400", "deletes the other goals")
+        self.assertNotIn("remove its goal", out)       # the old advice: the section shows one goal, so it cannot be followed
 
     def test_two_goals_for_one_group_and_unit(self):
         b, ids = basic()
         b.goal("10", None, ids["group"], "monthly")
         b.goal("20", None, ids["group"], "monthly")
-        self.assert_stops(self.old(b), "goals_group", 'group "Condo"', "monthly")
+        out = self.assert_stops(self.old(b), "goals_group", 'group "Condo"', "monthly", "No page of the app",
+                                "delete the group", "ask the developer")
+        self.assertNotIn("open Groups, select the group and remove the extra goals", out)   # no page does that
 
     def test_two_totals_for_one_group_are_two_goals_for_one_unit(self):
         b, ids = basic()
@@ -875,8 +880,9 @@ class TestRepairs(Case):
         goal = b.goal("77", ids["twin"], per="yearly")
         target, out = self.convert_ok(self.old(b))
         _, state = ProjectFile.open(target)
-        moved = next(g for g in state.goals.values() if str(g.id) == goal)
+        moved = next(iter(g for g in state.category_goals.values() if g.amount == 77))
         self.assertEqual(ids["Expense"], str(moved.category_id))
+        self.assertNotEqual(goal, str(moved.id))                         # the id derives from the category now
         self.assertIn("1 goal now point at it", out)
 
     def test_a_removed_roots_description_is_said(self):
@@ -940,7 +946,7 @@ class TestProof(Case):
 
         def build_records(rows, namer):
             records, problems = real(rows, namer)
-            return [r for r in records if type(r).__name__ != "GoalRecord"], problems
+            return [r for r in records if type(r).__name__ not in ("CategoryGoalRecord", "GroupGoalRecord")], problems
 
         out = self.run_broken(self.path(), patch_name="build_records", replacement=build_records)[1]
         self.assertIn("missing from the new file: goal", out)
@@ -1030,7 +1036,7 @@ class TestProof(Case):
         return write
 
     def test_a_row_deleted_from_the_written_file(self):
-        write = self.corrupt_file("DELETE FROM nodes WHERE type = 'goal'")
+        write = self.corrupt_file("DELETE FROM nodes WHERE type = 'category_goal'")
         out = self.run_broken(self.path(), patch_name="write_project", replacement=write)[1]
         self.assertIn("missing from the new file: goal", out)
 
@@ -1124,13 +1130,60 @@ class TestProof(Case):
         self.assertIn("sum of the amounts of account", out)
 
     def test_the_count_of_the_file_is_checked_on_its_own(self):
-        write = self.corrupt_file("DELETE FROM nodes WHERE type = 'goal'")
+        write = self.corrupt_file("DELETE FROM nodes WHERE type = 'group_goal'")
         path = self.path()
         data = tool.examine(path)[0]
         blind = lambda state: tool.expected_rows(data, tool.analyse(data).changes)[0]  # noqa: E731
         with mock.patch.object(tool, "rows_of_state", blind):
             out = self.run_broken(path, patch_name="write_project", replacement=write)[1]
         self.assertIn("the file's own count of goals", out)
+
+    def test_an_amount_of_a_goal_altered_in_the_written_file(self):
+        write = self.corrupt_file("UPDATE nodes SET fields = json_set(fields, '$.amount', '501') "
+                                  "WHERE type = 'category_goal' AND json_extract(fields, '$.per') = 'WEEK'")
+        out = self.run_broken(self.path(), patch_name="write_project", replacement=write)[1]
+        self.assertIn("goal category ", out)
+        self.assertIn("amount is ('decimal', '501') in the new file, expected ('decimal', '500')", out)
+
+    def test_a_unit_of_a_category_goal_altered_in_the_written_file(self):
+        write = self.corrupt_file("UPDATE nodes SET fields = json_set(fields, '$.per', 'MONTH') "
+                                  "WHERE type = 'category_goal' AND json_extract(fields, '$.per') = 'WEEK'")
+        out = self.run_broken(self.path(), patch_name="write_project", replacement=write)[1]
+        self.assertIn("per is 'monthly' in the new file, expected 'weekly'", out)
+
+    def test_a_goal_of_a_group_whose_unit_was_altered_is_not_the_goal_its_id_says(self):
+        write = self.corrupt_file("UPDATE nodes SET fields = json_set(fields, '$.per', 'QUARTER') "
+                                  "WHERE type = 'group_goal' AND json_extract(fields, '$.per') = 'YEAR'")
+        out = self.run_broken(self.path(), patch_name="write_project", replacement=write)[1]
+        self.assertIn("the new file cannot be opened again", out)
+
+    def test_a_goal_that_a_builder_moves_to_another_unit_is_missing_and_extra(self):
+        """A builder that gives a group goal another unit (a consistent record, with the id of its new unit)."""
+        original = tool._build_goal
+
+        def build_goal(row):
+            if row["group_id"] is not None and row["per"] == "monthly":
+                row = {**row, "per": "quarterly"}
+            return original(row)
+
+        out = self.run_broken(self.path(), patch_name="_build_goal", replacement=build_goal)[1]
+        self.assertIn("missing from the new file: goal group ", out)
+        self.assertIn("monthly", out)
+        self.assertIn("in the new file and not in the source: goal group ", out)
+        self.assertIn("quarterly", out)
+
+    def test_a_goal_that_a_builder_adds_is_found(self):
+        real = tool.build_records
+
+        def build_records(rows, namer):
+            records, problems = real(rows, namer)
+            from budgie.ledger.records.goals import GroupGoalRecord
+            group = next(r for r in records if type(r).__name__ == "GroupRecord")
+            return [*records, GroupGoalRecord(group.id, Decimal("1"), tool.GoalUnit.WEEK)], problems
+
+        out = self.run_broken(self.path(), patch_name="build_records", replacement=build_records)[1]
+        self.assertIn("in the new file and not in the source: goal group ", out)
+        self.assertIn("count of goals: 8 in the new file, 7 expected", out)
 
     def test_a_clean_run_prints_the_proof(self):
         target, out = self.convert_ok(self.path())
@@ -1159,6 +1212,112 @@ class TestProof(Case):
 
 
 # ---- the command line -------------------------------------------------------------------------------------------------
+
+class TestGoalsOfTheNewModel(Case):
+    """The ids of the goals are derived from their targets, so the tool pairs old and new goals by target and makes sure that
+    two old goals can never become one."""
+
+    def converted(self):
+        b, ids = rich()
+        target, out = self.convert_ok(self.old(b, filters=FILTERS, meta=META))
+        return b, ids, ProjectFile.open(target)[1], out
+
+    def test_each_old_goal_becomes_the_goal_of_its_target_with_the_id_the_target_derives(self):
+        from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit, GroupGoalRecord
+        b, ids, state, out = self.converted()
+        old_ids = {row[0] for row in b.rows["goals"]}
+        self.assertEqual(4, len(state.category_goals))
+        self.assertEqual(3, len(state.group_goals))
+        for goal in state.category_goals.values():
+            self.assertEqual(CategoryGoalRecord(goal.category_id, goal.amount, goal.per).id, goal.id)
+            self.assertNotIn(str(goal.id), old_ids)
+        for group_goal in state.group_goals.values():
+            self.assertEqual(GroupGoalRecord(group_goal.group_id, group_goal.amount, group_goal.per).id, group_goal.id)
+            self.assertNotIn(str(group_goal.id), old_ids)
+        by_unit = {(str(g.group_id), g.per): g.amount for g in state.group_goals.values()}
+        self.assertEqual({(ids["g1"], GoalUnit.MONTH): Decimal(800), (ids["g1"], GoalUnit.YEAR): Decimal(100),
+                          (ids["g2"], None): Decimal(5000)}, by_unit)
+        self.assertIn("PROOF: the new file was opened again", out)
+
+    def test_the_proof_counts_every_goal_once_and_says_so(self):
+        _, _, _, out = self.converted()
+        self.assertNotIn("PROOF FAILED", out)
+        self.assertIn("7 goals", out)
+
+    def test_the_proof_pairs_by_target_and_reports_two_goals_that_would_be_one(self):
+        rows = {
+            "a": {"id": "a", "amount": ("decimal", "1"), "category_id": "00000000-0000-0000-0000-000000000001",
+                  "group_id": None, "per": "monthly"},
+            "b": {"id": "b", "amount": ("decimal", "2"), "category_id": "00000000-0000-0000-0000-000000000001",
+                  "group_id": None, "per": "yearly"},                       # another unit, the same category: one goal
+            "c": {"id": "c", "amount": ("decimal", "3"), "category_id": None,
+                  "group_id": "00000000-0000-0000-0000-000000000002", "per": None},
+            "d": {"id": "d", "amount": ("decimal", "4"), "category_id": None,
+                  "group_id": "00000000-0000-0000-0000-000000000002", "per": "monthly"},      # another unit: another goal
+            "e": {"id": "e", "amount": ("decimal", "5"), "category_id": None,
+                  "group_id": "00000000-0000-0000-0000-000000000002", "per": None},           # a second total: one goal
+        }
+        paired, clashes = tool.pair_goals(rows)
+        self.assertEqual(3, len(paired))
+        self.assertEqual(2, len(clashes))
+        self.assertIn("a and b", clashes[0])
+        self.assertIn("c and e", clashes[1])
+        self.assertNotIn("id", next(iter(paired.values())))
+
+    def test_if_the_check_missed_them_the_build_stops_on_the_same_id(self):
+        b, ids = basic()
+        b.goal("400", ids["food"], per="yearly")
+        b.goal("10", None, ids["group"], "monthly")
+        b.goal("20", None, ids["group"], "monthly")
+        path = self.old(b)
+        before = digest_of(self.dir)
+        with mock.patch.object(tool, "check_goals", lambda data, namer: []):
+            code, out, err = self.run_tool(path, self.dir / "new.budgie")
+        self.assertEqual((1, ""), (code, err), out)
+        self.assertEqual(2, out.count("would be the same goal"), out)
+        self.assertIn("Nothing was written", out)
+        self.assertFalse((self.dir / "new.budgie").exists())
+        self.assertEqual(before, digest_of(self.dir))
+
+    def test_if_the_build_missed_them_too_the_proof_fails(self):
+        b, ids = basic()
+        b.goal("400", ids["food"], per="yearly")
+        real = tool.build_records
+
+        def build_records(rows, namer):
+            records, problems = real(rows, namer)
+            seen, kept = set(), []
+            for record in records:                                           # a broken build: keeps one of two equal ids
+                if type(record).__name__ == "CategoryGoalRecord" and record.id in seen:
+                    continue
+                seen.add(record.id)
+                kept.append(record)
+            return kept, [p for p in problems if p.code != "goals_clash"]
+
+        # ``real`` reports the clash; the broken one drops the report and the second goal, as a build that forgot to look would
+        with mock.patch.object(tool, "check_goals", lambda data, namer: []), \
+                mock.patch.object(tool, "build_records", build_records):
+            code, out, err = self.run_tool(self.old(b), self.dir / "new.budgie")
+        self.assertEqual(2, code, out)
+        self.assertIn("PROOF FAILED", out)
+        self.assertIn("two goals of the source are one goal in the new model", out)
+        self.assertIn("count of goals", out)
+        self.assertFalse((self.dir / "new.budgie").exists())
+
+    def test_the_advice_for_goals_on_a_group_says_what_a_person_can_do(self):
+        text = tool._TODO_GROUP_GOALS
+        self.assertIn("No page of the app shows or removes the goals of a group", text)
+        self.assertIn("delete the group", text)
+        self.assertIn("ask the developer", text)
+        self.assertNotIn("remove the extra goals until", text)
+
+    def test_the_advice_for_goals_on_a_category_is_what_the_old_goal_section_offers(self):
+        text = tool._TODO_CATEGORY_GOALS
+        for part in ("Categories", "Goal section", "shortest unit", "change the amount, or pick another unit",
+                     "deletes the other goals"):
+            self.assertIn(part, text)
+        self.assertNotIn("until one is left", text)
+
 
 class TestCommandLine(Case):
     """Exit codes, targets that are refused, and what the tool does not touch."""
@@ -1394,7 +1553,7 @@ class TestRandomLedgers(Case):
         self.assertEqual(len(rows["groups"]), len(state.groups))
         self.assertEqual(len(rows["memberships"]), len(state.memberships))
         self.assertEqual(len(rows["rules"]), len(state.rules))
-        self.assertEqual(len(rows["goals"]), len(state.goals))
+        self.assertEqual(len(rows["goals"]), len(state.category_goals) + len(state.group_goals))
         self.assertEqual(len(rows["categorizations"]), len(state.categorizations))
         self.assertEqual(len(old_cats) - len(gone) + (4 - len({k for k in kind_of.values()})), len(state.categories))
         for account in {r[0] for r in rows["accounts"]}:
@@ -1423,8 +1582,12 @@ class TestRandomLedgers(Case):
             expected = mapped.get(row[1])
             self.assertEqual(expected, None if rule.category_id is None else str(rule.category_id))
             self.assertEqual((row[3], row[4], bool(row[5])), (rule.confidence, rule.priority, rule.enabled))
-        for row in rows["goals"]:
-            goal = next(g for g in state.goals.values() if str(g.id) == row[0])
+        for row in rows["goals"]:                          # the new ids derive from the target: pair the goals by it
+            if row[2] is not None:
+                goal = next(g for g in state.category_goals.values() if str(g.category_id) == mapped[row[2]])
+                self.assertEqual(row[4], goal.per.value)
+            else:
+                goal = next(g for g in state.group_goals.values()
+                            if str(g.group_id) == row[3] and (None if g.per is None else g.per.value) == row[4])
             self.assertEqual(str(goal.amount), row[1])
-            self.assertEqual(None if row[2] is None else mapped[row[2]], None if goal.category_id is None else str(goal.category_id))
         self.assertEqual({"f": project.saved_filters()["f"]}, project.saved_filters())

@@ -1,14 +1,14 @@
 """The kernel schema of today's ledger: every record type registered once, with its stable name.
 
-This mirrors the model as it stands (design 10, phase 3): the root records stay (the level of a category is derived, not stored), and a goal is
-one type with two optional references. Nothing here is a persistence hint except the **stable names** and the
+This mirrors the model as it stands (design 10, phase 7): the root records stay (the level of a category is derived, not stored), and a goal is
+two types, one for a category and one for a group. Nothing here is a persistence hint except the **stable names** and the
 **namespaces**: a name is what a file will hold, a namespace is what derived ids are made from, and neither may ever
 change, so a class or an enum can be renamed or moved without touching a stored id.
 
 The delete policies are not written here. They come from the fields of the records (a required reference
-cascades, an optional one unlinks, a part of an ``identity=`` cascades), and the four fields that cascade although
-they are optional carry the override on the field itself (``AccountRecord.owner_id``, ``CategoryRecord.parent_id``,
-``GoalRecord.category_id`` and ``GoalRecord.group_id``).
+cascades, an optional one unlinks, a part of an ``identity=`` cascades), and the two fields that cascade although
+they are optional carry the override on the field itself (``AccountRecord.owner_id`` and ``CategoryRecord.parent_id``).
+A goal needs none: the reference of each of the two goal types is required.
 
 ``BUDGIE`` is the schema. ``category_rules`` is its one graph-level rule: the shape of the category tree that the
 field vocabulary cannot say.
@@ -23,7 +23,7 @@ from budgie.graph import Delta, Graph, Schema, Violation
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
 from budgie.ledger.records.categories import DEEPEST_LEVEL, CategoryRecord, CategoryType
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit, GroupGoalRecord
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord, MembershipSource
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import (
@@ -42,7 +42,8 @@ NAMESPACES: Final[dict[str, UUID]] = {
     "rule": UUID("27e9e481-77f0-4fc4-8c84-954f1122ec3b"),
     "group": UUID("f31fbd17-b5ee-47d5-97ee-122b7c13ad7d"),
     "membership": UUID("b4c0340a-5141-4a20-a95b-1158098e95df"),
-    "goal": UUID("e3e546b2-fb0b-45a6-8486-1709e0e378b0"),
+    "category_goal": UUID("0809d823-5470-4690-916a-f5ce18532222"),
+    "group_goal": UUID("a7666346-cd7a-4738-a013-4faa0e62b1b1"),
     "account_type": UUID("509d7b9b-35fe-4154-aa40-7b761be99c94"),
     "sign_convention": UUID("7ffdf575-eeb0-4008-a026-37880a26e4a8"),
     "categorization_source": UUID("375a5407-1615-430e-a9d8-29179a31cc64"),
@@ -156,7 +157,8 @@ BUDGIE: Final[Schema] = Schema(
         "rule": RuleRecord,
         "group": GroupRecord,
         "membership": MembershipRecord,
-        "goal": GoalRecord,
+        "category_goal": CategoryGoalRecord,
+        "group_goal": GroupGoalRecord,
     },
     values={
         "regex_spec": RegexSpec,

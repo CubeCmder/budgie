@@ -19,7 +19,7 @@ from budgie.graph.container import ContainerSpec
 from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.records.categories import CategoryRecord
 from budgie.ledger.records.categorization import Categorization
-from budgie.ledger.records.goals import GoalRecord
+from budgie.ledger.records.goals import CategoryGoalRecord, GroupGoalRecord
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import RuleRecord
@@ -62,7 +62,8 @@ STORES: Final[dict[type, str]] = {
     RuleRecord: "rules",
     GroupRecord: "groups",
     MembershipRecord: "memberships",
-    GoalRecord: "goals",
+    CategoryGoalRecord: "category_goals",
+    GroupGoalRecord: "group_goals",
 }
 
 __all__ = [

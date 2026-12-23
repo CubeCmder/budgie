@@ -23,14 +23,15 @@ from budgie.graph import (
 from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.records.categories import CategoryRecord
 from budgie.ledger.records.categorization import Categorization
-from budgie.ledger.records.goals import GoalRecord
+from budgie.ledger.records.goals import CategoryGoalRecord, GroupGoalRecord
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
+from budgie.ledger.schema import BUDGIE
 from budgie.utils.errors import Violation
 from budgie.ledger.violations import (
-    AccountNameTaken, CategoryNameTaken, CategoryTooDeep, Dangling, DeleteBlocked, GroupNameTaken, KeyTaken, LedgerRefused,
+    AccountNameTaken, CategoryNameTaken, CategoryTooDeep, Dangling, DeleteBlocked, GoalInvalid, GroupNameTaken, KeyTaken, LedgerRefused,
     LedgerMisused, PersonNameTaken, RecordInvalid, RecordMissing, ReferenceLoop, RootNotAKind,
 )
 
@@ -45,8 +46,8 @@ DANGLING: Final[tuple[tuple[type, str, Dangling], ...]] = (
     (Categorization, "matched_rule_id", Dangling.CATEGORIZATION_RULE),
     (MembershipRecord, "group_id", Dangling.MEMBERSHIP_GROUP),
     (MembershipRecord, "transaction_id", Dangling.MEMBERSHIP_TRANSACTION),
-    (GoalRecord, "category_id", Dangling.GOAL_CATEGORY),
-    (GoalRecord, "group_id", Dangling.GOAL_GROUP),
+    (CategoryGoalRecord, "category_id", Dangling.GOAL_CATEGORY),
+    (GroupGoalRecord, "group_id", Dangling.GOAL_GROUP),
     (RuleRecord, "category_id", Dangling.RULE_CATEGORY),
 )
 
@@ -88,6 +89,29 @@ def refusal(error: CommitRejected, before: Graph, written: Iterable[Node] = ()) 
     first = [RecordMissing(what, tuple(sorted(missing[what], key=str))) for _, _, what in DANGLING
              if what in missing]
     return LedgerRefused([*first, *others])
+
+
+def refuse_invalid(record: Node) -> None:
+    """Refuse a record that breaks a check of its own fields, now, without a state to commit it to.
+
+    A command that is built before it runs (so that a page learns of a bad value when the person edits, not later) asks
+    the kernel's own check of the record, which a commit makes again; the sentences are the same.
+
+    Parameters
+    ----------
+    record : Node
+        A record of a ledger type, built.
+
+    Raises
+    ------
+    LedgerRefused
+        (a ``ValueError``) Saying each check that the record fails, as a commit of it would.
+    """
+    problems = BUDGIE.check(record)
+    if problems:
+        kept: dict[UUID, Node] = {record.id: record}
+        said = [translate(each, Graph.empty(BUDGIE), kept, {}) for each in problems]
+        raise LedgerRefused([each for each in said if each is not None])
 
 
 def translate(violation: KernelViolation, before: Graph, kept: dict[UUID, Node],
@@ -133,6 +157,9 @@ def translate(violation: KernelViolation, before: Graph, kept: dict[UUID, Node],
         case RuleBroken():
             raise TypeError(f"a rule of the schema yielded {violation!r}, which the ledger does not translate")
         case ConstraintBroken():
+            goal = _record(violation.id, violation.node_type, before, kept)
+            if isinstance(goal, CategoryGoalRecord | GroupGoalRecord) and violation.field == "amount":
+                return GoalInvalid(goal.amount)  # the one check of a goal, in the sentence a person reads
             return RecordInvalid(violation.node_type.__qualname__, violation.id, violation.field, violation.detail)
         case ReferenceMissing():
             return RecordInvalid(violation.node_type.__qualname__, violation.id, violation.field,
@@ -240,4 +267,4 @@ def _path(category_id: UUID, before: Graph, kept: dict[UUID, Node]) -> str:
     return " > ".join(reversed(names))
 
 
-__all__ = ["DANGLING", "refusal", "translate"]
+__all__ = ["DANGLING", "refuse_invalid", "refusal", "translate"]

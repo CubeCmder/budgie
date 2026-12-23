@@ -24,7 +24,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Final, Never, Optional
+from typing import Any, Final, Never, Optional, cast
 from uuid import UUID
 
 from budgie.analysis.entries import CategoryView
@@ -37,12 +37,12 @@ from budgie.interchange.core import Resolution
 from budgie.ledger import goals as goal_changes
 from budgie.ledger import grouping
 from budgie.ledger.ids import (
-    AccountId, CategoryId, GoalId, GroupId, Id, PersonId, RuleId, TransactionId,
+    AccountId, AnyGoalId, CategoryGoalId, CategoryId, GroupGoalId, GroupId, Id, PersonId, RuleId, TransactionId,
 )
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
 from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
 from budgie.ledger.records.categorization import Categorization
-from budgie.ledger.records.goals import GoalRecord, GoalUnit
+from budgie.ledger.records.goals import CategoryGoalRecord, GoalUnit
 from budgie.ledger.records.groups import GroupRecord
 from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import RuleBody, RuleRecord
@@ -59,6 +59,10 @@ _GOAL_NOUN: Final[Mapping[GoalKind, str]] = {GoalKind.CAP: "limit", GoalKind.TAR
 
 #: What a goal is called in a label when the category takes no kind of goal (only a goal that is already there can be removed).
 _GOAL_NOUN_PLAIN: Final = "goal"
+
+#: What a goal on a group is called in a label: a limit on what the group costs, and a total limit when it has no unit.
+_GROUP_NOUN: Final = "limit"
+_GROUP_NOUN_TOTAL: Final = "total limit"
 
 #: How a unit reads after an amount in a label (``"a month"``).
 _UNIT_PHRASE: Final[Mapping[GoalUnit, str]] = {
@@ -755,14 +759,60 @@ def set_category_goal(state: LedgerState, category_id: CategoryId, amount: Decim
     return Command(label, change)
 
 
-def remove_goal(state: LedgerState, goal_id: GoalId) -> Command:
-    """Delete a goal.
+def set_group_goal(state: LedgerState, group_id: GroupId, amount: Decimal, per: Optional[GoalUnit] = None) -> Command:
+    """Give a group a limit for a unit, or a total with no unit: a new one, or a new amount for the one it has.
+
+    A group has one goal for each unit and one with no unit. Another unit is another goal, so the same call with a new
+    unit adds a goal and never edits one. (No page sets a goal on a group yet.)
+
+    Parameters
+    ----------
+    state : LedgerState
+        The ledger the caller is looking at (for the name of the group and whether it has this goal already).
+    group_id : GroupId
+        The group.
+    amount : Decimal
+        The size, positive: what the group's expenses may cost in a unit, or in all.
+    per : Optional[GoalUnit]
+        What the amount is per; ``None`` for a total over the whole group, whenever its transactions are.
+
+    Returns
+    -------
+    Command
+        The label says "Set a limit of $500 a month on Condo" for a goal that is new and "Change the limit of Condo to
+        $600 a month" for one that exists; a total reads "Set a total limit of $5,000 on Condo" and "Change the total
+        limit of Condo to $6,000". Refuses with ``RecordGone`` (the group) or the ledger's ``GoalInvalid`` (an amount
+        that is not positive) when built.
+    """
+    group = _found(state.groups, group_id, RecordKind.GROUP)
+    change = goal_changes.set_group_goal(group_id, amount, per)                 # refuses a bad amount at once
+    noun = _group_limit(per)
+    howmuch = f"{_money(amount)}{_unit_after(per)}"
+    if goal_changes.group_goal_of(state, group_id, per) is None:
+        label = f"Set a {noun} of {howmuch} on {group.name}"
+    else:
+        label = f"Change the {noun} of {group.name} to {howmuch}"
+    return Command(label, change)
+
+
+def _unit_after(per: Optional[GoalUnit]) -> str:
+    """The unit as it follows an amount in a label (``" a month"``), or nothing for a total."""
+    return f" {_UNIT_PHRASE[per]}" if per is not None else ""
+
+
+def _group_limit(per: Optional[GoalUnit]) -> str:
+    """What a goal on a group is called in a label: a limit (the analysis caps what a group costs), and a total when it has no unit."""
+    return _GROUP_NOUN if per is not None else _GROUP_NOUN_TOTAL
+
+
+def remove_goal(state: LedgerState, goal_id: AnyGoalId) -> Command:
+    """Delete a goal, of a category or of a group.
 
     Parameters
     ----------
     state : LedgerState
         The ledger the caller is looking at (for what the goal is on and its amount).
-    goal_id : GoalId
+    goal_id : AnyGoalId
         The goal.
 
     Returns
@@ -770,18 +820,18 @@ def remove_goal(state: LedgerState, goal_id: GoalId) -> Command:
     Command
         Refuses with ``RecordGone`` when built.
     """
-    goal = _found(state.goals, goal_id, RecordKind.GOAL)
-    noun = _GOAL_NOUN_PLAIN
-    if goal.category_id is not None:
-        category = _found(state.categories, goal.category_id, RecordKind.CATEGORY)
-        kind = kind_of(CategoryView(state).type_of(goal.category_id))
+    if goal_id.kind is CategoryGoalRecord:
+        category_goal = _found(state.category_goals, goal_id, RecordKind.GOAL)
+        category = _found(state.categories, category_goal.category_id, RecordKind.CATEGORY)
+        kind = kind_of(CategoryView(state).type_of(category_goal.category_id))
         noun = _GOAL_NOUN[kind] if kind is not None else _GOAL_NOUN_PLAIN
-        name = category.name
+        label = f"Remove the {noun} of {_money(category_goal.amount)}{_unit_after(category_goal.per)} on {category.name}"
     else:
-        assert goal.group_id is not None                       # a goal is on a category or on a group
-        name = _found(state.groups, goal.group_id, RecordKind.GROUP).name
-    unit = f" {_UNIT_PHRASE[goal.per]}" if goal.per is not None else ""
-    return Command(f"Remove the {noun} of {_money(goal.amount)}{unit} on {name}", goal_changes.remove_goal(goal_id))
+        group_goal = _found(state.group_goals, cast(GroupGoalId, goal_id), RecordKind.GOAL)
+        name = _found(state.groups, group_goal.group_id, RecordKind.GROUP).name
+        label = (f"Remove the {_group_limit(group_goal.per)} of {_money(group_goal.amount)}{_unit_after(group_goal.per)}"
+                 f" on {name}")
+    return Command(label, goal_changes.remove_goal(goal_id))
 
 
 # -- audit fixes -------------------------------------------------------------------------------------------------------
@@ -890,5 +940,5 @@ __all__ = [
     "clear_category", "create_group_with", "delete_account", "delete_category", "delete_group", "delete_person",
     "delete_transactions", "edit_account", "edit_group", "edit_transaction", "move_subcategory", "remove_duplicate_lines",
     "remove_from_group", "remove_goal", "remove_repeated_lines", "remove_rule", "rename_category", "rename_person",
-    "set_category_goal", "sync_categories",
+    "set_category_goal", "set_group_goal", "sync_categories",
 ]
