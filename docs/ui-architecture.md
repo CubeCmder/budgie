@@ -1,8 +1,8 @@
 # UI architecture: a view layer that knows nothing of the domain
 
-Status: **agreed in outline** (2026-12-23). The application layer (`budgie/app`) is being built now, backend only
-(`docs/graph-design.md`, phase 6.3). The viewmodels and the pages wait: **the questions of §6 are answered with the
-owner first**, then one page (Groups) is moved as the pattern. This note answers the owner's rule:
+Status: **decided** (2026-12-23; the answers are in §6). The application layer (`budgie/app`) is being built now, backend
+only (`docs/graph-design.md`, phase 6.3). Then one page (Groups) is moved as the pattern, for the owner to judge before any
+other page. This note answers the owner's rule:
 
 > A classic UI split. The view layer of the app has no idea of the domain. Everything is built on top of this
 > principle. A web app could be built on top of it without changing it.
@@ -79,14 +79,18 @@ In 6.4 `gui/logic/` moves into `viewmodels/` page by page, and an allow-list in 
 yet moved and shrinks to nothing. A page is done when its view imports nothing of the domain. Phase 7 (new shapes for
 categories and goals) comes after, so it changes viewmodels and not pages.
 
-## 6. Questions for the owner
+## 6. Decisions (the owner, 2026-12-23)
 
-1. **Snapshot or fine-grained properties?** Proposed: one immutable state snapshot per viewmodel (simple,
-   testable, easy to send to a web client), with views redrawing only what changed (the Transactions list
-   compares by key). The alternative is one observable per property (closer to Qt's model).
-2. **Who formats text?** Proposed: the viewmodel (both front ends say the same thing). The alternative is
-   typed values formatted by each view.
-3. **One viewmodel per page, or per part?** Proposed: a page viewmodel composed of part viewmodels (filter
-   panel, each Overview card), with the shared filter as one viewmodel that both Ledger tabs hold.
-4. ~~Is the `app/` layer wanted as a separate layer?~~ Yes (2026-12-23).
-5. ~~Order?~~ The API, then one page as the pattern, then the others (2026-12-23).
+1. **One immutable snapshot for each viewmodel**, not one observable for each property. After any change the viewmodel makes a
+   new snapshot and the view redraws from it, so nothing on screen is half updated. The cost is redrawing more than needed: a
+   long list (the Transactions tab) compares its rows by key and redraws those that changed.
+2. **The viewmodel writes the text**, so two front ends say the same thing. Two additions: raw numbers go along where a view
+   draws or sorts (a chart, the column of a table), and text about *using the device* ("Right-click transactions…") belongs to
+   the view, because it is not true on every front end.
+3. **A page viewmodel is made of smaller ones** (the filter panel, each Overview card); a small page has just one. The two
+   Ledger tabs hold the **same** filter viewmodel, so `FilterHub`, which copies the state between two panels, goes.
+4. **The viewmodel asks "are you sure?"** An intent that needs an answer (`delete_group()`) puts a question in the snapshot, as
+   data: its text and its choices. The view shows it as it likes and gives the answer back; nothing is changed before that. The
+   rule about when to ask lives in one place and is tested without a window.
+5. **The application layer is a layer of its own** (`budgie/app`), so a web server can run the same use cases.
+6. **Order:** the API, one page as the pattern, the other pages one at a time.
