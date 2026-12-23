@@ -886,13 +886,26 @@ one in the API. The conversion tool lists persons or groups that share a name.
 ### Phase 7: remodels that change shapes (behind the API; the pages that read the old shapes change with it)
 No migration step is needed; the tool converts into the final model.
 
-1. **Category tree:** kinds become `CategoryKind` values: a top-level category's `parent` is the enum
-   member, and the tool writes references to a kind root as the enum member. `level` is dropped (it is
-   derived). The override on `parent` and the four-roots rule go.
-2. **Goals:** split into `CategoryGoal` and `GroupGoal`, with their identities. The "edit the one that
-   exists" logic in `set_category_goal` and `set_group_goal` goes. The two goal overrides go. The tool
-   refuses duplicate goals (§10.1).
-3. **(Optional) `Ownership` link node:** this removes the last override.
+**Revised with the owner, 2026-12-23,** after measuring what the first design would touch.
+
+1. **Category tree: `level` is not stored any more.** It repeats what the tree says and could contradict it, so a rule had to
+   guard it. It is derived: `state.level_of(category_id) -> CategoryLevel` (one for a root, else the parent's plus one).
+   - **The four kinds stay records**, the roots of the tree. The first design made them enum members that a `parent` may hold.
+     That removes one more rule (a root is one of the four), but every reference to a category (a categorization's target, a
+     rule's category, a goal, a filter, a picker) would then be "a category or a kind", everywhere. The rule is cheap and
+     sure; the union is neither. So `Bucket`, `CategoryKind` and the enum parent of §5 are not built.
+   - `category_rules` keeps two facts: a root is one of the four kinds, and **the tree is at most three deep**. The depth of the
+     records *below* a touched one counts too: moving a category that has subcategories under another category would put them at
+     a fourth level. The kernel refuses a cycle by itself.
+   - The conversion tool drops the column. It still reports a level that contradicts the tree of an old file, because it cannot
+     know which of the two the person meant.
+2. **Goals: two types.** `CategoryGoalRecord` (`identity=("category_id",)`, a unit is required) and `GroupGoalRecord`
+   (`identity=("group_id", "per")`, the unit optional: none is a total). One goal for a category, and one for a group and unit, by
+   construction. The "edit the one that exists" logic goes, and so do the two delete overrides and the checks of "exactly one
+   target" and "a category needs a unit". The amount is `field(check=positive)`.
+   The tool refuses duplicate goals (§10.1) and gives each goal the id its identity derives.
+
+The optional `Ownership` link node is not built: the override on `Account.owner_id` says what it means in one word.
 
 ### Phase 8: freeze the format and convert the real project
 - Generate the first snapshot: **v1**. From here on, every schema change is a migration step with its
