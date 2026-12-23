@@ -21,7 +21,7 @@ class TestPreviewDiff(TestCase):
         self.account = AccountRecord(Id.new(AccountRecord), "Main", AccountType.CHECKING, owner_id=pat.id)
         when = datetime(2026, 1, 5, tzinfo=timezone.utc)
         self.rows = [TransactionRecord(Id.new(TransactionRecord), self.account.id, when, Decimal(-n), f"row {n}") for n in range(5)]
-        self.expense = CategoryRecord(Id.new(CategoryRecord), "Expense", CategoryLevel.One)
+        self.expense = CategoryRecord(Id.new(CategoryRecord), "Expense")
         self.state = LedgerState().with_(pat, self.account, *self.rows, self.expense,
                                          Categorization(self.expense.id).for_transaction(self.rows[0].id))
 

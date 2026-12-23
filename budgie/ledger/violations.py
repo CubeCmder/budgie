@@ -31,7 +31,6 @@ class LedgerCode(Enum):
     PERSON_NAME_TAKEN = "person_name_taken"
     GROUP_NAME_TAKEN = "group_name_taken"
     RECORD_MISSING = "record_missing"
-    LEVEL_INCONSISTENT = "level_inconsistent"
     ROOT_NOT_A_KIND = "root_not_a_kind"
     CATEGORY_TOO_DEEP = "category_too_deep"
     RECORD_INVALID = "record_invalid"
@@ -232,23 +231,6 @@ class RecordMissing:
         return f"{self.what.value}: {[str(each) for each in self.ids]}"
 
 
-@dataclass(frozen=True, slots=True)
-class LevelInconsistent(RuleBroken):
-    """A category whose level is not the one its parent gives (One for a root, else the parent's plus one).
-
-    Attributes
-    ----------
-    level : int
-        The level it has.
-    """
-
-    level: int
-    code: ClassVar[Enum] = LedgerCode.LEVEL_INCONSISTENT
-
-    def render(self) -> str:
-        return f"Categories have a level inconsistent with their parent: [{str(self.id)!r}]"
-
-
 def root_kind_sentence(name: str, kinds: tuple[str, ...]) -> str:
     """The sentence that says a level-One category must be one of the kinds.
 
@@ -288,23 +270,28 @@ class RootNotAKind(RuleBroken):
 
 
 @dataclass(frozen=True, slots=True)
-class CategoryTooDeep:
-    """A category was asked to have a child, and it is at the deepest level.
+class CategoryTooDeep(RuleBroken):
+    """A category would sit below the deepest level: a category was added, or a category was moved with its subcategories.
+
+    One violation names one category, the first one below the deepest level; the ones under it are the same fact.
 
     Attributes
     ----------
     path : str
-        Its path (``"Expense > Food > Coffee"``).
-    level : str
-        The name of its level.
+        Its path as it would be (``"Expense > Food > Coffee > Beans"``).
+    level : int
+        The level it would have (more than ``deepest``).
+    deepest : int
+        The deepest level a category may have.
     """
 
     path: str
-    level: str
+    level: int
+    deepest: int
     code: ClassVar[Enum] = LedgerCode.CATEGORY_TOO_DEEP
 
     def render(self) -> str:
-        return f"Cannot add a child below {self.path!r}: level {self.level} is the deepest level."
+        return f"{self.path!r} would be at level {self.level}: categories go no deeper than level {self.deepest}."
 
 
 @dataclass(frozen=True, slots=True)
@@ -562,7 +549,7 @@ class LedgerMisused(ValueError):
 
 #: Every violation of this module, for a test that proves each one follows the protocol.
 ALL: Final[tuple[type, ...]] = (
-    AccountNameTaken, CategoryNameTaken, PersonNameTaken, GroupNameTaken, RecordMissing, LevelInconsistent, RootNotAKind, CategoryTooDeep,
+    AccountNameTaken, CategoryNameTaken, PersonNameTaken, GroupNameTaken, RecordMissing, RootNotAKind, CategoryTooDeep,
     RecordInvalid, KeyTaken, ReferenceLoop, DeleteBlocked, GoalInvalid, AmountLimitInvalid,
     DateLimitInvalid, ConfidenceOutOfRange, TimestampNotAware,
 )
@@ -570,6 +557,6 @@ ALL: Final[tuple[type, ...]] = (
 __all__ = [
     "ALL", "AccountNameTaken", "AmountLimitInvalid", "AmountProblem", "CategoryNameTaken", "CategoryTooDeep",
     "ConfidenceOutOfRange", "Dangling", "DateLimitInvalid", "DateProblem", "DeleteBlocked", "GoalInvalid",
-    "GoalProblem", "GroupNameTaken", "KeyTaken", "LedgerCode", "LedgerRefused", "LedgerMisused", "LevelInconsistent", "PersonNameTaken", "RecordInvalid",
+    "GoalProblem", "GroupNameTaken", "KeyTaken", "LedgerCode", "LedgerRefused", "LedgerMisused", "PersonNameTaken", "RecordInvalid",
     "RecordMissing", "ReferenceLoop", "RootNotAKind", "TimestampNotAware", "root_kind_sentence", "said",
 ]

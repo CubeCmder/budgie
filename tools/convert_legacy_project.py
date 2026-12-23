@@ -18,6 +18,12 @@ The tool reads ``SOURCE`` (version 7 of the old format; see ``legacy_v7.py``) an
    field by field, allowing exactly the listed repairs and nothing else, and the counts per type and the sum of the
    amounts per account are compared too. If anything differs the new file is removed (exit code 2).
 
+**The level of a category is not stored in the new format.** It is derived from the tree (``LedgerState.level_of``), so
+the new record has no such column and the tool does not write one. A level of the old file that contradicts the tree is
+still a problem of step 1 (the tool cannot know which of the two the person meant). The proof still compares the level:
+the *derived* level of every converted category must equal the level the source held, so a category that came out at
+another depth (a wrong parent) is a difference like any other.
+
 ``--check`` stops before the write: it reports what a conversion would do and writes nothing at all.
 
 Exit codes: 0 converted (or a clean check), 1 problems that need a person, 2 a refusal or an error. The report goes to
@@ -46,7 +52,7 @@ from legacy_v7 import DecodeProblem, LegacyData, Refusal, Row
 
 from budgie.graph import CommitRejected, Graph, Node
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
-from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType, canonical_kind
+from budgie.ledger.records.categories import CategoryRecord, CategoryType, canonical_kind
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
 from budgie.ledger.records.goals import GoalRecord, GoalUnit
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord, MembershipSource
@@ -317,6 +323,9 @@ def _decode_problems(data: LegacyData) -> list[Problem]:
 def check_references(data: LegacyData, namer: Namer) -> list[Problem]:
     """Every reference that dangles where the old model would not have allowed it, plus the levels of the tree.
 
+    The new model does not store the level (it is derived from the parents), so a level of the old file that
+    contradicts its parent cannot be carried over as it is: the person must say which one was meant.
+
     A reference to a row that is in the file but could not be decoded is not reported again: that row is a problem of
     its own. A rule whose category is gone is not a problem (it is repaired).
 
@@ -354,7 +363,8 @@ def check_references(data: LegacyData, namer: Namer) -> list[Problem]:
             continue                     # a dangling parent is reported above
         if row["level"] != expected:
             found.append(Problem("level", namer.category(row["id"]), str(row["id"]),
-                                 f"its level is {row['level']}, which does not follow its parent (it should be {expected})",
+                                 f"its level is {row['level']}, which does not follow its parent (it should be {expected}; "
+                                 f"the new format does not store a level, the tree decides)",
                                  _DAMAGED))
     return found
 
@@ -722,7 +732,7 @@ def _build(table: str, row: Row) -> Node:
         return AccountRecord(row["id"], row["name"], AccountType(row["type"]), row["institution"],
                              row["account_number_last4"], row["description"], row["is_active"], row["owner_id"], convention)
     if table == "categories":
-        return CategoryRecord(row["id"], row["name"], CategoryLevel(row["level"]), row["parent_id"], row["description"])
+        return CategoryRecord(row["id"], row["name"], row["parent_id"], row["description"])
     if table == "rules":
         return RuleRecord(row["id"], row["category_id"], specs.from_data(row["spec"]), row["confidence"], row["priority"],
                           row["enabled"], specs.constraints_from_data(row["constraints"]))
@@ -853,7 +863,8 @@ def rows_of_state(state: LedgerState) -> dict[str, dict[str, Row]]:
     """The content of a ledger state as plain rows, in the shape the proof compares: ``{table: {key: row}}``.
 
     Written here, with its own code, so the proof does not lean on the code that wrote the file. A membership has no
-    ``id`` (it is derived by the new model).
+    ``id`` (it is derived by the new model). A category's ``level`` is not in the file: it is the derived one
+    (``LedgerState.level_of``), so the proof compares it with the level the source held.
 
     Parameters
     ----------
@@ -874,7 +885,8 @@ def rows_of_state(state: LedgerState) -> dict[str, dict[str, Row]]:
             "account_number_last4": a.account_number_last4, "description": a.description, "is_active": a.is_active,
             "owner_id": a.owner_id, "sign_convention": None if a.sign_convention is None else int(a.sign_convention)})
     for c in state.categories.values():
-        out["categories"][str(c.id)] = _canon({"id": c.id, "name": c.name, "level": int(c.level), "parent_id": c.parent_id,
+        out["categories"][str(c.id)] = _canon({"id": c.id, "name": c.name,
+                                               "level": int(state.level_of(c.id)), "parent_id": c.parent_id,
                                                "description": c.description})
     for r in state.rules.values():
         out["rules"][str(r.id)] = _canon({

@@ -794,7 +794,7 @@ class TestRepairs(Case):
         self.assertIn("REPAIRS: 3", out)
         _, state = ProjectFile.open(target)
         self.assertEqual(["Expense", "Income", "Savings", "Transfer"], sorted(c.name for c in state.categories.values()))
-        self.assertTrue(all(c.level == 1 and c.parent_id is None for c in state.categories.values()))
+        self.assertTrue(all(state.level_of(c.id) == 1 and c.parent_id is None for c in state.categories.values()))
 
     def test_a_root_name_is_stored_in_its_canonical_form(self):
         b, ids = basic()
@@ -832,7 +832,7 @@ class TestRepairs(Case):
         self.assertEqual("FOOD (3)", by_id[ids["third_food"]].name)               # (2) is taken: the next free number
         self.assertEqual("Gas", by_id[ids["twin_gas"]].name)
         self.assertEqual(ids["twin_gas"], str(by_id[ids["twin_gas2"]].parent_id))  # a grandchild keeps its parent
-        self.assertEqual(3, by_id[ids["twin_gas2"]].level)
+        self.assertEqual(3, state.level_of(by_id[ids["twin_gas2"]].id))
         self.assertEqual(str(state.categorizations[UUID(ids["t3"])].target_id), keep)
         self.assertEqual(ids["twin_gas"], str(state.categorizations[UUID(ids["t2"])].target_id))
         rule = next(r for r in state.rules.values() if str(r.id) == ids["twin_rule"])
@@ -1136,6 +1136,27 @@ class TestProof(Case):
         target, out = self.convert_ok(self.path())
         self.assertIn("PROOF: the new file was opened again", out)
 
+    def test_the_derived_level_of_every_category_is_compared_with_the_level_of_the_source(self):
+        """The new record holds no level, so the proof reads the derived one: a category that lands at another depth shows."""
+        original = tool._build
+        b, ids = basic()
+        grandparent = ids["Expense"]
+
+        def build(table, row):
+            if table == "categories" and row["id"] == UUID(ids["coffee"]):
+                row = {**row, "parent_id": UUID(grandparent)}               # a level-3 category comes out at level 2
+            return original(table, row)
+
+        out = self.run_broken(self.old(b), patch_name="_build", replacement=build)[1]
+        self.assertIn("level is 2 in the new file, expected 3", out)
+
+    def test_a_level_that_contradicts_the_tree_is_reported_as_a_problem_that_says_the_tree_decides(self):
+        b, ids = basic()
+        b.rows["categories"] = [(*r[:2], 3 if r[0] == ids["food"] else r[2], *r[3:]) for r in b.rows["categories"]]
+        problems = [p for p in self.problems_of(self.old(b)) if p.code == "level"]
+        self.assertTrue(problems)
+        self.assertIn("the new format does not store a level, the tree decides", problems[0].why)
+
 
 # ---- the command line -------------------------------------------------------------------------------------------------
 
@@ -1387,7 +1408,7 @@ class TestRandomLedgers(Case):
             if cid in gone:
                 continue
             new = new_ids[cid]
-            self.assertEqual((row[4], row[2]), (new.description, int(new.level)))
+            self.assertEqual((row[4], row[2]), (new.description, int(state.level_of(new.id))))
             if row[3] is not None:
                 self.assertEqual(mapped[row[3]], str(new.parent_id))
                 self.assertTrue(new.name == row[1] or new.name.startswith(row[1].strip() + " ("), (row, new.name))

@@ -380,9 +380,9 @@ class TestEvaluate(TestCase):
 
 class RuleWorld:
     def __init__(self) -> None:
-        self.root = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-        self.food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, self.root.id)
-        self.other = CategoryRecord(uuid4(), "Fun", CategoryLevel.Two, self.root.id)
+        self.root = CategoryRecord(uuid4(), "Expense")
+        self.food = CategoryRecord(uuid4(), "Food", self.root.id)
+        self.other = CategoryRecord(uuid4(), "Fun", self.root.id)
         self.account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
         self.t1 = TransactionRecord(uuid4(), self.account.id, datetime(2025, 3, 1, tzinfo=timezone.utc), Decimal("-1"), "GROCER")
         self.t2 = TransactionRecord(uuid4(), self.account.id, datetime(2025, 3, 2, tzinfo=timezone.utc), Decimal("-2"), "SHOP")

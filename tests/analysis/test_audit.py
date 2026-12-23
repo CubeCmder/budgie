@@ -13,7 +13,7 @@ from budgie.ledger.records.categorization import Categorization
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
 
-TRANSFER = CategoryRecord(uuid4(), "Transfer", CategoryLevel.One)
+TRANSFER = CategoryRecord(uuid4(), "Transfer")
 
 
 def remove_copies(state, pair):

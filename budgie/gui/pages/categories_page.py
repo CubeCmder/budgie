@@ -270,8 +270,8 @@ class CategoriesPage(ReloadingPage):
         if self._state is None:
             self._subtitle.setText("No project open")
         else:
-            n_cats = sum(1 for c in self._state.categories.values() if c.level == CategoryLevel.Two)
-            n_subs = sum(1 for c in self._state.categories.values() if c.level == CategoryLevel.Three)
+            n_cats = sum(1 for c in self._state.categories.values() if self._state.level_of(c.id) == CategoryLevel.Two)
+            n_subs = sum(1 for c in self._state.categories.values() if self._state.level_of(c.id) == CategoryLevel.Three)
             self._subtitle.setText(
                 f"{len(CategoryType)} types · {n_cats} categories"
                 f" · {n_subs} subcategories"

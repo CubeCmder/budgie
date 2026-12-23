@@ -26,7 +26,7 @@ class TestAuditPage(GuiCase):
         self.open_project()
         self.card = AccountRecord(uuid4(), "Card", AccountType.CREDIT_CARD)
         self.savings = AccountRecord(uuid4(), "Savings", AccountType.SAVINGS)
-        self.transfer = CategoryRecord(uuid4(), "Transfer", CategoryLevel.One)
+        self.transfer = CategoryRecord(uuid4(), "Transfer")
         self.interest = txn(self.savings, 3, "1.26", "INTEREST")
         self.copy = txn(self.card, 3, "1.26", "INTEREST")
         self.shop = [txn(self.card, d, "-10", f"SHOP {d}") for d in range(10, 14)]

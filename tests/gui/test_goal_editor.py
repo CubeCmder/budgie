@@ -85,8 +85,8 @@ class TestWhatIsShown(GoalEditorCase):
         self.assertIn("a limit", self.texts())
 
     def test_a_transfer_has_no_goal(self):
-        transfer = CategoryRecord(uuid4(), "Transfer", CategoryLevel.One)
-        moves = CategoryRecord(uuid4(), "Card payment", CategoryLevel.Two, transfer.id)
+        transfer = CategoryRecord(uuid4(), "Transfer")
+        moves = CategoryRecord(uuid4(), "Card payment", transfer.id)
         self.projects.apply(lambda s: s.with_(transfer, moves), "Add transfer")
         self.show("cat", moves)
         self.assertIsNone(self.editor().kind)

@@ -95,8 +95,9 @@ class TestBuild(TestCase):
     def test_levels_and_parents_follow_the_paths(self):
         entries = CategorySubject().build_all(LedgerState(), SMALL)
         by_path = {e.path: e.record for e in entries}
+        built = LedgerState().with_(*(e.record for e in entries))    # the level is the tree's: read it from a ledger
         self.assertEqual([CategoryLevel.One, CategoryLevel.Two, CategoryLevel.Three, CategoryLevel.One],
-                         [e.record.level for e in entries])
+                         [built.level_of(e.record.id) for e in entries])
         self.assertIsNone(by_path[("Expense",)].parent_id)
         self.assertEqual(by_path[("Expense",)].id, by_path[("Expense", "Food")].parent_id)
         self.assertEqual(by_path[("Expense", "Food")].id, by_path[("Expense", "Food", "Groceries")].parent_id)
@@ -396,7 +397,7 @@ class TestRealCategoryFile(TestCase):
         plan = Import(CategorySubject(), JsonCategoryFormat()).prepare(state, REAL_FILE)
         after = plan.verdict()(state)
         self.assertEqual(40, len(after.categories))
-        self.assertEqual({1: 4, 2: 20, 3: 16}, {level: sum(1 for c in after.categories.values() if c.level == level) for level in (1, 2, 3)})
+        self.assertEqual({1: 4, 2: 20, 3: 16}, {level: sum(1 for c in after.categories.values() if after.level_of(c.id) == level) for level in (1, 2, 3)})
         after.verify_index()
 
     def test_importing_twice_is_a_no_op(self):

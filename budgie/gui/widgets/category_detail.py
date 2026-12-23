@@ -587,7 +587,7 @@ class CategoryDetail(QScrollArea):
 
     def _delete_category_record(self, category: CategoryRecord) -> None:
         """Delete a category (with its subcategories); what depended on it is cleared or kept."""
-        is_sub = category.level == CategoryLevel.Three
+        is_sub = self._state.level_of(category.id) == CategoryLevel.Three
         noun = "subcategory" if is_sub else "category"
         subtree = {category.id} | {c.id for c in self._state.categories.values()
                                    if c.parent_id == category.id}

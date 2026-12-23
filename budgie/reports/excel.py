@@ -144,7 +144,7 @@ def _catalog(state: LedgerState) -> _Catalog:
     path_to_type: dict[str, str] = {}
     parent_to_subs: dict[str, list[str]] = {}
     for sub in state.categories.values():
-        if sub.level != CategoryLevel.Three or sub.parent_id is None or sub.parent_id not in state.categories:
+        if sub.parent_id is None or state.level_of(sub.id) != CategoryLevel.Three:
             continue
         parent = state.categories[sub.parent_id]
         path_to_type[f"{parent.name}{_PATH_SEPARATOR}{sub.name}"] = _root(state, sub).name
@@ -157,9 +157,9 @@ def _cells_of(entry: Entry) -> tuple[Optional[str], str, str]:
     target = entry.target   # None for a dangling target: it reads as uncategorized
     if target is None:
         return None, "", ""
-    if target.level == CategoryLevel.Three and len(entry.path) >= 2:   # a shorter path: the parent is gone
+    if entry.level == CategoryLevel.Three:   # the level is the length of the path, so the parent is there
         return None, entry.path[-2], target.name
-    if target.level == CategoryLevel.Two:
+    if entry.level == CategoryLevel.Two:
         return None, target.name, _NO_SUBCATEGORY
     return target.name, "", ""
 

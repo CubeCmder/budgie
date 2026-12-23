@@ -99,8 +99,8 @@ class TestTheFigure(TestCase):
 
 class TestTooManyStreams(TestCase):
     def world(self, count):
-        expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-        cats = [CategoryRecord(uuid4(), f"C{i:02d}", CategoryLevel.Two, expense.id) for i in range(count)]
+        expense = CategoryRecord(uuid4(), "Expense")
+        cats = [CategoryRecord(uuid4(), f"C{i:02d}", expense.id) for i in range(count)]
         txns = [TransactionRecord(uuid4(), ACCOUNT.id, as_utc(datetime(2026, m, 1)), Decimal(-(10 + i)), "X")
                 for i, _ in enumerate(cats) for m in (1, 2)]
         state = LedgerState().with_(*[expense, *cats]).with_(ACCOUNT).with_(*txns)

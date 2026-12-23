@@ -211,9 +211,9 @@ def drill_key(category_id: CategoryId) -> Callable[[Entry], Optional[tuple[objec
         target = entry.target
         if target is None:
             return None
-        if target.level == CategoryLevel.Three and target.parent_id == category_id:
+        if entry.level == CategoryLevel.Three and target.parent_id == category_id:
             return ("sub", target.id, target.name)
-        if target.level == CategoryLevel.Two and target.id == category_id:
+        if entry.level == CategoryLevel.Two and target.id == category_id:
             return ("direct", category_id)
         return None
 

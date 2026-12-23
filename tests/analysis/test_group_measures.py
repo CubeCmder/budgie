@@ -17,11 +17,11 @@ from budgie.ledger.records.groups import GroupRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
 
-EXPENSE = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-INCOME = CategoryRecord(uuid4(), "Income", CategoryLevel.One)
-SAVINGS = CategoryRecord(uuid4(), "Savings", CategoryLevel.One)
-TRANSFER = CategoryRecord(uuid4(), "Transfer", CategoryLevel.One)
-MORTGAGE = CategoryRecord(uuid4(), "Mortgage", CategoryLevel.Two, EXPENSE.id)
+EXPENSE = CategoryRecord(uuid4(), "Expense")
+INCOME = CategoryRecord(uuid4(), "Income")
+SAVINGS = CategoryRecord(uuid4(), "Savings")
+TRANSFER = CategoryRecord(uuid4(), "Transfer")
+MORTGAGE = CategoryRecord(uuid4(), "Mortgage", EXPENSE.id)
 
 
 def txn(account, month, day, amount, text):

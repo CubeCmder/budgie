@@ -28,8 +28,7 @@ def account(name: str, owner: PersonRecord | None = None) -> AccountRecord:
 
 
 def category(name: str, parent: CategoryRecord | None = None) -> CategoryRecord:
-    level = CategoryLevel.One if parent is None else CategoryLevel(parent.level + 1)
-    return CategoryRecord(uuid4(), name, level, parent.id if parent else None)
+    return CategoryRecord(uuid4(), name, parent.id if parent else None)
 
 
 def renamed(record, name: str):
@@ -37,7 +36,7 @@ def renamed(record, name: str):
 
 
 def moved(record: CategoryRecord, parent: CategoryRecord) -> CategoryRecord:
-    return CategoryRecord(record.id, record.name, CategoryLevel(parent.level + 1), parent.id, record.description)
+    return CategoryRecord(record.id, record.name, parent.id, record.description)
 
 
 class TestAccountNames(TestCase):

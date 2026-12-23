@@ -28,7 +28,7 @@ from budgie.ledger.ids import (
 )
 from budgie.ledger.index import LedgerIndex
 from budgie.ledger.records.account import AccountRecord
-from budgie.ledger.records.categories import CategoryRecord
+from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.categorization import Categorization
 from budgie.ledger.records.goals import GoalRecord
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
@@ -165,6 +165,34 @@ class LedgerState:
 
     def has_transaction(self, transaction: TransactionRecord) -> bool:
         return self.transactions.get(transaction.id, None) == transaction
+
+    def level_of(self, category_id: CategoryId) -> CategoryLevel:
+        """How deep a category sits: One for a root (a kind), Two below a root, Three below that.
+
+        The level is not stored with the category. A stored level would say again what the parents say, and the
+        two could disagree, so every write would have to guard it. Here the tree is the one source: a move changes
+        the level of the category and of what hangs below it with no second edit. The commit refuses a tree that
+        is more than three deep, so two steps up reach a root.
+
+        Parameters
+        ----------
+        category_id : CategoryId
+            A category of this state.
+
+        Returns
+        -------
+        CategoryLevel
+            ``One``, ``Two`` or ``Three``.
+
+        Raises
+        ------
+        KeyError
+            When the id is not a category of this state, or its parent is not (a state never holds such a category).
+        """
+        parent_id = self.categories[category_id].parent_id
+        if parent_id is None:
+            return CategoryLevel.One
+        return CategoryLevel.Two if self.categories[parent_id].parent_id is None else CategoryLevel.Three
 
     # --- Index ---
 

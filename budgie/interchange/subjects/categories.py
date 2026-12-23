@@ -246,7 +246,7 @@ class CategorySubject:
                 rules.append(body.to_record(rule_id, category_id))
             entries.append(CategoryEntry(
                 item.path,
-                CategoryRecord(category_id, item.path[-1], CategoryLevel(len(item.path)), parent_id, item.description),
+                CategoryRecord(category_id, item.path[-1], parent_id, item.description),
                 tuple(rules),
             ))
         return entries

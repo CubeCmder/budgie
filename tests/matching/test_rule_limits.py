@@ -288,10 +288,10 @@ class Ledger:
     """A shop with one expense category per kind of purchase and an account."""
 
     def __init__(self) -> None:
-        self.root = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-        self.big = CategoryRecord(uuid4(), "Big shop", CategoryLevel.Two, self.root.id)
-        self.small = CategoryRecord(uuid4(), "Top-up", CategoryLevel.Two, self.root.id)
-        self.food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, self.root.id)
+        self.root = CategoryRecord(uuid4(), "Expense")
+        self.big = CategoryRecord(uuid4(), "Big shop", self.root.id)
+        self.small = CategoryRecord(uuid4(), "Top-up", self.root.id)
+        self.food = CategoryRecord(uuid4(), "Food", self.root.id)
         self.account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
         self.state = (LedgerState().with_(self.root, self.big, self.small, self.food)
                       .with_(self.account))

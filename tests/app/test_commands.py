@@ -22,7 +22,7 @@ from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import KeywordSpec, RuleBody, RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.violations import (
-    AccountNameTaken, CategoryNameTaken, CategoryTooDeep, GoalInvalid, GroupNameTaken, LevelInconsistent, PersonNameTaken,
+    AccountNameTaken, CategoryNameTaken, CategoryTooDeep, GoalInvalid, GroupNameTaken, PersonNameTaken,
     RecordMissing, RootNotAKind,
 )
 from budgie.session.session import StaleStateError
@@ -240,7 +240,7 @@ class TestCategories(Refuses):
         command = commands.add_category(CategoryType.Expense, "Fun")
         after = self.run_one(command, "Add category Fun")
         made = after.categories[command.created[0]]
-        self.assertEqual((CategoryLevel.Two, self.expense.id), (made.level, made.parent_id))
+        self.assertEqual((CategoryLevel.Two, self.expense.id), (after.level_of(made.id), made.parent_id))
         self.assertEqual(len(self.state.categories) + 1, len(after.categories))
 
     def test_the_first_category_of_a_type_makes_the_root_in_the_same_commit(self):
@@ -251,7 +251,7 @@ class TestCategories(Refuses):
         after = self.run_one(command, "Add category Gifts")
         made = after.categories[command.created[0]]
         root = after.categories[made.parent_id]
-        self.assertEqual(("Income", CategoryLevel.One, None), (root.name, root.level, root.parent_id))
+        self.assertEqual(("Income", CategoryLevel.One, None), (root.name, after.level_of(root.id), root.parent_id))
 
     def test_a_category_name_is_unique_below_its_parent(self):
         violation = self.assertRefused(commands.add_category(CategoryType.Expense, " FOOD"), CategoryNameTaken)
@@ -261,15 +261,15 @@ class TestCategories(Refuses):
         command = commands.add_subcategory(self.food.id, "Coffee")
         after = self.run_one(command, "Add subcategory Coffee")
         made = after.categories[command.created[0]]
-        self.assertEqual((CategoryLevel.Three, self.food.id), (made.level, made.parent_id))
+        self.assertEqual((CategoryLevel.Three, self.food.id), (after.level_of(made.id), made.parent_id))
 
     def test_a_subcategory_name_is_unique_below_its_parent(self):
         self.assertRefused(commands.add_subcategory(self.food.id, "groceries"), CategoryNameTaken)
 
     def test_nothing_goes_below_the_deepest_level(self):
         violation = self.assertRefused(commands.add_subcategory(self.groceries.id, "Beans"), CategoryTooDeep)
-        self.assertEqual("Expense > Food > Groceries", violation.path)
-        self.assertEqual("Cannot add a child below 'Expense > Food > Groceries': level Three is the deepest level.",
+        self.assertEqual("Expense > Food > Groceries > Beans", violation.path)
+        self.assertEqual("'Expense > Food > Groceries > Beans' would be at level 4: categories go no deeper than level 3.",
                          violation.render())
 
     def test_a_subcategory_below_a_category_that_is_gone_is_refused(self):
@@ -295,8 +295,16 @@ class TestCategories(Refuses):
         self.assertEqual(self.rent.id, after.categories[self.groceries.id].parent_id)
         self.assertEqual(self.groceries.id, after.categorizations[self.t2.id].target_id)
 
-    def test_moving_below_the_wrong_level_is_refused(self):
-        self.assertRefused(commands.move_subcategory(self.state, self.groceries.id, self.expense.id), LevelInconsistent)
+    def test_moving_below_a_type_makes_a_subcategory_a_category(self):
+        after = self.run_one(commands.move_subcategory(self.state, self.groceries.id, self.expense.id),
+                             "Move Groceries to Expense")
+        self.assertEqual((self.expense.id, CategoryLevel.Two),
+                         (after.categories[self.groceries.id].parent_id, after.level_of(self.groceries.id)))
+        self.assertEqual(self.groceries.id, after.categorizations[self.t2.id].target_id)
+
+    def test_moving_a_category_with_subcategories_below_a_category_is_refused_for_what_hangs_below_it(self):
+        violation = self.assertRefused(commands.move_subcategory(self.state, self.food.id, self.rent.id), CategoryTooDeep)
+        self.assertEqual("Expense > Rent > Food > Groceries", violation.path)
 
     def test_moving_where_the_name_is_taken_is_refused(self):
         self.workspace.run(commands.add_subcategory(self.rent.id, "groceries"))

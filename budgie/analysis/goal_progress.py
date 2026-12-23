@@ -46,7 +46,7 @@ from budgie.analysis.measures import flow_amount
 from budgie.analysis.span import Span
 from budgie.ledger.goals import goal_order, limiting_goals
 from budgie.ledger.ids import CategoryId, GoalId
-from budgie.ledger.records.categories import CategoryLevel, CategoryType
+from budgie.ledger.records.categories import CategoryType
 from budgie.ledger.records.goals import GoalRecord, GoalUnit
 from budgie.ledger.state import LedgerState
 
@@ -308,7 +308,7 @@ def _matcher(state: LedgerState, goal: GoalRecord, view: CategoryView
         return None
     flow = view.type_of(goal.category_id)
     assert flow is not None
-    if category.level is CategoryLevel.One:
+    if category.parent_id is None:
         return kind, flow, lambda entry: entry.flow is flow
     subtree = _subtree(state, goal.category_id)
     return kind, flow, lambda entry: entry.target is not None and entry.target.id in subtree

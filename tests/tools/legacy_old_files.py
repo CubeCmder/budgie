@@ -216,7 +216,7 @@ def rows_from_state(state: Any) -> dict[str, list[tuple[Any, ...]]]:
                                  int(a.is_active), _text(a.owner_id),
                                  None if a.sign_convention is None else int(a.sign_convention)))
     for c in state.categories.values():
-        rows["categories"].append((str(c.id), c.name, int(c.level), _text(c.parent_id), c.description))
+        rows["categories"].append((str(c.id), c.name, int(state.level_of(c.id)), _text(c.parent_id), c.description))
     for r in state.rules.values():
         rows["rules"].append((str(r.id), str(r.category_id) if r.category_id else str(uuid.uuid4()),
                               json.dumps(_spec_data(r.spec), separators=(",", ":"), sort_keys=True, ensure_ascii=False),

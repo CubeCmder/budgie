@@ -19,8 +19,8 @@ from budgie.ledger.state import LedgerState
 from budgie.utils.timeutil import as_utc
 
 ANA = PersonRecord(uuid4(), "Ana", "#111111")
-EXPENSE = CategoryRecord(uuid4(), "Expense", CategoryLevel.One, None)
-FOOD = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, EXPENSE.id)
+EXPENSE = CategoryRecord(uuid4(), "Expense", None)
+FOOD = CategoryRecord(uuid4(), "Food", EXPENSE.id)
 # Two accounts that share a name: a filter by name could not tell them apart.
 OWNED = AccountRecord(uuid4(), "Chequing", AccountType.CHECKING, owner_id=ANA.id)
 SHARED = AccountRecord(uuid4(), "Chequing", AccountType.CHECKING)

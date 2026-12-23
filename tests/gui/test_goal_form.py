@@ -49,9 +49,9 @@ class TestLine(TestCase):
     """Expense > Food > Coffee; Food has a goal of 300 a month."""
 
     def setUp(self):
-        self.expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-        self.food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, self.expense.id)
-        self.coffee = CategoryRecord(uuid4(), "Coffee", CategoryLevel.Three, self.food.id)
+        self.expense = CategoryRecord(uuid4(), "Expense")
+        self.food = CategoryRecord(uuid4(), "Food", self.expense.id)
+        self.coffee = CategoryRecord(uuid4(), "Coffee", self.food.id)
         self.state = LedgerState().with_(self.expense, self.food, self.coffee)
 
     def give(self, category, amount, per=M):

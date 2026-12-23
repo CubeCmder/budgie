@@ -23,8 +23,8 @@ class TestTheOverviewAddsUp(GuiCase):
     def setUp(self):
         super().setUp()
         self.seed()
-        savings = CategoryRecord(uuid4(), "Savings", CategoryLevel.One)
-        tfsa = CategoryRecord(uuid4(), "TFSA", CategoryLevel.Two, savings.id)
+        savings = CategoryRecord(uuid4(), "Savings")
+        tfsa = CategoryRecord(uuid4(), "TFSA", savings.id)
         self.projects.apply(lambda s: s.with_(savings, tfsa), "Savings categories")
         self.before = self.shown()
         lines = [(self.food, "-100", 3, 1), (self.food, "30", 9, 1),               # spending and a refund

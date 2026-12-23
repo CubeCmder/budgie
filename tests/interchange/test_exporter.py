@@ -46,12 +46,12 @@ class ExportCase(TestCase):
         self.bob_bank = AccountRecord(uuid4(), "Bank", AccountType.CHECKING, owner_id=self.bob.id)
         self.loose = AccountRecord(uuid4(), "Cash", AccountType.CHECKING)
 
-        self.expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-        self.food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, self.expense.id)
-        self.groceries = CategoryRecord(uuid4(), "Groceries", CategoryLevel.Three, self.food.id)
-        self.fun = CategoryRecord(uuid4(), "Fun", CategoryLevel.Two, self.expense.id)
-        self.cinema = CategoryRecord(uuid4(), "Cinema", CategoryLevel.Three, self.fun.id)
-        self.income = CategoryRecord(uuid4(), "Income", CategoryLevel.One)
+        self.expense = CategoryRecord(uuid4(), "Expense")
+        self.food = CategoryRecord(uuid4(), "Food", self.expense.id)
+        self.groceries = CategoryRecord(uuid4(), "Groceries", self.food.id)
+        self.fun = CategoryRecord(uuid4(), "Fun", self.expense.id)
+        self.cinema = CategoryRecord(uuid4(), "Cinema", self.fun.id)
+        self.income = CategoryRecord(uuid4(), "Income")
         self.rule = RuleRecord(uuid4(), self.groceries.id, KeywordSpec("market"))
         self.cinema_rule = RuleRecord(uuid4(), self.cinema.id, KeywordSpec("film"))
 

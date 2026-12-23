@@ -25,11 +25,11 @@ class GoalCase(TestCase):
     """Expense > Food > Groceries and Coffee; Expense > Fun; a group; no goals yet."""
 
     def setUp(self):
-        self.expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-        self.food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, self.expense.id)
-        self.groceries = CategoryRecord(uuid4(), "Groceries", CategoryLevel.Three, self.food.id)
-        self.coffee = CategoryRecord(uuid4(), "Coffee", CategoryLevel.Three, self.food.id)
-        self.fun = CategoryRecord(uuid4(), "Fun", CategoryLevel.Two, self.expense.id)
+        self.expense = CategoryRecord(uuid4(), "Expense")
+        self.food = CategoryRecord(uuid4(), "Food", self.expense.id)
+        self.groceries = CategoryRecord(uuid4(), "Groceries", self.food.id)
+        self.coffee = CategoryRecord(uuid4(), "Coffee", self.food.id)
+        self.fun = CategoryRecord(uuid4(), "Fun", self.expense.id)
         self.trip = GroupRecord(uuid4(), "Trip")
         self.state = (LedgerState().with_(self.expense, self.food, self.groceries, self.coffee, self.fun)
                       .with_(self.trip))
@@ -77,7 +77,7 @@ class TestTheStore(GoalCase):
             self.state.with_(GoalRecord(uuid4(), dec("5"), group_id=uuid4()))
 
     def test_a_goal_can_come_with_its_category_in_one_batch(self):
-        extra = CategoryRecord(uuid4(), "Extra", CategoryLevel.Two, self.expense.id)
+        extra = CategoryRecord(uuid4(), "Extra", self.expense.id)
         goal = GoalRecord(uuid4(), dec("5"), category_id=extra.id, per=M)
         state = self.state.with_(extra).with_(goal)
         self.assertEqual(goal, state.goals[goal.id])

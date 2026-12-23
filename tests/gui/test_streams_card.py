@@ -36,12 +36,12 @@ E, I, S = CategoryType.Expense, CategoryType.Income, CategoryType.Savings
 
 def world():
     """Four expense categories, one income and one savings category over four months, as a card context."""
-    expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-    income = CategoryRecord(uuid4(), "Income", CategoryLevel.One)
-    savings = CategoryRecord(uuid4(), "Savings", CategoryLevel.One)
-    spending = [CategoryRecord(uuid4(), name, CategoryLevel.Two, expense.id) for name in ("Rent", "Food", "Fuel", "Fun")]
-    pay = CategoryRecord(uuid4(), "Pay", CategoryLevel.Two, income.id)
-    tfsa = CategoryRecord(uuid4(), "TFSA", CategoryLevel.Two, savings.id)
+    expense = CategoryRecord(uuid4(), "Expense")
+    income = CategoryRecord(uuid4(), "Income")
+    savings = CategoryRecord(uuid4(), "Savings")
+    spending = [CategoryRecord(uuid4(), name, expense.id) for name in ("Rent", "Food", "Fuel", "Fun")]
+    pay = CategoryRecord(uuid4(), "Pay", income.id)
+    tfsa = CategoryRecord(uuid4(), "TFSA", savings.id)
     account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
     txns, filed = [], {}
     for month in range(1, 5):
@@ -267,11 +267,11 @@ class TestTheCard(CardCase):
 
 def deep_world():
     """Expense > Food > (Groceries, Coffee) with some money filed at Food itself, Rent without subcategories."""
-    expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-    food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, expense.id)
-    rent = CategoryRecord(uuid4(), "Rent", CategoryLevel.Two, expense.id)
-    groceries = CategoryRecord(uuid4(), "Groceries", CategoryLevel.Three, food.id)
-    coffee = CategoryRecord(uuid4(), "Coffee", CategoryLevel.Three, food.id)
+    expense = CategoryRecord(uuid4(), "Expense")
+    food = CategoryRecord(uuid4(), "Food", expense.id)
+    rent = CategoryRecord(uuid4(), "Rent", expense.id)
+    groceries = CategoryRecord(uuid4(), "Groceries", food.id)
+    coffee = CategoryRecord(uuid4(), "Coffee", food.id)
     account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
     lines = []
     for month in range(1, 5):

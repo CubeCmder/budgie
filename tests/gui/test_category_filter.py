@@ -17,13 +17,13 @@ from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
 
-EXPENSE = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-INCOME = CategoryRecord(uuid4(), "Income", CategoryLevel.One)
-FOOD = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, EXPENSE.id)
-GROCERIES = CategoryRecord(uuid4(), "Groceries", CategoryLevel.Three, FOOD.id)
-CAFES = CategoryRecord(uuid4(), "Cafes", CategoryLevel.Three, FOOD.id)
-TRAVEL = CategoryRecord(uuid4(), "Travel", CategoryLevel.Two, EXPENSE.id)          # no subcategories
-SALARY = CategoryRecord(uuid4(), "Salary", CategoryLevel.Two, INCOME.id)
+EXPENSE = CategoryRecord(uuid4(), "Expense")
+INCOME = CategoryRecord(uuid4(), "Income")
+FOOD = CategoryRecord(uuid4(), "Food", EXPENSE.id)
+GROCERIES = CategoryRecord(uuid4(), "Groceries", FOOD.id)
+CAFES = CategoryRecord(uuid4(), "Cafes", FOOD.id)
+TRAVEL = CategoryRecord(uuid4(), "Travel", EXPENSE.id)          # no subcategories
+SALARY = CategoryRecord(uuid4(), "Salary", INCOME.id)
 ALL = [EXPENSE, INCOME, FOOD, GROCERIES, CAFES, TRAVEL, SALARY]
 
 
@@ -84,10 +84,11 @@ class TestBuildTree(TestCase):
         self.assertEqual(2, node(roots, "Expense", "Directly in Expense").count)
 
     def test_categories_outside_the_four_types_go_under_other(self):
-        weird = CategoryRecord(uuid4(), "Hobbies", CategoryLevel.One)
-        thing = CategoryRecord(uuid4(), "Models", CategoryLevel.Two, weird.id)
+        weird = CategoryRecord(uuid4(), "Hobbies")
+        thing = CategoryRecord(uuid4(), "Models", weird.id)
         # A ledger refuses a root that is not a type, so the view is given a stand-in that holds one.
-        stand_in = SimpleNamespace(categories=Map({weird.id: weird, thing.id: thing}))
+        levels = {weird.id: CategoryLevel.One, thing.id: CategoryLevel.Two}
+        stand_in = SimpleNamespace(categories=Map({weird.id: weird, thing.id: thing}), level_of=levels.__getitem__)
         roots = build_tree(CategoryView(stand_in).groups(), {("cat", thing.id): 1})
         self.assertEqual(["Uncategorized", "Other"], [r.label for r in roots])
         self.assertEqual("Models", roots[1].children[0].label)

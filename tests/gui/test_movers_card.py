@@ -27,7 +27,7 @@ AFTER = d(4, 2)
 
 
 def cat(name, level, parent=None):
-    return CategoryRecord(uuid4(), name, level, parent.id if parent else None)
+    return CategoryRecord(uuid4(), name, parent.id if parent else None)
 
 
 EXPENSE, INCOME = cat("Expense", CategoryLevel.One), cat("Income", CategoryLevel.One)

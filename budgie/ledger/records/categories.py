@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from enum import Enum, IntEnum
-from typing import Optional
+from typing import Final, Optional
 
 from budgie.graph import Node, Normalize, OnDelete, Ref, get_normalizer, node, norm, ref
 from budgie.ledger.ids import CategoryId
@@ -9,10 +9,18 @@ from budgie.ledger.violations import root_kind_sentence
 
 
 class CategoryLevel(IntEnum):
+    """How deep a category sits: One for a root (a kind), Two for a category, Three for a subcategory.
+
+    It is the type of an *answer* (``LedgerState.level_of``), never a field: the tree says it.
+    """
+
     One = 1
     Two = 2
     Three = 3
 
+
+#: The deepest level a category may have (the tree is at most this deep).
+DEEPEST_LEVEL: Final[CategoryLevel] = max(CategoryLevel)
 
 
 class CategoryType(str, Enum):
@@ -69,11 +77,10 @@ class CategoryRecord(Node, unique=[("parent_id", norm("name", Normalize.CASEFOLD
     kind.
 
     A category with no parent is a level-One root, and its name is one of the four ``CategoryType`` values (the
-    schema checks it). ``parent_id`` keeps its delete policy from before the kernel: deleting a category
-    deletes its whole subtree.
+    schema checks it). The level is not a field: ``LedgerState.level_of`` derives it from the parents. ``parent_id``
+    keeps its delete policy from before the kernel: deleting a category deletes its whole subtree.
     """
     id: CategoryId
     name: str
-    level: CategoryLevel
     parent_id: Optional[Ref[CategoryRecord]] = ref(on_delete=OnDelete.CASCADE, default=None)
     description: str = ""

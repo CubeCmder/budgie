@@ -52,10 +52,10 @@ class LinkCase(TestCase):
         self.ann = PersonRecord(uuid4(), "Ann", "#1D9E75")
         self.checking = AccountRecord(uuid4(), "Chequing", AccountType.CHECKING, owner_id=self.ann.id)
         self.shared = AccountRecord(uuid4(), "Joint", AccountType.CHECKING)
-        self.expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-        self.food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, self.expense.id)
-        self.groceries = CategoryRecord(uuid4(), "Groceries", CategoryLevel.Three, self.food.id)
-        self.fun = CategoryRecord(uuid4(), "Fun", CategoryLevel.Two, self.expense.id)
+        self.expense = CategoryRecord(uuid4(), "Expense")
+        self.food = CategoryRecord(uuid4(), "Food", self.expense.id)
+        self.groceries = CategoryRecord(uuid4(), "Groceries", self.food.id)
+        self.fun = CategoryRecord(uuid4(), "Fun", self.expense.id)
         self.rule = RuleRecord(uuid4(), self.groceries.id, RegexSpec("SHOP"))
         self.t1 = txn(self.checking.id, "SHOP ONE")
         self.t2 = txn(self.shared.id, "SHOP TWO")
@@ -185,19 +185,19 @@ class TestCategoriesToCategories(LinkCase):
         self.assertEqual(0, len(after.categories))
 
     def test_a_category_naming_a_missing_parent_is_refused(self):
-        lost = CategoryRecord(uuid4(), "Lost", CategoryLevel.Two, uuid4())
+        lost = CategoryRecord(uuid4(), "Lost", uuid4())
         self.assertRefused("Categories reference unknown parents", lambda: self.state.with_(lost))
 
     def test_a_parent_may_come_in_the_same_batch_as_its_child(self):
-        root = CategoryRecord(uuid4(), "Income", CategoryLevel.One)
-        child = CategoryRecord(uuid4(), "Pay", CategoryLevel.Two, root.id)
+        root = CategoryRecord(uuid4(), "Income")
+        child = CategoryRecord(uuid4(), "Pay", root.id)
         after = self.settled(self.state.with_(child, root))
         self.assertIn(child.id, after.categories)
 
-    def test_a_level_that_does_not_follow_its_parent_is_refused(self):
-        skipped = CategoryRecord(uuid4(), "Skipped", CategoryLevel.Three, self.expense.id)
-        with self.assertRaisesRegex(ValueError, "^Categories have a level inconsistent with their parent: "):
-            self.state.with_(skipped)
+    def test_a_category_below_the_deepest_level_is_refused(self):
+        beans = CategoryRecord(uuid4(), "Beans", self.groceries.id)
+        with self.assertRaisesRegex(ValueError, "^'Expense > Food > Groceries > Beans' would be at level 4: "):
+            self.state.with_(beans)
 
 
 class TestTransactionsToCategorizations(LinkCase):

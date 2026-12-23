@@ -41,7 +41,7 @@ class TestDescribeDiff(TestCase):
         self.assertEqual("-1 person", describe_diff(diff(state, LedgerState())))
 
     def test_several_collections_are_listed_in_the_ledger_order(self):
-        cat = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
+        cat = CategoryRecord(uuid4(), "Expense")
         after = LedgerState().with_(person("a")).with_(cat)
         self.assertEqual("+1 person, +1 category", describe_diff(diff(LedgerState(), after)))
 

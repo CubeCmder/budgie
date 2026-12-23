@@ -398,7 +398,7 @@ class TypeUnknown(Violation):
 class RuleBroken(Violation):
     """The base of what a schema's graph-level rule yields. The schema's author subclasses it.
 
-    A subclass is typed from the start (the ledger's ``LevelInconsistent``), carries what its sentence needs and
+    A subclass is typed from the start (the ledger's ``CategoryTooDeep``), carries what its sentence needs and
     gives its own ``code`` (an enum of the layer that owns the rule).
     """
 

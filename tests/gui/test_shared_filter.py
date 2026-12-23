@@ -34,8 +34,8 @@ pytestmark = pytest.mark.integration
 
 ANA = PersonRecord(uuid4(), "Ana", "#1D9E75")
 MAIN = AccountRecord(uuid4(), "Main", AccountType.CHECKING, owner_id=ANA.id)
-INCOME = CategoryRecord(uuid4(), "Income", CategoryLevel.One)
-EXPENSE = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
+INCOME = CategoryRecord(uuid4(), "Income")
+EXPENSE = CategoryRecord(uuid4(), "Expense")
 CONDO = GroupRecord(uuid4(), "Condo", "#7F77DD")
 TRIP = GroupRecord(uuid4(), "Trip", "#378ADD")
 
@@ -123,7 +123,7 @@ class TestSetText(unittest.TestCase):
         self.assertEqual("$0", money(Decimal("0"), signed=True))
 
     def test_savings_show_only_when_there_are_some(self):
-        saving = CategoryRecord(uuid4(), "Savings", CategoryLevel.One)
+        saving = CategoryRecord(uuid4(), "Savings")
         state = ledger().with_(saving).with_(Categorization(saving.id).for_transaction(COFFEE.id))
         text = set_text(summarize_set(build_entries(state), 5))
         self.assertIn("Savings", text)

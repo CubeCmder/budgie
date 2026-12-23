@@ -1,6 +1,6 @@
 """The kernel schema of today's ledger: every record type registered once, with its stable name.
 
-This mirrors the model as it stands (design 10, phase 3): the category levels and the root records stay, and a goal is
+This mirrors the model as it stands (design 10, phase 3): the root records stay (the level of a category is derived, not stored), and a goal is
 one type with two optional references. Nothing here is a persistence hint except the **stable names** and the
 **namespaces**: a name is what a file will hold, a namespace is what derived ids are made from, and neither may ever
 change, so a class or an enum can be renamed or moved without touching a stored id.
@@ -15,13 +15,13 @@ field vocabulary cannot say.
 """
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Final
 from uuid import UUID
 
 from budgie.graph import Delta, Graph, Schema, Violation
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention
-from budgie.ledger.records.categories import CategoryLevel, CategoryRecord, CategoryType
+from budgie.ledger.records.categories import DEEPEST_LEVEL, CategoryRecord, CategoryType
 from budgie.ledger.records.categorization import Categorization, CategorizationSource
 from budgie.ledger.records.goals import GoalRecord, GoalUnit
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord, MembershipSource
@@ -30,7 +30,7 @@ from budgie.ledger.records.rules import (
     AllOf, AmountConstraint, AnyOf, DateConstraint, Direction, KeywordSpec, MatchField, Not, RegexSpec, RuleRecord,
 )
 from budgie.ledger.records.transaction import TransactionRecord
-from budgie.ledger.violations import LevelInconsistent, RootNotAKind
+from budgie.ledger.violations import CategoryTooDeep, RootNotAKind
 
 #: The namespaces of the node types and the enums, written once and never changed (see the module note).
 NAMESPACES: Final[dict[str, UUID]] = {
@@ -45,7 +45,6 @@ NAMESPACES: Final[dict[str, UUID]] = {
     "goal": UUID("e3e546b2-fb0b-45a6-8486-1709e0e378b0"),
     "account_type": UUID("509d7b9b-35fe-4154-aa40-7b761be99c94"),
     "sign_convention": UUID("7ffdf575-eeb0-4008-a026-37880a26e4a8"),
-    "category_level": UUID("04a1acca-1922-48f7-8af8-74babf7ac509"),
     "categorization_source": UUID("375a5407-1615-430e-a9d8-29179a31cc64"),
     "goal_unit": UUID("a41fb753-6676-4cb5-8bd1-a4322fa54910"),
     "match_field": UUID("4c445e8c-269a-4e7e-95de-4f3d35fd15e7"),
@@ -61,11 +60,19 @@ ROOT_KINDS: Final[tuple[str, ...]] = tuple(kind.value for kind in CategoryType)
 
 
 def category_rules(before: Graph, after: Graph, delta: Delta) -> Iterator[Violation]:
-    """The shape of the category tree: levels that follow the parent, and the four fixed kinds.
+    """The shape of the category tree: a root is one of the four kinds, and the tree is at most three deep.
 
-    Only the categories the commit added or changed are looked at. That two roots cannot be of one kind is not
-    checked here: it follows from the unique key of ``CategoryRecord`` (``(parent_id, name)``, with the roots as the
-    group whose parent is ``None``) and from the roots being named after a kind.
+    Only the categories the commit added, or moved to another parent, are walked; a change of a name or a
+    description cannot change a depth. That two roots cannot be of one kind is not checked here: it follows from the
+    unique key of ``CategoryRecord`` (``(parent_id, name)``, with the roots as the group whose parent is ``None``) and
+    from the roots being named after a kind.
+
+    The depth of a moved category counts what hangs below it, and the depth of what it hangs below. For each such
+    category the rule climbs to its root (at most the depth of the tree, and never twice through one record), and when
+    the category is not already too deep it descends through the kernel's index of children as far as one level below
+    the deepest, and no further. So the cost of an edit is the size of the moved branch (a few records), whatever the
+    size of the ledger, and a walk ends even on a tree with a cycle (the kernel has refused one before any rule runs,
+    but the walks do not rely on it).
 
     Parameters
     ----------
@@ -79,25 +86,64 @@ def category_rules(before: Graph, after: Graph, delta: Delta) -> Iterator[Violat
     Yields
     ------
     Violation
-        ``LevelInconsistent`` (a level that is not the parent's plus one, or not One for a root) or ``RootNotAKind``
-        (a root that is not named after one of the four kinds). A ledger may hold fewer than four kinds.
+        ``RootNotAKind`` (a root that is not named after one of the four kinds; a ledger may hold fewer than four) or
+        ``CategoryTooDeep`` (a category that would sit at the first level below the deepest; the ones below it are
+        the same fact, so each is told once however many records of the commit lead to it).
     """
     part = delta.of(CategoryRecord)
-    touched = [*part.added.values(), *(change.new for change in part.changed.values())]
-    for each in touched:
+    categories = after.all(CategoryRecord)
+    moved: list[CategoryRecord] = []
+    for each in (*part.added.values(), *(change.new for change in part.changed.values())):
         if not isinstance(each, CategoryRecord):  # pragma: no cover - the delta of a type holds that type
             continue
-        if each.parent_id is None:
-            expected: int = CategoryLevel.One
-            if each.name not in KIND_NAMES:
-                yield RootNotAKind(CategoryRecord, each.id, each.name, ROOT_KINDS)
-        else:
-            parent = after.all(CategoryRecord).get(each.parent_id)
-            if parent is None:  # a dangling parent is the reference check's to report, and it ran first
-                continue
-            expected = parent.level + 1
-        if each.level != expected:
-            yield LevelInconsistent(CategoryRecord, each.id, int(each.level))
+        if each.parent_id is None and each.name not in KIND_NAMES:
+            yield RootNotAKind(CategoryRecord, each.id, each.name, ROOT_KINDS)
+        change = part.changed.get(each.id)
+        if change is None or getattr(change.old, "parent_id", None) != each.parent_id:
+            moved.append(each)
+    first_too_deep = DEEPEST_LEVEL + 1
+    too_deep: set[UUID] = set()
+    for each in moved:
+        chain = _chain_up(categories, each)  # the record first, the root last
+        if len(chain) >= first_too_deep:
+            too_deep.add(chain[len(chain) - first_too_deep].id)
+            continue
+        below: list[UUID] = [each.id]
+        for _ in range(first_too_deep - len(chain)):
+            below = [child for parent in below for child in after.index.lookup(CategoryRecord, "parent_id", parent)]
+        too_deep.update(below)
+    for found in too_deep:
+        chain = _chain_up(categories, categories[found])
+        yield CategoryTooDeep(CategoryRecord, found, " > ".join(each.name for each in reversed(chain)), len(chain),
+                              DEEPEST_LEVEL)
+
+
+def _chain_up(categories: Mapping[UUID, CategoryRecord], start: CategoryRecord) -> list[CategoryRecord]:
+    """A category and its ancestors, the category first and the root last.
+
+    Parameters
+    ----------
+    categories : Mapping[UUID, CategoryRecord]
+        The categories of the graph that the commit would make.
+    start : CategoryRecord
+        The category to climb from.
+
+    Returns
+    -------
+    list[CategoryRecord]
+        The chain. It stops at a parent that is not there and at a record seen before, so it ends on any input.
+    """
+    chain = [start]
+    seen = {start.id}
+    parent_id = start.parent_id
+    while parent_id is not None and parent_id not in seen:
+        parent = categories.get(parent_id)
+        if parent is None:
+            break
+        chain.append(parent)
+        seen.add(parent_id)
+        parent_id = parent.parent_id
+    return chain
 
 
 BUDGIE: Final[Schema] = Schema(
@@ -124,7 +170,6 @@ BUDGIE: Final[Schema] = Schema(
     enums={
         "account_type": AccountType,
         "sign_convention": SignConvention,
-        "category_level": CategoryLevel,
         "categorization_source": CategorizationSource,
         "goal_unit": GoalUnit,
         "match_field": MatchField,

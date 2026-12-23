@@ -110,13 +110,14 @@ class CategoryView:
     def groups(self) -> list[CategoryGroup]:
         """Every level-Two category with its subcategories, ordered by type (Income first) and name."""
         subs: dict[CategoryId, list[tuple[CategoryId, str]]] = {}
+        level_of = self._state.level_of
         for record in self._state.categories.values():
-            if record.level == CategoryLevel.Three and record.parent_id is not None:
+            if record.parent_id is not None and level_of(record.id) == CategoryLevel.Three:
                 subs.setdefault(record.parent_id, []).append((record.id, record.name))
         order = list(CategoryType)
         groups = []
         for record in self._state.categories.values():
-            if record.level != CategoryLevel.Two:
+            if level_of(record.id) != CategoryLevel.Two:
                 continue
             cat_type = self.type_of(record.id)
             groups.append(CategoryGroup(
@@ -172,7 +173,13 @@ class Entry:
     @property
     def precision(self) -> Optional[Precision]:
         """The level of the target; ``None`` when not filed."""
-        return _PRECISION[self.target.level] if self.target is not None else None
+        level = self.level
+        return _PRECISION[level] if level is not None else None
+
+    @property
+    def level(self) -> Optional[CategoryLevel]:
+        """The level of the target, ``None`` when not filed. It is the length of the path: the tree says it."""
+        return CategoryLevel(len(self.path)) if self.path else None
 
     @property
     def path_text(self) -> str:
@@ -220,9 +227,9 @@ class Entry:
         target = self.target
         if target is None:
             return "uncat"
-        if target.level == CategoryLevel.Three:
+        if self.level == CategoryLevel.Three:
             return ("cat", target.parent_id)
-        if target.level == CategoryLevel.Two:
+        if self.level == CategoryLevel.Two:
             return ("cat", target.id)
         return ("type", self.cat_type.value if self.cat_type is not None else target.name)
 
@@ -236,7 +243,7 @@ class Entry:
         subcategory bucket (see ``category_filter.expand_keys``).
         """
         target = self.target
-        if target is not None and target.level == CategoryLevel.Three:
+        if target is not None and self.level == CategoryLevel.Three:
             return ("sub", target.id)
         return self.category_key
 

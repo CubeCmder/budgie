@@ -18,7 +18,7 @@ from budgie.utils.timeutil import as_utc
 
 
 def cat(name, level, parent=None):
-    return CategoryRecord(uuid4(), name, level, parent.id if parent else None)
+    return CategoryRecord(uuid4(), name, parent.id if parent else None)
 
 
 EXPENSE, INCOME, SAVINGS = (cat(n, CategoryLevel.One) for n in ("Expense", "Income", "Savings"))

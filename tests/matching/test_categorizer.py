@@ -32,12 +32,12 @@ class Shop:
     """A small ledger: Expense > Food > Groceries, Income > Salary, and an account."""
 
     def __init__(self) -> None:
-        self.expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-        self.income = CategoryRecord(uuid4(), "Income", CategoryLevel.One)
-        self.food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, self.expense.id)
-        self.groceries = CategoryRecord(uuid4(), "Groceries", CategoryLevel.Three, self.food.id)
-        self.dining = CategoryRecord(uuid4(), "Dining", CategoryLevel.Three, self.food.id)
-        self.salary = CategoryRecord(uuid4(), "Salary", CategoryLevel.Two, self.income.id)
+        self.expense = CategoryRecord(uuid4(), "Expense")
+        self.income = CategoryRecord(uuid4(), "Income")
+        self.food = CategoryRecord(uuid4(), "Food", self.expense.id)
+        self.groceries = CategoryRecord(uuid4(), "Groceries", self.food.id)
+        self.dining = CategoryRecord(uuid4(), "Dining", self.food.id)
+        self.salary = CategoryRecord(uuid4(), "Salary", self.income.id)
         self.account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
         self.state = (LedgerState()
                       .with_(self.expense, self.income, self.food, self.groceries, self.dining, self.salary)

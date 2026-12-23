@@ -43,7 +43,7 @@ from budgie.interchange.subjects.categories import CategorySubject  # noqa: E402
 from budgie.interchange.subjects.transactions import TransactionSubject  # noqa: E402
 from budgie.ledger.ids import Id, TransactionId  # noqa: E402
 from budgie.ledger.records.account import AccountRecord, AccountType, SignConvention  # noqa: E402
-from budgie.ledger.records.categories import CategoryLevel, CategoryRecord  # noqa: E402
+from budgie.ledger.records.categories import CategoryRecord  # noqa: E402
 from budgie.ledger.records.categorization import Categorization, CategorizationSource  # noqa: E402
 from budgie.ledger.records.goals import GoalRecord, GoalUnit  # noqa: E402
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord  # noqa: E402
@@ -118,14 +118,16 @@ def build_synthetic(seed: int = SEED, n_transactions: int = N_TRANSACTIONS) -> t
 
     categories: list[CategoryRecord] = []
     leaves: list[CategoryRecord] = []
+    mids: list[CategoryRecord] = []   # the level-Two categories (the level is derived, so they are kept as made)
     for kind in ("Income", "Savings", "Expense", "Transfer"):
-        root = CategoryRecord(_uid(rng, CategoryRecord), kind, CategoryLevel.One)
+        root = CategoryRecord(_uid(rng, CategoryRecord), kind)
         categories.append(root)
         for c in range(6):
-            mid = CategoryRecord(_uid(rng, CategoryRecord), f"{kind} {c}", CategoryLevel.Two, root.id)
+            mid = CategoryRecord(_uid(rng, CategoryRecord), f"{kind} {c}", root.id)
             categories.append(mid)
+            mids.append(mid)
             for s in range(4):
-                leaf = CategoryRecord(_uid(rng, CategoryRecord), f"{kind} {c}.{s}", CategoryLevel.Three, mid.id)
+                leaf = CategoryRecord(_uid(rng, CategoryRecord), f"{kind} {c}.{s}", mid.id)
                 categories.append(leaf)
                 leaves.append(leaf)
 
@@ -145,7 +147,7 @@ def build_synthetic(seed: int = SEED, n_transactions: int = N_TRANSACTIONS) -> t
 
     groups = [GroupRecord(_uid(rng, GroupRecord), "Condo"), GroupRecord(_uid(rng, GroupRecord), "Trip")]
     memberships = [MembershipRecord(groups[i % 2].id, t.id) for i, t in enumerate(transactions[:600])]
-    expense_mids = [c for c in categories if c.level is CategoryLevel.Two and c.name.startswith("Expense")]
+    expense_mids = [c for c in mids if c.name.startswith("Expense")]
     goals = [GoalRecord(_uid(rng, GoalRecord), Decimal(300 + 50 * i), category_id=expense_mids[i].id, per=GoalUnit.MONTH)
              for i in range(3)] + [GoalRecord(_uid(rng, GoalRecord), Decimal(5000), group_id=groups[0].id)]
 

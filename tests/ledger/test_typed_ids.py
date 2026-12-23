@@ -34,7 +34,7 @@ class Ledger:
         self.account = AccountRecord(Id.new(AccountRecord), "Main", AccountType.CHECKING, owner_id=self.person.id)
         self.txn = TransactionRecord(Id.new(TransactionRecord), self.account.id, as_utc(datetime(2026, 1, 2)),
                                      Decimal("-5"), "coffee")
-        self.root = CategoryRecord(Id.new(CategoryRecord), "Expense", CategoryLevel.One)
+        self.root = CategoryRecord(Id.new(CategoryRecord), "Expense")
         self.rule = RuleRecord(Id.new(RuleRecord), self.root.id, KeywordSpec(("coffee",)))
         self.group = GroupRecord(Id.new(GroupRecord), "Trip")
         self.state = (LedgerState().with_(self.person).with_(self.account)
@@ -58,7 +58,7 @@ class TestIdsOfTheWrongKindAreRefusedAsTheIdOfARecord(TestCase):
             PersonRecord: lambda i: PersonRecord(i, "Bo", "#000"),
             AccountRecord: lambda i: AccountRecord(i, "Other", AccountType.CASH),
             TransactionRecord: lambda i: TransactionRecord(i, a.account.id, as_utc(datetime(2026, 1, 3)), Decimal(1), "x"),
-            CategoryRecord: lambda i: CategoryRecord(i, "Income", CategoryLevel.One),
+            CategoryRecord: lambda i: CategoryRecord(i, "Income"),
             RuleRecord: lambda i: RuleRecord(i, a.root.id, KeywordSpec(("x",))),
             GroupRecord: lambda i: GroupRecord(i, "Other"),
             GoalRecord: lambda i: GoalRecord(i, Decimal(5), category_id=a.root.id, per=GoalUnit.MONTH),
@@ -110,7 +110,7 @@ class TestIdsOfTheWrongKindAreRefusedAsAReference(TestCase):
             "TransactionRecord.account_id": lambda: s.with_(TransactionRecord(
                 Id.new(TransactionRecord), Id(a.person.id, AccountRecord), as_utc(d), Decimal(1), "x")),
             "CategoryRecord.parent_id": lambda: s.with_(CategoryRecord(
-                Id.new(CategoryRecord), "Food", CategoryLevel.Two, a.as_category)),
+                Id.new(CategoryRecord), "Food", a.as_category)),
             "RuleRecord.category_id": lambda: s.with_(RuleRecord(
                 Id.new(RuleRecord), Id(a.account.id, CategoryRecord), KeywordSpec(("x",)))),
             "GoalRecord.category_id": lambda: s.with_(GoalRecord(

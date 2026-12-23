@@ -190,9 +190,9 @@ class TestExportingNames(TestCase):
         self.ann_bank = AccountRecord(uuid4(), "Bank", AccountType.CHECKING, owner_id=self.ann.id)
         self.bob_bank = AccountRecord(uuid4(), "bank ", AccountType.CHECKING, owner_id=self.bob.id)
         self.shared = AccountRecord(uuid4(), "BANK", AccountType.CHECKING)
-        self.expense, self.income = (CategoryRecord(uuid4(), name, CategoryLevel.One) for name in ("Expense", "Income"))
-        self.fun_e = CategoryRecord(uuid4(), "Fun", CategoryLevel.Two, self.expense.id)
-        self.fun_i = CategoryRecord(uuid4(), "fun", CategoryLevel.Two, self.income.id)
+        self.expense, self.income = (CategoryRecord(uuid4(), name) for name in ("Expense", "Income"))
+        self.fun_e = CategoryRecord(uuid4(), "Fun", self.expense.id)
+        self.fun_i = CategoryRecord(uuid4(), "fun", self.income.id)
         self.state = (LedgerState().with_(self.ann, self.bob)
                       .with_(self.ann_bank, self.bob_bank, self.shared)
                       .with_(self.expense, self.income, self.fun_e, self.fun_i))
@@ -211,4 +211,4 @@ class TestExportingNames(TestCase):
     def test_an_export_keeps_the_names_as_they_are(self):
         part = extract(self.state, ExportSelection(scope=Scope((InAccounts(frozenset({self.bob_bank.id})),)))).state
         self.assertEqual(["bank "], [a.name for a in part.accounts.values()])
-        self.assertEqual({"Fun", "fun"}, {c.name for c in part.categories.values() if c.level == CategoryLevel.Two})
+        self.assertEqual({"Fun", "fun"}, {c.name for c in part.categories.values() if part.level_of(c.id) == CategoryLevel.Two})

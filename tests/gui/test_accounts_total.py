@@ -18,7 +18,7 @@ class TestAccountsTotal(GuiCase):
         self.page_ = self.page("Accounts & Persons")
 
     def file_as_transfer(self, description):
-        transfer = CategoryRecord(uuid4(), "Transfer", CategoryLevel.One)
+        transfer = CategoryRecord(uuid4(), "Transfer")
         txn = next(t for t in self.projects.state.transactions.values() if t.description == description)
         self.projects.apply(lambda s: s.with_(transfer).with_(Categorization(transfer.id).for_transaction(txn.id)),
                             "Transfer")

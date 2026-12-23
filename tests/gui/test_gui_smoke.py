@@ -124,11 +124,11 @@ class GuiCase(unittest.TestCase):
         self.open_project()
         self.person = PersonRecord(uuid4(), "Alex", "#1D9E75")
         self.account = AccountRecord(uuid4(), "Main", AccountType.CHECKING, owner_id=self.person.id)
-        self.expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-        self.income = CategoryRecord(uuid4(), "Income", CategoryLevel.One)
-        self.food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, self.expense.id)
-        self.coffee = CategoryRecord(uuid4(), "Coffee", CategoryLevel.Three, self.food.id)
-        self.pay = CategoryRecord(uuid4(), "Employment", CategoryLevel.Two, self.income.id)
+        self.expense = CategoryRecord(uuid4(), "Expense")
+        self.income = CategoryRecord(uuid4(), "Income")
+        self.food = CategoryRecord(uuid4(), "Food", self.expense.id)
+        self.coffee = CategoryRecord(uuid4(), "Coffee", self.food.id)
+        self.pay = CategoryRecord(uuid4(), "Employment", self.income.id)
         self.rule = RuleRecord(uuid4(), self.coffee.id, KeywordSpec("tim hortons"))
         self.projects.apply(
             lambda s: s.with_(self.person).with_(self.account)
@@ -1134,7 +1134,7 @@ class TestCategoryFilterWindow(GuiCase):
         self.assertEqual({"Coffee", "Directly in Food"}, shown)
 
     def test_hide_empty_hides_lines_without_transactions(self):
-        empty = CategoryRecord(uuid4(), "Dining", CategoryLevel.Three, self.food.id)        # nothing is filed there
+        empty = CategoryRecord(uuid4(), "Dining", self.food.id)        # nothing is filed there
         self.projects.apply(lambda s: s.with_(empty), "Add")
         flush()
         dialog = self.open_dialog()
@@ -1174,7 +1174,7 @@ class TestCategoryFilterWindow(GuiCase):
 
     def test_a_category_added_later_starts_checked_and_what_was_unchecked_stays_so(self):
         self.panel.focus_categories({("sub", self.coffee.id)})
-        extra = CategoryRecord(uuid4(), "Dining", CategoryLevel.Three, self.food.id)
+        extra = CategoryRecord(uuid4(), "Dining", self.food.id)
         self.projects.apply(lambda s: s.with_(extra), "Add")
         flush()
         self.assertIn(("sub", extra.id), self.panel._selected_leaves())      # new lines start checked

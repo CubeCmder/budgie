@@ -15,9 +15,9 @@ from budgie.ledger.state import LedgerState
 from budgie.utils.timeutil import as_utc
 
 ACCOUNT = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
-EXPENSE = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-FOOD = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, EXPENSE.id)
-COFFEE = CategoryRecord(uuid4(), "Coffee", CategoryLevel.Three, FOOD.id)
+EXPENSE = CategoryRecord(uuid4(), "Expense")
+FOOD = CategoryRecord(uuid4(), "Food", EXPENSE.id)
+COFFEE = CategoryRecord(uuid4(), "Coffee", FOOD.id)
 
 
 def txn(description, day=1, merchant=""):

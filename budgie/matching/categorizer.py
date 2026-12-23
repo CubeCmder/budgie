@@ -62,6 +62,8 @@ class Candidate:
         The rule that matched.
     category : CategoryRecord
         The category the rule targets.
+    level : CategoryLevel
+        The level of that category (derived from the tree when the engine looked at the rules).
     confidence : float
         The confidence of the match, 0 to 100, already limited by the rule's own confidence.
     exact : bool
@@ -70,13 +72,14 @@ class Candidate:
 
     rule: RuleRecord
     category: CategoryRecord
+    level: CategoryLevel
     confidence: float
     exact: bool
 
     @property
     def sort_key(self) -> tuple[int, int, int, float]:
         """Ranking key, larger is better: precision, exactness, priority, confidence."""
-        return (int(self.category.level), int(self.exact), self.rule.priority, self.confidence)
+        return (int(self.level), int(self.exact), self.rule.priority, self.confidence)
 
     @property
     def source(self) -> CategorizationSource:
@@ -237,7 +240,7 @@ def _category_path(state: LedgerState, category: CategoryRecord) -> str:
 
 
 #: A rule ready to run: its compiled matcher, the rule, the category it targets and whether it is exact.
-_Eligible = tuple[Matcher, RuleRecord, CategoryRecord, bool]
+_Eligible = tuple[Matcher, RuleRecord, CategoryRecord, CategoryLevel, bool]
 
 
 def _eligible(state: LedgerState, minimum: float, scores: Optional[KeywordScores] = None) -> list[_Eligible]:
@@ -262,7 +265,7 @@ def _eligible(state: LedgerState, minimum: float, scores: Optional[KeywordScores
         category = state.categories.get(rule.category_id) if rule.category_id is not None else None  # None: detached
         matcher = compile_rule_text(rule, minimum, scores) if category is not None else None
         if matcher is not None and category is not None:
-            result.append((matcher, rule, category, is_exact(rule.spec)))
+            result.append((matcher, rule, category, state.level_of(category.id), is_exact(rule.spec)))
     return result
 
 
@@ -273,7 +276,7 @@ def _rank(candidate: Candidate) -> tuple[tuple[float, ...], str]:
 
 def _limits_of(eligible: list[_Eligible]) -> dict[RuleId, Check]:
     """The amount and date tests of the rules that have limits, by rule id; rules without limits are left out."""
-    tests = ((rule.id, compile_limits(rule.constraints)) for _, rule, _, _ in eligible)
+    tests = ((rule.id, compile_limits(rule.constraints)) for _, rule, _, _, _ in eligible)
     return {rule_id: test for rule_id, test in tests if test is not None}
 
 
@@ -303,10 +306,10 @@ def _candidates(transaction: TransactionRecord, eligible: list[_Eligible]) -> li
     """Every eligible rule whose text matches a transaction, best first. Limits are tested by ``_within_limits``."""
     probe = Probe.of(transaction)  # lower-case text is made once, not once per rule
     found = []
-    for matcher, rule, category, exact in eligible:
+    for matcher, rule, category, level, exact in eligible:
         confidence = matcher(probe)
         if confidence is not None:
-            found.append(Candidate(rule, category, confidence, exact))
+            found.append(Candidate(rule, category, level, confidence, exact))
     found.sort(key=_rank)
     return found
 
@@ -400,7 +403,7 @@ def categorize(
     # seen before has the same text matches, so they are worked out once. The limits of a rule
     # (amount, date) are tested afterwards, on the matches of each transaction.
     by_text: Optional[dict[tuple[str, str], list[Candidate]]] = (
-        {} if all(is_text_only(rule.spec) for _, rule, _, _ in eligible) else None
+        {} if all(is_text_only(rule.spec) for _, rule, _, _, _ in eligible) else None
     )
     report_progress(progress, 0, len(scope))
     for position, transaction in enumerate(scope, start=1):
@@ -521,7 +524,7 @@ def _apply_fallback(
     """
     roots: dict[str, CategoryId] = {}
     for category in state.categories.values():
-        if category.parent_id is None and category.level == CategoryLevel.One and category.name in (_INCOME, _EXPENSE):
+        if category.parent_id is None and category.name in (_INCOME, _EXPENSE):
             roots[category.name] = category.id
     notes = [f"the sign fallback needs a level-One category named {name!r}, which does not exist"
              for name in (_INCOME, _EXPENSE) if name not in roots]
@@ -551,7 +554,7 @@ def _report(
     for decision in decisions:
         counts[decision.outcome] = counts.get(decision.outcome, 0) + 1
         if decision.outcome is Outcome.APPLY and decision.candidate is not None:
-            level = names[decision.candidate.category.level]
+            level = names[decision.candidate.level]
             by_precision[level] = by_precision.get(level, 0) + 1
             by_source[decision.candidate.source] = by_source.get(decision.candidate.source, 0) + 1
     return CategorizationReport(len(decisions), counts, by_precision, by_source, problems, notes)

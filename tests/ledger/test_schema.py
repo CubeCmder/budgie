@@ -99,7 +99,7 @@ class TestDerivedIds(TestCase):
         account = AccountRecord(uuid4(), "A", AccountType.CASH)
         state = LedgerState().with_(account)
         txn = TransactionRecord(uuid4(), account.id, datetime(2026, 1, 1, tzinfo=timezone.utc), Decimal("-1"), "X")
-        root = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
+        root = CategoryRecord(uuid4(), "Expense")
         state = state.with_(txn).with_(root)
         first = state.with_(Categorization(root.id).for_transaction(txn.id))
         second = state.with_(Categorization(root.id, confidence=50.0).for_transaction(txn.id))
@@ -111,7 +111,7 @@ class TestDerivedIds(TestCase):
 
 class TestFixedKinds(TestCase):
     def root(self, name: str) -> CategoryRecord:
-        return CategoryRecord(uuid4(), name, CategoryLevel.One)
+        return CategoryRecord(uuid4(), name)
 
     def test_the_four_kinds_are_the_category_types(self):
         self.assertEqual({type_.value for type_ in CategoryType}, set(KIND_NAMES))
@@ -139,7 +139,7 @@ class TestFixedKinds(TestCase):
 
     def test_a_deeper_category_may_have_any_name(self):
         root = self.root("Expense")
-        state = LedgerState().with_(root, CategoryRecord(uuid4(), "Hobbies", CategoryLevel.Two, root.id))
+        state = LedgerState().with_(root, CategoryRecord(uuid4(), "Hobbies", root.id))
         self.assertEqual(2, len(state.categories))
 
     def test_the_kind_is_matched_without_case_or_surrounding_spaces(self):
@@ -151,8 +151,8 @@ class TestFixedKinds(TestCase):
 
 class TestDetachedRules(TestCase):
     def setUp(self) -> None:
-        self.root = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-        self.food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, self.root.id)
+        self.root = CategoryRecord(uuid4(), "Expense")
+        self.food = CategoryRecord(uuid4(), "Food", self.root.id)
         self.rule = rule(RegexSpec("x"), self.food.id)
         self.state = LedgerState().with_(self.root, self.food).with_(self.rule)
 

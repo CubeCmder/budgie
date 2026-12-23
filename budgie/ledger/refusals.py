@@ -21,7 +21,7 @@ from budgie.graph import (
     ReferenceWrongType, RuleBroken, TypeUnknown,
 )
 from budgie.ledger.records.account import AccountRecord
-from budgie.ledger.records.categories import CategoryLevel, CategoryRecord
+from budgie.ledger.records.categories import CategoryRecord
 from budgie.ledger.records.categorization import Categorization
 from budgie.ledger.records.goals import GoalRecord
 from budgie.ledger.records.groups import GroupRecord, MembershipRecord
@@ -30,7 +30,7 @@ from budgie.ledger.records.rules import RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.utils.errors import Violation
 from budgie.ledger.violations import (
-    AccountNameTaken, CategoryNameTaken, Dangling, DeleteBlocked, GroupNameTaken, KeyTaken, LedgerRefused, LevelInconsistent,
+    AccountNameTaken, CategoryNameTaken, CategoryTooDeep, Dangling, DeleteBlocked, GroupNameTaken, KeyTaken, LedgerRefused,
     LedgerMisused, PersonNameTaken, RecordInvalid, RecordMissing, ReferenceLoop, RootNotAKind,
 )
 
@@ -128,7 +128,7 @@ def translate(violation: KernelViolation, before: Graph, kept: dict[UUID, Node],
             return None
         case DuplicateKey():
             return _key_taken(violation, before, kept)
-        case LevelInconsistent() | RootNotAKind():
+        case CategoryTooDeep() | RootNotAKind():
             return violation
         case RuleBroken():
             raise TypeError(f"a rule of the schema yielded {violation!r}, which the ledger does not translate")
@@ -194,7 +194,7 @@ def _key_taken(violation: DuplicateKey, before: Graph, kept: dict[UUID, Node]) -
     if cls is CategoryRecord and len(found) >= 2 and all(isinstance(each, CategoryRecord) for each in found):
         held_c, asked_c = cast(CategoryRecord, found[0]), cast(CategoryRecord, found[1])
         parent = None if asked_c.parent_id is None else _path(asked_c.parent_id, before, kept)
-        return CategoryNameTaken(parent, held_c.name, asked_c.name, held_c.level != CategoryLevel.Two,
+        return CategoryNameTaken(parent, held_c.name, asked_c.name, _below_level_two(held_c, before, kept),
                                  violation.holders)
     if len(found) >= 2 and isinstance(found[0], PersonRecord) and isinstance(found[1], PersonRecord):
         return PersonNameTaken(found[0].name, found[1].name, violation.holders)
@@ -215,6 +215,14 @@ def _owner_name(owner_id: Optional[UUID], before: Graph, kept: dict[UUID, Node])
         return None
     owner = kept.get(owner_id) or before.all(PersonRecord).get(owner_id)
     return owner.name if isinstance(owner, PersonRecord) else str(owner_id)
+
+
+def _below_level_two(category: CategoryRecord, before: Graph, kept: dict[UUID, Node]) -> bool:
+    """Whether a category is a subcategory: its parent has a parent too (the level is derived, so it is read from the records)."""
+    if category.parent_id is None:
+        return False
+    parent = _record(category.parent_id, CategoryRecord, before, kept)
+    return isinstance(parent, CategoryRecord) and parent.parent_id is not None
 
 
 def _path(category_id: UUID, before: Graph, kept: dict[UUID, Node]) -> str:

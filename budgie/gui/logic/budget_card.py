@@ -234,9 +234,10 @@ def _window_label(progress: GoalProgress, span: Span, as_of: date) -> str:
 def _keys(state: LedgerState, category_id: CategoryId) -> frozenset[object]:
     """The filter keys of the category and everything below it (the roll-up vocabulary of the filter)."""
     record = state.categories[category_id]
-    if record.level is CategoryLevel.One:
+    level = state.level_of(category_id)
+    if level is CategoryLevel.One:
         return frozenset({("type", record.name)})
-    if record.level is CategoryLevel.Three:
+    if level is CategoryLevel.Three:
         return frozenset({("sub", category_id)})
     return frozenset({("cat", category_id)})
 
@@ -374,7 +375,7 @@ def budget_rows(state: Optional[LedgerState], everything: Iterable[Entry], viewe
     rows: list[BudgetRow] = []
     for node in _sorted(budget_tree(state, everything, viewed, span, as_of, data_span, count is Count.PERIODS), order):
         row = _row(state, view, node, 1, order, span, as_of)
-        if state.categories[row.id].level is CategoryLevel.One:
+        if state.level_of(row.id) is CategoryLevel.One:
             rows.append(replace(row, children=(), note="", note_tone=Tone.NEUTRAL, total=True))
             rows.extend(row.children)
         else:

@@ -44,10 +44,10 @@ def rich_state() -> LedgerState:
     pat, sam = PersonRecord(uuid4(), "Pat", "#112233"), PersonRecord(uuid4(), "Sam", "#abcdef")
     main = AccountRecord(uuid4(), "Main", AccountType.CHECKING, "RBC", "1234", "everyday", True, pat.id)
     card = AccountRecord(uuid4(), "Visa", AccountType.CREDIT_CARD, "", "", "", False, None, SignConvention.NegativeIsExpense)
-    expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-    food = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, expense.id, "Eating")
-    groceries = CategoryRecord(uuid4(), "Groceries", CategoryLevel.Three, food.id, "Café & épicerie")
-    income = CategoryRecord(uuid4(), "Income", CategoryLevel.One)
+    expense = CategoryRecord(uuid4(), "Expense")
+    food = CategoryRecord(uuid4(), "Food", expense.id, "Eating")
+    groceries = CategoryRecord(uuid4(), "Groceries", food.id, "Café & épicerie")
+    income = CategoryRecord(uuid4(), "Income")
     detached = RuleRecord(uuid4(), None, RegexSpec("orphan"))                      # its category is gone: detached
     r_regex = RuleRecord(uuid4(), groceries.id, RegexSpec("DÉPÔT", MatchField.MERCHANT), 90.5, 3, False)
     r_nested = RuleRecord(uuid4(), food.id, AllOf((RegexSpec("a"), Not(KeywordSpec("b", 55.5)), AnyOf((RegexSpec("c"), KeywordSpec("d"))))))
@@ -168,7 +168,7 @@ class TestRoundTrip(ProjectCase):
         self.assertEqual(87.25, next(z.confidence for z in loaded.categorizations.values() if z.matched_rule_id))
         self.assertEqual({True, False}, {a.is_active for a in loaded.accounts.values()})
         self.assertEqual({AccountType.CHECKING, AccountType.CREDIT_CARD}, {a.type for a in loaded.accounts.values()})
-        self.assertEqual({CategoryLevel.One, CategoryLevel.Two, CategoryLevel.Three}, {c.level for c in loaded.categories.values()})
+        self.assertEqual({CategoryLevel.One, CategoryLevel.Two, CategoryLevel.Three}, {loaded.level_of(c.id) for c in loaded.categories.values()})
 
     def test_the_loaded_state_is_fully_usable(self):
         ProjectFile.create(self.path, rich_state())
@@ -251,7 +251,7 @@ class TestRoundTripOfRealisticData(ProjectCase):
         loaded.verify_index()
 
     def test_every_rule_spec_and_limit_survives_the_file(self):
-        groceries = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
+        groceries = CategoryRecord(uuid4(), "Expense")
         specs_ = TestSpecsEveryKind.specs
         limits = TestSpecsEveryKind.limits
         rules = [RuleRecord(uuid4(), groceries.id, spec, 55.5, 7, bool(i % 2), limit)

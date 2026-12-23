@@ -349,13 +349,13 @@ class TestCategoriesPageEdits(PageCase):
         self.new_category(CategoryType.Expense, "Transport")
         made = next(c for c in self.state.categories.values() if c.name == "Transport")
         self.assertEqual(("cat", made.id), self.page_._selection)
-        self.assertEqual((CategoryLevel.Two, self.expense.id), (made.level, made.parent_id))
+        self.assertEqual((CategoryLevel.Two, self.expense.id), (self.state.level_of(made.id), made.parent_id))
         self.assertEqual("Add category Transport", self.label)
 
     def test_the_first_category_of_a_type_makes_the_root_too(self):
         self.steps_before = self.steps
         self.new_category(CategoryType.Savings, "TFSA")
-        roots = [c.name for c in self.state.categories.values() if c.level == CategoryLevel.One]
+        roots = [c.name for c in self.state.categories.values() if self.state.level_of(c.id) == CategoryLevel.One]
         self.assertIn("Savings", roots)
         self.assertEqual(1, self.steps - self.steps_before)                    # the root and the category: one step
         self.assertEqual("Add category TFSA", self.label)

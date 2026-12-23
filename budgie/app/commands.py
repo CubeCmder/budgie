@@ -48,7 +48,6 @@ from budgie.ledger.records.person import PersonRecord
 from budgie.ledger.records.rules import RuleBody, RuleRecord
 from budgie.ledger.records.transaction import TransactionRecord
 from budgie.ledger.state import LedgerState
-from budgie.ledger.violations import CategoryTooDeep
 from budgie.matching.categorizer import CategorizationRun
 from budgie.matching.matcher import describe_rule
 from budgie.session.session import Change
@@ -437,11 +436,10 @@ def add_category(cat_type: CategoryType, name: str) -> Command[CategoryId]:
     root_id = Id.new(CategoryRecord)           # used only when the type has no root yet
 
     def change(state: LedgerState) -> LedgerState:
-        root = next((c for c in state.categories.values() if c.level == CategoryLevel.One and c.name == cat_type.value),
-                    None)
-        made = [] if root is not None else [CategoryRecord(root_id, cat_type.value, CategoryLevel.One)]
+        root = next((c for c in state.categories.values() if c.parent_id is None and c.name == cat_type.value), None)
+        made = [] if root is not None else [CategoryRecord(root_id, cat_type.value)]
         parent_id = root.id if root is not None else root_id
-        return state.with_(*made, CategoryRecord(new_id, name, CategoryLevel.Two, parent_id))
+        return state.with_(*made, CategoryRecord(new_id, name, parent_id))
 
     return Command(f"Add category {name}", change, (new_id,))
 
@@ -452,7 +450,7 @@ def add_subcategory(parent_id: CategoryId, name: str) -> Command[CategoryId]:
     Parameters
     ----------
     parent_id : CategoryId
-        The parent; it must be a level-One or level-Two category (levels stop at three).
+        The parent; it must be a level-One or level-Two category (a tree is at most three deep).
     name : str
         Its name; unique below the parent.
 
@@ -464,10 +462,8 @@ def add_subcategory(parent_id: CategoryId, name: str) -> Command[CategoryId]:
     new_id = Id.new(CategoryRecord)
 
     def change(state: LedgerState) -> LedgerState:
-        parent = _found(state.categories, parent_id, RecordKind.CATEGORY)
-        if parent.level >= max(CategoryLevel):
-            raise Refused([CategoryTooDeep(" > ".join(CategoryView(state).path(parent_id)), parent.level.name)])
-        return state.with_(CategoryRecord(new_id, name, CategoryLevel(parent.level + 1), parent_id))
+        _found(state.categories, parent_id, RecordKind.CATEGORY)   # a parent that is gone is "record gone", not a bare reference
+        return state.with_(CategoryRecord(new_id, name, parent_id))
 
     return Command(f"Add subcategory {name}", change, (new_id,))
 
@@ -507,13 +503,14 @@ def move_subcategory(state: LedgerState, category_id: CategoryId, new_parent_id:
     category_id : CategoryId
         The subcategory.
     new_parent_id : CategoryId
-        The new parent; the subcategory keeps its level, so the parent must be one level above it.
+        The new parent. The subcategory takes the level below it (a category moved under a type becomes a category),
+        and what hangs below it goes with it.
 
     Returns
     -------
     Command
-        Refuses with ``RecordGone``, ``LevelInconsistent`` (the wrong level of parent), ``CategoryNameTaken`` (the parent
-        has a subcategory of that name) or ``ReferenceLoop``.
+        Refuses with ``RecordGone``, ``CategoryTooDeep`` (it, or something below it, would sit below level Three),
+        ``CategoryNameTaken`` (the parent has a subcategory of that name) or ``ReferenceLoop``.
     """
     sub = _found(state.categories, category_id, RecordKind.CATEGORY).name
     target = _found(state.categories, new_parent_id, RecordKind.CATEGORY).name
@@ -540,7 +537,7 @@ def delete_category(state: LedgerState, category_id: CategoryId) -> Command:
         Refuses with ``RecordGone`` when built. ``queries.delete_impact`` says what it takes.
     """
     category = _found(state.categories, category_id, RecordKind.CATEGORY)
-    noun = "subcategory" if category.level == CategoryLevel.Three else "category"
+    noun = "subcategory" if state.level_of(category_id) == CategoryLevel.Three else "category"
     return Command(f"Delete {noun} {category.name}", lambda state: state.without(category_id))
 
 

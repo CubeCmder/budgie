@@ -27,8 +27,7 @@ def txn(acct: AccountRecord, description: str = "X") -> TransactionRecord:
 
 
 def category(name: str, parent: CategoryRecord | None = None) -> CategoryRecord:
-    level = CategoryLevel.One if parent is None else CategoryLevel(parent.level + 1)
-    return CategoryRecord(uuid4(), name, level, parent.id if parent else None)
+    return CategoryRecord(uuid4(), name, parent.id if parent else None)
 
 
 class World:
@@ -79,16 +78,15 @@ class TestWriteChecks(StateTestCase):
             self.w.state.with_(txn(account()))
 
     def test_category_needs_an_existing_parent(self):
-        orphan = CategoryRecord(uuid4(), "Orphan", CategoryLevel.Two, uuid4())
+        orphan = CategoryRecord(uuid4(), "Orphan", uuid4())
         with self.assertRaises(ValueError):
             self.w.state.with_(orphan)
 
-    def test_category_level_must_follow_the_parent(self):
-        wrong = CategoryRecord(uuid4(), "Wrong", CategoryLevel.Three, self.w.expense.id)
+    def test_a_category_may_not_sit_below_the_third_level(self):
+        with self.assertRaisesRegex(ValueError, "would be at level 4"):
+            self.w.state.with_(category("Too deep", self.w.groceries))
         with self.assertRaises(ValueError):
-            self.w.state.with_(wrong)
-        with self.assertRaises(ValueError):
-            self.w.state.with_(CategoryRecord(uuid4(), "Root", CategoryLevel.Two))
+            self.w.state.with_(CategoryRecord(uuid4(), "Root"))
 
     def test_a_parent_may_arrive_in_the_same_batch(self):
         parent = category("New", self.w.expense)

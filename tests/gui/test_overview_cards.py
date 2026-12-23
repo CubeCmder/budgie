@@ -33,8 +33,8 @@ NAMES = ["Rent", "Food", "Fuel", "Fun", "Gym", "Gifts", "Pets"]
 
 def world():
     """Seven expense categories with one transaction each, on seven days of March 2026."""
-    expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-    cats = [CategoryRecord(uuid4(), name, CategoryLevel.Two, expense.id) for name in NAMES]
+    expense = CategoryRecord(uuid4(), "Expense")
+    cats = [CategoryRecord(uuid4(), name, expense.id) for name in NAMES]
     account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
     txns = [TransactionRecord(uuid4(), account.id, as_utc(datetime(2026, 3, 1 + i)), Decimal(-10 * (i + 1)), "X")
             for i in range(len(cats))]

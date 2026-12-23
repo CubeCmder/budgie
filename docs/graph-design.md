@@ -370,6 +370,9 @@ because the app is also run from source.
 This is the consistency check of the design: every line can be written. Policies are derived unless marked
 *override*.
 
+**What was built differs in one point (phase 7, revised 2026-12-23):** the four kinds stay records, the roots of the tree, so there is no
+`CategoryKind` and no `Bucket`; `parent`, `target` and `category` are references to a category. The rest stands.
+
 ```python
 class CategoryKind(Enum): INCOME; SAVINGS; EXPENSE; TRANSFER      # fixed (decision B); colours and labels are UI
 
@@ -888,7 +891,7 @@ No migration step is needed; the tool converts into the final model.
 
 **Revised with the owner, 2026-12-23,** after measuring what the first design would touch.
 
-1. **Category tree: `level` is not stored any more.** It repeats what the tree says and could contradict it, so a rule had to
+1. **Category tree: `level` is not stored any more (done 2026-12-23).** It repeats what the tree says and could contradict it, so a rule had to
    guard it. It is derived: `state.level_of(category_id) -> CategoryLevel` (one for a root, else the parent's plus one).
    - **The four kinds stay records**, the roots of the tree. The first design made them enum members that a `parent` may hold.
      That removes one more rule (a root is one of the four), but every reference to a category (a categorization's target, a

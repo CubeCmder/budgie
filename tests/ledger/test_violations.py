@@ -26,7 +26,7 @@ from budgie.ledger.schema import BUDGIE
 from budgie.ledger.state import LedgerState
 from budgie.ledger.violations import (
     AccountNameTaken, AmountLimitInvalid, AmountProblem, CategoryNameTaken, Dangling, DateLimitInvalid, DateProblem,
-    DeleteBlocked, GoalInvalid, GoalProblem, KeyTaken, LedgerRefused, LedgerMisused, LevelInconsistent, RecordInvalid,
+    CategoryTooDeep, DeleteBlocked, GoalInvalid, GoalProblem, KeyTaken, LedgerRefused, LedgerMisused, RecordInvalid,
     RecordMissing, ReferenceLoop, RootNotAKind, TimestampNotAware,
 )
 from budgie.utils.errors import Refused, Violation
@@ -39,7 +39,7 @@ def account(name: str, owner: PersonRecord | None = ANA) -> AccountRecord:
 
 
 def root(name: str) -> CategoryRecord:
-    return CategoryRecord(uuid4(), name, CategoryLevel.One)
+    return CategoryRecord(uuid4(), name)
 
 
 class TestTranslationIsTotal(TestCase):
@@ -60,7 +60,7 @@ class TestTranslationIsTotal(TestCase):
             IdReused: IdReused(AccountRecord, some, CategoryRecord),
             ConflictingWrites: ConflictingWrites(AccountRecord, some, WriteConflict.PUT_AND_DELETE),
             TypeUnknown: TypeUnknown(AccountRecord, some),
-            RuleBroken: LevelInconsistent(CategoryRecord, some, 3),
+            RuleBroken: CategoryTooDeep(CategoryRecord, some, "Expense > Food > Coffee > Beans", 4, 3),
         }[cls]
 
     def test_every_class_of_the_union_is_translated_into_a_violation_of_the_ledger(self):
@@ -164,17 +164,17 @@ class TestRealRefusals(TestCase):
 
     def test_a_category_clash_is_said_by_the_path_of_the_parent(self):
         food = root("Expense")
-        kid = CategoryRecord(uuid4(), "Food", CategoryLevel.Two, food.id)
+        kid = CategoryRecord(uuid4(), "Food", food.id)
         state = LedgerState().with_(food, kid)
-        leaf = CategoryRecord(uuid4(), "Coffee", CategoryLevel.Three, kid.id)
+        leaf = CategoryRecord(uuid4(), "Coffee", kid.id)
         state = state.with_(leaf)
         (violation,) = self.refused(lambda: state.with_(
-            CategoryRecord(uuid4(), " coffee", CategoryLevel.Three, kid.id))).violations
+            CategoryRecord(uuid4(), " coffee", kid.id))).violations
         self.assertIsInstance(violation, CategoryNameTaken)
         self.assertEqual((violation.parent, violation.held, violation.subcategory), ("Expense > Food", "Coffee", True))
         self.assertTrue(violation.render().startswith("'Expense > Food' already has a subcategory called 'Coffee'"))
         (twice,) = self.refused(lambda: state.with_(
-            CategoryRecord(uuid4(), "expense", CategoryLevel.One))).violations
+            CategoryRecord(uuid4(), "expense"))).violations
         self.assertIsNone(twice.parent)
         self.assertTrue(twice.render().startswith("There is already a level-One category called 'Expense'"))
 
@@ -190,14 +190,18 @@ class TestRealRefusals(TestCase):
         error = self.refused(lambda: self.state.with_(AccountRecord(uuid4(), "A", AccountType.CHECKING, owner_id=Id(self.chequing.id, PersonRecord))))
         self.assertEqual([v.what for v in error.violations], [Dangling.ACCOUNT_OWNER])
 
-    def test_a_level_that_does_not_follow_its_parent(self):
-        food = root("Expense")
-        state = LedgerState().with_(food)
-        bad = CategoryRecord(uuid4(), "Food", CategoryLevel.Three, food.id)
-        (violation,) = self.refused(lambda: state.with_(bad)).violations
-        self.assertIsInstance(violation, LevelInconsistent)
-        self.assertEqual((violation.id, violation.level), (bad.id, 3))
-        self.assertEqual(violation.render(), f"Categories have a level inconsistent with their parent: ['{bad.id}']")
+    def test_a_category_below_the_deepest_level_says_its_path_and_the_limit(self):
+        expense = root("Expense")
+        food = CategoryRecord(uuid4(), "Food", expense.id)
+        coffee = CategoryRecord(uuid4(), "Coffee", food.id)
+        state = LedgerState().with_(expense, food, coffee)
+        beans = CategoryRecord(uuid4(), "Beans", coffee.id)
+        (violation,) = self.refused(lambda: state.with_(beans)).violations
+        self.assertIsInstance(violation, CategoryTooDeep)
+        self.assertEqual((violation.id, violation.path, violation.level, violation.deepest),
+                         (beans.id, "Expense > Food > Coffee > Beans", 4, 3))
+        self.assertEqual(violation.render(), "'Expense > Food > Coffee > Beans' would be at level 4: categories go no "
+                                             "deeper than level 3.")
 
     def test_a_root_that_is_not_a_kind(self):
         (violation,) = self.refused(lambda: LedgerState().with_(root("Food"))).violations

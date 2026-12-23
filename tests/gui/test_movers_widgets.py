@@ -158,9 +158,9 @@ class TestTheOptions(GuiCase):
         self.assertEqual([], rows_of(self.card._lists[1]))
 
     def test_the_number_of_rows_follows_the_choice_and_stays_when_the_set_changes(self):
-        cats = [CategoryRecord(uuid4(), name, CategoryLevel.Two, None) for name in "ABCDEFG"]
-        expense = CategoryRecord(uuid4(), "Expense", CategoryLevel.One)
-        cats = [CategoryRecord(c.id, c.name, CategoryLevel.Two, expense.id) for c in cats]
+        cats = [CategoryRecord(uuid4(), name, None) for name in "ABCDEFG"]
+        expense = CategoryRecord(uuid4(), "Expense")
+        cats = [CategoryRecord(c.id, c.name, expense.id) for c in cats]
         account = AccountRecord(uuid4(), "Main", AccountType.CHECKING)
         txns = [TransactionRecord(uuid4(), account.id, as_utc(datetime(2026, 3, 1 + i)), Decimal(-10 * (i + 1)), "X")
                 for i in range(len(cats))]
