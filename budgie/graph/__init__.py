@@ -30,7 +30,7 @@ from budgie.graph.index import Index
 from budgie.graph.nodes import (
     FieldDecl, KeyPart, Node, NodeDecl, UniqueKey, ValueDecl, describe_node, describe_value, field, node,
 )
-from budgie.graph.normalizers import NORMALIZERS, Norm, Normalizer, get_normalizer, norm
+from budgie.graph.normalizers import NORMALIZERS, Norm, Normalize, Normalizer, get_normalizer, norm
 from budgie.graph.refs import OnDelete, Ref, ref
 from budgie.graph.schema import Schema
 from budgie.graph.validate import check_record
@@ -40,8 +40,8 @@ __all__ = [
     "Blocker", "CacheInfo", "Change", "ClassConstraint", "CommitRejected", "Constraint", "DeletePlan",
     "Delta", "Derived", "Edge", "EdgeHandle", "EdgeRef", "EnumType", "FieldConstraint", "FieldDecl",
     "FieldType", "FrozenSetType", "Graph", "Id", "Index", "KeyPart", "NORMALIZERS", "Node", "NodeDecl",
-    "Norm", "Normalizer", "OnDelete", "OptionalType", "Ref", "RefType", "Removal", "ScalarType", "Schema",
-    "SchemaError", "TupleType", "Tx", "TypeDelta", "UniqueKey", "Unlink", "ValueDecl", "ValueType",
+    "Norm", "Normalize", "Normalizer", "OnDelete", "OptionalType", "Ref", "RefType", "Removal", "ScalarType",
+    "Schema", "SchemaError", "TupleType", "Tx", "TypeDelta", "UniqueKey", "Unlink", "ValueDecl", "ValueType",
     "ValueUnionType", "Violation", "check_record", "constraints", "derive_edges", "derived",
     "describe_node", "describe_value", "diff", "edge", "exactly_one_of", "field", "get_normalizer",
     "in_range", "node", "non_blank", "non_negative", "norm", "ordered_before", "parse_type", "positive",

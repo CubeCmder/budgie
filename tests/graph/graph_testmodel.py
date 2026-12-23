@@ -13,7 +13,7 @@ from enum import Enum
 from uuid import UUID
 
 from budgie.graph import (
-    Node, OnDelete, Ref, Schema, field, in_range, node, non_blank, norm, ordered_before, positive, ref,
+    Node, Normalize, OnDelete, Ref, Schema, field, in_range, node, non_blank, norm, ordered_before, positive, ref,
 )
 
 
@@ -98,7 +98,7 @@ class Person(Node):
 
 
 @node
-class Account(Node, unique=[("owner", norm("name", "casefold_strip"))]):
+class Account(Node, unique=[("owner", norm("name", Normalize.CASEFOLD_STRIP))]):
     name: str
     type: AccountType
     is_active: bool
@@ -107,7 +107,7 @@ class Account(Node, unique=[("owner", norm("name", "casefold_strip"))]):
 
 
 @node
-class Category(Node, unique=[("parent", norm("name", "casefold_strip"))]):
+class Category(Node, unique=[("parent", norm("name", Normalize.CASEFOLD_STRIP))]):
     name: str
     description: str
     parent: Bucket

@@ -9,7 +9,7 @@ from graph_testmodel import (
     Membership, Person, RegexSpec, Rule, Spec, Transaction, build_schema,
 )
 
-from budgie.graph import Node, OnDelete, Ref, Schema, SchemaError, node, ref, field, norm
+from budgie.graph import Node, OnDelete, Ref, Schema, SchemaError, node, ref, field
 
 
 class StrayEnum(Enum):
@@ -260,14 +260,6 @@ class TestRefusals(TestCase):
         self.refused("neither a node nor an enum", values={**build_schema().values, "v": StrayEnum})
         self.refused("is not an Enum", enums={**build_schema().enums, "e": int},
                      namespaces={**NAMESPACES, "e": ns(81)})
-
-    def test_unique_keys_use_registered_normalizers(self):
-        @node
-        class Shouty(Node, unique=[(norm("name", "shout"),)]):
-            name: str
-
-        with self.assertRaisesRegex(SchemaError, "unknown normalizer 'shout'"):
-            Schema(nodes={"shouty": Shouty}, namespaces={"shouty": ns(1)})
 
     def test_identity_fields_are_refs_enums_or_str(self):
         @node

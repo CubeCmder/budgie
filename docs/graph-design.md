@@ -136,7 +136,7 @@ BUDGIE = Schema(
 in the kernel. Lambdas are not allowed.
 
 ```python
-class Account(Node, unique=[("owner", norm("name", "casefold_strip"))]): ...
+class Account(Node, unique=[("owner", norm("name", Normalize.CASEFOLD_STRIP))]): ...
 ```
 
 - A normalizer has a stable name and a version (`casefold_strip.v1`). The manifest records which one a key
@@ -325,12 +325,12 @@ Bucket = Ref[Category] | CategoryKind                               # "any level
 class Person(Node):
     name: str; color: str
 
-class Account(Node, unique=[("owner", norm("name", "casefold_strip"))]):
+class Account(Node, unique=[("owner", norm("name", Normalize.CASEFOLD_STRIP))]):
     name: str; type: AccountType; institution: str; last4: str; description: str
     is_active: bool; sign_convention: SignConvention | None
     owner: Ref[Person] | None = ref(on_delete=CASCADE)              # override: None means "shared", not "detached"
 
-class Category(Node, unique=[("parent", norm("name", "casefold_strip"))]):
+class Category(Node, unique=[("parent", norm("name", Normalize.CASEFOLD_STRIP))]):
     name: str; description: str
     parent: Bucket                                                  # required -> cascade; acyclic; depth and kind derived
 

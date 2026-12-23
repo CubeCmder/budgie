@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import Enum, IntEnum
 from typing import Optional
 
-from budgie.graph import Node, OnDelete, Ref, get_normalizer, node, norm, ref
+from budgie.graph import Node, Normalize, OnDelete, Ref, get_normalizer, node, norm, ref
 from budgie.ledger.ids import CategoryId
 
 
@@ -34,7 +34,7 @@ def name_key(name: str) -> str:
     str
         The form that two names must differ in to be different: ``"strasse"`` for ``" STRASSE "`` and for ``"Straße"``.
     """
-    return get_normalizer("casefold_strip").apply(name)
+    return get_normalizer(Normalize.CASEFOLD_STRIP).apply(name)
 
 
 def canonical_kind(name: str) -> Optional[str]:
@@ -61,7 +61,7 @@ def refuse_root_name(name: str) -> str:
 
 
 @node
-class CategoryRecord(Node, unique=[("parent_id", norm("name", "casefold_strip"))]):
+class CategoryRecord(Node, unique=[("parent_id", norm("name", Normalize.CASEFOLD_STRIP))]):
     """A node of the category tree. What sorts transactions into it is kept in rules (``RuleRecord``).
 
     The name is unique among the children of one parent, ignoring case and the spaces around it (the key is

@@ -1,19 +1,29 @@
 """Normalizers: the closed, named, versioned functions that may appear in a ``unique=`` key (design 3.5).
 
 A key such as "the name of an account, ignoring case, for one owner" must be recorded in the manifest, and
-a manifest cannot hold a lambda. So a key names a normalizer from this registry. Changing what a
-normalizer does means adding a new version next to the old one; a migration may call either, because it is
-kernel code, not schema code.
+a manifest cannot hold a lambda. So a key names a normalizer with a member of ``Normalize``, and this registry
+holds its versions. Changing what a normalizer does means adding a new version next to the old one; a migration
+may call either, because it is kernel code, not schema code.
 """
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from enum import Enum
 from types import MappingProxyType
 from typing import Final
 
-from budgie.graph.errors import SchemaError
+
+class Normalize(Enum):
+    """The normalizers a ``unique=`` key may name. The value is the stable name that a manifest records.
+
+    Attributes
+    ----------
+    CASEFOLD_STRIP
+        Names are the same whatever their case and the spaces around them.
+    """
+
+    CASEFOLD_STRIP = "casefold_strip"
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,22 +32,22 @@ class Normalizer:
 
     Attributes
     ----------
-    name : str
-        The stable name, for example ``"casefold_strip"``.
+    name : Normalize
+        Which normalizer this is a version of.
     version : int
         The version, from 1.
     apply : Callable[[str], str]
         The pure function on text.
     """
 
-    name: str
+    name: Normalize
     version: int
     apply: Callable[[str], str]
 
     @property
     def key(self) -> str:
         """The identifier a manifest records, such as ``"casefold_strip.v1"``."""
-        return f"{self.name}.v{self.version}"
+        return f"{self.name.value}.v{self.version}"
 
 
 def _casefold_strip_v1(text: str) -> str:
@@ -45,40 +55,26 @@ def _casefold_strip_v1(text: str) -> str:
     return text.strip().casefold()
 
 
-_ALL = (Normalizer("casefold_strip", 1, _casefold_strip_v1),)
+_ALL = (Normalizer(Normalize.CASEFOLD_STRIP, 1, _casefold_strip_v1),)
 
 #: Every normalizer by ``key``. Read-only: the set is closed.
 NORMALIZERS: Final[Mapping[str, Normalizer]] = MappingProxyType({n.key: n for n in _ALL})
 
-_VERSIONED = re.compile(r"^(?P<name>[a-z][a-z0-9_]*)\.v(?P<version>[1-9][0-9]*)$")
 
-
-def get_normalizer(spec: str) -> Normalizer:
-    """Find a normalizer by name.
+def get_normalizer(name: Normalize) -> Normalizer:
+    """The newest version of a normalizer.
 
     Parameters
     ----------
-    spec : str
-        ``"casefold_strip.v1"`` for an exact version, or ``"casefold_strip"`` for the newest version.
+    name : Normalize
+        Which one. An exact version is found by its key in ``NORMALIZERS``.
 
     Returns
     -------
     Normalizer
-        The registered normalizer.
-
-    Raises
-    ------
-    SchemaError
-        When no such normalizer is registered.
+        The registered normalizer with the highest version (every member has at least one).
     """
-    if _VERSIONED.match(spec):
-        found = NORMALIZERS.get(spec)
-    else:
-        versions = [n for n in NORMALIZERS.values() if n.name == spec]
-        found = max(versions, key=lambda n: n.version, default=None)
-    if found is None:
-        raise SchemaError(f"unknown normalizer {spec!r}; registered: {', '.join(sorted(NORMALIZERS))}")
-    return found
+    return max((n for n in NORMALIZERS.values() if n.name is name), key=lambda n: n.version)
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,31 +85,36 @@ class Norm:
     ----------
     field : str
         The name of a ``str`` field.
-    normalizer : str
-        The normalizer's name, with or without a version (see ``get_normalizer``).
+    normalizer : Normalize
+        The normalizer; its newest version is the one used.
     """
 
     field: str
-    normalizer: str
+    normalizer: Normalize
 
 
-def norm(field: str, normalizer: str) -> Norm:
+def norm(field: str, normalizer: Normalize) -> Norm:
     """Name a field and the normalizer its value passes through in a ``unique=`` key.
 
     Parameters
     ----------
     field : str
-        The name of a ``str`` field of the class.
-    normalizer : str
-        A registered normalizer's name (``"casefold_strip"``) or exact key (``"casefold_strip.v1"``).
-        A function is never accepted: the registry is closed so a manifest can describe the key.
+        The name of a ``str`` field of the class, checked when the class is described. It is text because a class
+        header is read before the fields of the class exist.
+    normalizer : Normalize
+        A member of the closed set. A function or a bare string is refused, so that a manifest can describe the
+        key and a misspelt name cannot exist.
 
     Returns
     -------
     Norm
-        The key part. An unknown name is reported when the schema is built.
+        The key part.
+
+    Raises
+    ------
+    TypeError
+        When either argument is of another type.
     """
-    if not isinstance(field, str) or not isinstance(normalizer, str):
-        raise TypeError("norm(field, normalizer) takes two strings; normalizers are a closed registry, "
-                        "not functions")
+    if not isinstance(field, str) or not isinstance(normalizer, Normalize):
+        raise TypeError("norm(field, normalizer) takes the name of a field and a member of Normalize")
     return Norm(field, normalizer)

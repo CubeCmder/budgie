@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import Enum, IntEnum
 from typing import Optional
 
-from budgie.graph import Node, OnDelete, Ref, node, norm, ref
+from budgie.graph import Node, Normalize, OnDelete, Ref, node, norm, ref
 from budgie.ledger.ids import AccountId
 from budgie.ledger.records.person import PersonRecord
 
@@ -40,7 +40,7 @@ class AccountType(Enum):
             raise ValueError(f"Unknown account type: {value}")
 
 @node
-class AccountRecord(Node, unique=[("owner_id", norm("name", "casefold_strip"))]):
+class AccountRecord(Node, unique=[("owner_id", norm("name", Normalize.CASEFOLD_STRIP))]):
     """One account of the ledger. An account with no owner is shared by the household.
 
     The name is unique for one owner, ignoring case and the spaces around it (the key is ``(owner_id, name)``): two

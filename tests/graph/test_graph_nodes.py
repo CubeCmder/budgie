@@ -11,7 +11,8 @@ from graph_testmodel import (
 )
 
 from budgie.graph import (
-    Id, Node, Ref, SchemaError, UniqueKey, describe_node, describe_value, field, node, norm, positive,
+    Id, Node, Normalize, Ref, SchemaError, UniqueKey, describe_node, describe_value, field, node, norm,
+    positive,
 )
 from budgie.graph import fieldtypes as ft
 
@@ -158,15 +159,10 @@ class TestErrors(TestCase):
             a: str
 
         @node
-        class NormOnInt(Node, unique=[(norm("n", "casefold_strip"),)]):
+        class NormOnInt(Node, unique=[(norm("n", Normalize.CASEFOLD_STRIP),)]):
             n: int
 
-        @node
-        class UnknownNorm(Node, unique=[(norm("a", "shout"),)]):
-            a: str
-
-        for cls, text in ((NoField, "'nope'"), (NormOnInt, "NormOnInt.n: a normalizer applies to str"),
-                          (UnknownNorm, "unknown normalizer 'shout'")):
+        for cls, text in ((NoField, "'nope'"), (NormOnInt, "NormOnInt.n: a normalizer applies to str")):
             with self.subTest(cls=cls.__name__), self.assertRaisesRegex(SchemaError, text):
                 describe_node(cls)
 

@@ -12,7 +12,9 @@ from graph_kitchen import build_kitchen
 from graph_testmodel import build_schema
 from test_graph_encoding import RandomRecords
 
-from budgie.graph import Node, OnDelete, Ref, Schema, field, in_range, node, non_negative, norm, positive, ref
+from budgie.graph import (
+    Node, Normalize, OnDelete, Ref, Schema, field, in_range, node, non_negative, norm, positive, ref,
+)
 from budgie.graph.encoding import FORMAT, EncodingError, codec_of
 from budgie.graph.manifest import (
     ManifestError, build_manifest, check_data, diff_manifests, hash_projection, load_manifest, manifest_hash,
@@ -24,7 +26,7 @@ TEST_MODEL = build_schema()
 
 
 def shop(*, swap=False, default=1, index=False, enum_value="a", alias=False, member=False, optional=False,
-         check="positive", normalizer="casefold_strip", identity=("owner", "tag"), namespace=1, b_type="str",
+         check="positive", normalizer=Normalize.CASEFOLD_STRIP, identity=("owner", "tag"), namespace=1, b_type="str",
          union=("one", "two"), target="owner", version_note="", on_delete=False, mood_value="m") -> Schema:
     """A schema made from options, one option per kind of change, for the hash and diff tests."""
     members = {"A": enum_value, "B": "b"}

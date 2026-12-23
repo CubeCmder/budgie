@@ -236,3 +236,13 @@ Comment lines when the technique or its purpose is not trivially obvious.
 In other words, only when the code is trivially obvious that we can omit comments.
 
 Always provide extensive but clean type hints.
+
+## No Magic Strings
+A string that picks a behavior or is compared somewhere else (a kind, a mode, a status, the name of a registered function) is a member of an `Enum`, a type, or at least one named `Final` constant. Never write the literal where it is used, and let a function that takes one accept only the enum, so mypy refuses a misspelling: `norm("name", Normalize.CASEFOLD_STRIP)`, not `norm("name", "casefold_strip")`.
+
+Literals are right in these places only:
+- where a name is defined, once: the value of an enum member, the stable names in `BUDGIE`, a table of a file format;
+- the name of a field in a class header (`identity=`, `unique=`), because the header is read before the fields exist. The kernel checks it when the schema is built, so a wrong one stops the import;
+- text for a person (labels, messages), and tests that pin a released value.
+
+Older code still breaks this rule; bring a module in line when you work on it.
