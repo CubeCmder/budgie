@@ -37,7 +37,7 @@ packages = ["budgie"]
 
 [tool.uv]
 required-environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
-
+link-mode = "copy"
 # The ported Qt code keeps the old pages' style (untyped slots, Qt stubs); it is checked
 # strictly once each page has been reviewed. Everything else in the package is checked with --strict.
 [[tool.mypy.overrides]]
