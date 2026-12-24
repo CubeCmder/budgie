@@ -1,6 +1,7 @@
 # Graph kernel: design and migration plan
 
-Status: design final; phases 0 to 3 are built on the branch `graph-kernel` (the speed gate of phase 3 is open). Revision 4 (2026-12-21): includes the first architecture review,
+Status: **built** (2026-12-23): phases 0 to 8 are done on the branch `graph-kernel`, and the file format is frozen as version 1. What is
+left on purpose is in §12. The text below keeps the plan as it was carried out. Revision 4 (2026-12-21): includes the first architecture review,
 decision B (four fixed category kinds), a check of the persistence and migration design against prior art
 (§15), the second review (§16), and the one-time conversion that replaces in-app migration of the old format (§17).
 Package: `budgie/graph` (called "the kernel" below).
@@ -1202,7 +1203,7 @@ lines of declaration. Uniqueness and derived ids are about even (around 60 kerne
 hand-written lines they remove). The facade adds about 150 lines during phases 3 to 6. Overall, including the
 new capabilities, the total is about even or slightly more; the saving is in maintenance per change.
 
-## 20. Before starting (not yet done)
+## 20. Before starting (a record of 2026-12-21; the work is done)
 
 - The working tree holds unrelated uncommitted changes: `.python-version` deleted (staged), `pyproject.toml`
   and `uv.lock` modified. `requires-python = ">=3.11,<=3.14"` excludes Python 3.14.1 and later; `<3.15` was
