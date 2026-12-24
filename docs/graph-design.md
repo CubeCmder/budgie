@@ -604,6 +604,11 @@ phase 8, the new format is a **draft**: no snapshots, no locks, no migration ste
 thrown away and converted again from the samples.
 
 ### 10.1 The conversion tool (`tools/convert_legacy_project.py`)
+**Deleted on 2026-12-24, after the real project was converted.** The last commit that has it is `a170eb8`. To convert another old
+file (version 7 or 8), use that whole commit, because the tool writes through the ledger code of its time:
+`git worktree add ../budgie-converter a170eb8`, then there `uv sync` and
+`uv run python tools/convert_legacy_project.py SOURCE TARGET`. The result is a version 1 file. What the tool did:
+
 - It reads a v7 project file (today's format) into plain dicts with its own small decoder. It imports no
   `ledger.records` or `project` module, so it keeps working while those change. A file older than v7 is first
   opened once by the current app, which upgrades it as it does today.
@@ -925,7 +930,7 @@ The optional `Ownership` link node is not built: the override on `Account.owner_
   snapshot, golden file and lock (§6), and several older versions are supported.
 - Run the tool on a **copy** of the real project (the app closed, the original untouched). Fix what it lists
   in the current app, run it again until the report is clean, and compare the counts per type.
-- Switch to the new app for real data. Delete the tool.
+- Switch to the new app for real data. Delete the tool. Done on 2026-12-24.
 - Gate: a clean conversion report, matching counts, the golden file for v1, T1–T4 active.
 
 ## 11. Risks

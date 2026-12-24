@@ -33,8 +33,8 @@ from budgie.ledger.schema import BUDGIE
 APPLICATION_ID: Final = 0x42444732
 
 #: ``PRAGMA application_id`` of the project files made before the kernel ("BUDG"). The old builds read it and nothing
-#: else of the header to know a file is theirs, so it is also how this code recognises one and sends the person to the
-#: conversion tool.
+#: else of the header to know a file is theirs, so it is also how this code recognises one and
+#: refuses it untouched.
 LEGACY_APPLICATION_ID: Final = 0x42554447
 
 #: The schema version this code writes and reads.

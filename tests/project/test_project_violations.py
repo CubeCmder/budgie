@@ -57,7 +57,7 @@ class ProjectViolations(TestCase):
         self.sql(f"PRAGMA application_id = {LEGACY_APPLICATION_ID}")
         violation = self.only(lambda: ProjectFile.open(self.path))
         self.assertEqual(violation, OldFormat(self.path))
-        self.assertIn("tools/convert_legacy_project.py", violation.render())
+        self.assertIn("docs/graph-design.md", violation.render())
         self.assertIn(str(self.path), violation.render())
 
     def test_a_file_of_a_development_build_says_what_differs(self):

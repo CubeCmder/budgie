@@ -730,7 +730,7 @@ class TestTheSignature(ProjectCase):
                 attempt(self.path)
             message = str(context.exception)
             self.assertIn("old format", message)
-            self.assertIn("tools/convert_legacy_project.py", message)
+            self.assertIn("docs/graph-design.md", message)
             self.assertIn(str(self.path), message)
         self.assertEqual(original, self.path.read_bytes())          # byte for byte
         self.assertEqual([self.path.name], self.names())            # no backup, no journal, no side file

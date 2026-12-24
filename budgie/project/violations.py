@@ -66,7 +66,7 @@ class OldFormat:
 
     def render(self) -> str:
         return (f"{self.path} is a project file in the old format (made before the graph kernel). It was not opened and is "
-                f"left as it is; convert it to the new format with tools/convert_legacy_project.py")
+                f"left as it is. This version cannot convert it; docs/graph-design.md (10.1) says how to get the converter back")
 
 
 @dataclass(frozen=True, slots=True)

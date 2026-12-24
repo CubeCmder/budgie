@@ -231,9 +231,9 @@ class ProjectFile:
         Raises
         ------
         ProjectError
-            If the file is missing, not a project, a file of the old format (it is not touched; the message names the
-            conversion tool), from a newer program, a file of a development build, damaged, or holds records that
-            contradict each other (the message names the records). Nothing is loaded in any of these cases.
+            If the file is missing, not a project, a file of the old format (it is not touched; the message says so),
+            from a newer program, a file of a development build, damaged, or holds records that contradict each other
+            (the message names the records). Nothing is loaded in any of these cases.
         """
         source = Path(path)
         _check_application(source)
