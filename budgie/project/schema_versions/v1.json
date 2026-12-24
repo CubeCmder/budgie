@@ -1,0 +1,587 @@
+{
+  "format": 1,
+  "version": 1,
+  "nodes": {
+    "account": {
+      "namespace": "b254b09c-cc57-4afe-b8c3-223fd9a20243",
+      "constraints": [],
+      "fields": [
+        {"name": "name", "type": "string", "constraints": [], "has_default": false, "optional": false},
+        {
+          "name": "type",
+          "type": {"name": "account_type", "type": "enum"},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "institution",
+          "type": "string",
+          "constraints": [],
+          "default": "",
+          "has_default": true,
+          "optional": false
+        },
+        {
+          "name": "account_number_last4",
+          "type": "string",
+          "constraints": [],
+          "default": "",
+          "has_default": true,
+          "optional": false
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "constraints": [],
+          "default": "",
+          "has_default": true,
+          "optional": false
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "constraints": [],
+          "default": true,
+          "has_default": true,
+          "optional": false
+        },
+        {
+          "name": "owner_id",
+          "type": {"type": "ref", "enums": [], "to": ["person"]},
+          "constraints": [],
+          "default": null,
+          "has_default": true,
+          "on_delete": "cascade",
+          "optional": true
+        },
+        {
+          "name": "sign_convention",
+          "type": {"name": "sign_convention", "type": "enum"},
+          "constraints": [],
+          "default": null,
+          "has_default": true,
+          "optional": true
+        }
+      ],
+      "identity": [],
+      "indexes": [],
+      "unique": [[{"field": "owner_id", "normalizer": null}, {"field": "name", "normalizer": "casefold_strip.v1"}]]
+    },
+    "categorization": {
+      "namespace": "6e8757b6-884a-45f4-b330-97cd5f5b4843",
+      "constraints": [],
+      "fields": [
+        {
+          "name": "target_id",
+          "type": {"type": "ref", "enums": [], "to": ["category"]},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "source",
+          "type": {"name": "categorization_source", "type": "enum"},
+          "constraints": [],
+          "default": "MANUAL",
+          "has_default": true,
+          "optional": false
+        },
+        {
+          "name": "confidence",
+          "type": "float",
+          "constraints": [],
+          "default": 100.0,
+          "has_default": true,
+          "optional": false
+        },
+        {
+          "name": "matched_pattern",
+          "type": "string",
+          "constraints": [],
+          "default": null,
+          "has_default": true,
+          "optional": true
+        },
+        {
+          "name": "matched_rule_id",
+          "type": {"type": "ref", "enums": [], "to": ["rule"]},
+          "constraints": [],
+          "default": null,
+          "has_default": true,
+          "optional": true
+        },
+        {
+          "name": "transaction_id",
+          "type": {"type": "ref", "enums": [], "to": ["transaction"]},
+          "constraints": [],
+          "default": "00000000-0000-0000-0000-000000000000",
+          "has_default": true,
+          "optional": false
+        }
+      ],
+      "identity": ["transaction_id"],
+      "indexes": [],
+      "unique": []
+    },
+    "category": {
+      "namespace": "5bc30f47-5d61-4c06-8ef8-e24df0ef3965",
+      "constraints": [],
+      "fields": [
+        {"name": "name", "type": "string", "constraints": [], "has_default": false, "optional": false},
+        {
+          "name": "parent_id",
+          "type": {"type": "ref", "enums": [], "to": ["category"]},
+          "constraints": [],
+          "default": null,
+          "has_default": true,
+          "on_delete": "cascade",
+          "optional": true
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "constraints": [],
+          "default": "",
+          "has_default": true,
+          "optional": false
+        }
+      ],
+      "identity": [],
+      "indexes": [],
+      "unique": [[{"field": "parent_id", "normalizer": null}, {"field": "name", "normalizer": "casefold_strip.v1"}]]
+    },
+    "category_goal": {
+      "namespace": "0809d823-5470-4690-916a-f5ce18532222",
+      "constraints": [],
+      "fields": [
+        {
+          "name": "category_id",
+          "type": {"type": "ref", "enums": [], "to": ["category"]},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "amount",
+          "type": {"type": "string", "logicalType": "decimal"},
+          "constraints": [{"name": "positive", "params": {}, "version": 1}],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "per",
+          "type": {"name": "goal_unit", "type": "enum"},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        }
+      ],
+      "identity": ["category_id"],
+      "indexes": [],
+      "unique": []
+    },
+    "group": {
+      "namespace": "f31fbd17-b5ee-47d5-97ee-122b7c13ad7d",
+      "constraints": [],
+      "fields": [
+        {"name": "name", "type": "string", "constraints": [], "has_default": false, "optional": false},
+        {
+          "name": "color",
+          "type": "string",
+          "constraints": [],
+          "default": null,
+          "has_default": true,
+          "optional": true
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "constraints": [],
+          "default": "",
+          "has_default": true,
+          "optional": false
+        }
+      ],
+      "identity": [],
+      "indexes": [],
+      "unique": [[{"field": "name", "normalizer": "casefold_strip.v1"}]]
+    },
+    "group_goal": {
+      "namespace": "a7666346-cd7a-4738-a013-4faa0e62b1b1",
+      "constraints": [],
+      "fields": [
+        {
+          "name": "group_id",
+          "type": {"type": "ref", "enums": [], "to": ["group"]},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "amount",
+          "type": {"type": "string", "logicalType": "decimal"},
+          "constraints": [{"name": "positive", "params": {}, "version": 1}],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "per",
+          "type": {"name": "goal_unit", "type": "enum"},
+          "constraints": [],
+          "has_default": false,
+          "optional": true
+        }
+      ],
+      "identity": ["group_id", "per"],
+      "indexes": [],
+      "unique": []
+    },
+    "membership": {
+      "namespace": "b4c0340a-5141-4a20-a95b-1158098e95df",
+      "constraints": [],
+      "fields": [
+        {
+          "name": "group_id",
+          "type": {"type": "ref", "enums": [], "to": ["group"]},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "transaction_id",
+          "type": {"type": "ref", "enums": [], "to": ["transaction"]},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "source",
+          "type": {"name": "membership_source", "type": "enum"},
+          "constraints": [],
+          "default": "MANUAL",
+          "has_default": true,
+          "optional": false
+        }
+      ],
+      "identity": ["group_id", "transaction_id"],
+      "indexes": [],
+      "unique": []
+    },
+    "person": {
+      "namespace": "9735b3fc-4ae9-43c3-b75f-7fc0c515c9e5",
+      "constraints": [],
+      "fields": [
+        {"name": "name", "type": "string", "constraints": [], "has_default": false, "optional": false},
+        {"name": "color", "type": "string", "constraints": [], "has_default": false, "optional": false}
+      ],
+      "identity": [],
+      "indexes": [],
+      "unique": [[{"field": "name", "normalizer": "casefold_strip.v1"}]]
+    },
+    "rule": {
+      "namespace": "27e9e481-77f0-4fc4-8c84-954f1122ec3b",
+      "constraints": [],
+      "fields": [
+        {
+          "name": "category_id",
+          "type": {"type": "ref", "enums": [], "to": ["category"]},
+          "constraints": [],
+          "has_default": false,
+          "optional": true
+        },
+        {
+          "name": "spec",
+          "type": {"type": "union", "of": ["all_of", "any_of", "keyword_spec", "not_spec", "regex_spec"]},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "confidence",
+          "type": "float",
+          "constraints": [],
+          "default": 100.0,
+          "has_default": true,
+          "optional": false
+        },
+        {
+          "name": "priority",
+          "type": "int",
+          "constraints": [],
+          "default": 0,
+          "has_default": true,
+          "optional": false
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "constraints": [],
+          "default": true,
+          "has_default": true,
+          "optional": false
+        },
+        {
+          "name": "constraints",
+          "type": {"type": "array", "items": {"type": "union", "of": ["amount_constraint", "date_constraint"]}},
+          "constraints": [],
+          "default": [],
+          "has_default": true,
+          "optional": false
+        }
+      ],
+      "identity": [],
+      "indexes": [],
+      "unique": []
+    },
+    "transaction": {
+      "namespace": "cecbbb45-cd4b-4718-a697-b5dcff3b8ae1",
+      "constraints": [],
+      "fields": [
+        {
+          "name": "account_id",
+          "type": {"type": "ref", "enums": [], "to": ["account"]},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "date",
+          "type": {"type": "string", "logicalType": "timestamp"},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {
+          "name": "amount",
+          "type": {"type": "string", "logicalType": "decimal"},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        },
+        {"name": "description", "type": "string", "constraints": [], "has_default": false, "optional": false},
+        {
+          "name": "merchant",
+          "type": "string",
+          "constraints": [],
+          "default": "",
+          "has_default": true,
+          "optional": false
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "constraints": [],
+          "default": "",
+          "has_default": true,
+          "optional": false
+        },
+        {
+          "name": "transfer_id",
+          "type": "string",
+          "constraints": [],
+          "default": null,
+          "has_default": true,
+          "optional": true
+        },
+        {
+          "name": "external_id",
+          "type": "string",
+          "constraints": [],
+          "default": null,
+          "has_default": true,
+          "optional": true
+        }
+      ],
+      "identity": [],
+      "indexes": [],
+      "unique": []
+    }
+  },
+  "values": {
+    "all_of": {
+      "fields": [
+        {
+          "name": "specs",
+          "type": {
+            "type": "array",
+            "items": {"type": "union", "of": ["all_of", "any_of", "keyword_spec", "not_spec", "regex_spec"]}
+          },
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        }
+      ]
+    },
+    "amount_constraint": {
+      "fields": [
+        {
+          "name": "minimum",
+          "type": {"type": "string", "logicalType": "decimal"},
+          "constraints": [],
+          "default": "0",
+          "has_default": true,
+          "optional": false
+        },
+        {
+          "name": "maximum",
+          "type": {"type": "string", "logicalType": "decimal"},
+          "constraints": [],
+          "default": null,
+          "has_default": true,
+          "optional": true
+        },
+        {
+          "name": "direction",
+          "type": {"name": "direction", "type": "enum"},
+          "constraints": [],
+          "default": "ANY",
+          "has_default": true,
+          "optional": false
+        }
+      ]
+    },
+    "any_of": {
+      "fields": [
+        {
+          "name": "specs",
+          "type": {
+            "type": "array",
+            "items": {"type": "union", "of": ["all_of", "any_of", "keyword_spec", "not_spec", "regex_spec"]}
+          },
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        }
+      ]
+    },
+    "date_constraint": {
+      "fields": [
+        {
+          "name": "weekdays",
+          "type": {"type": "set", "items": "int"},
+          "constraints": [],
+          "default": [],
+          "has_default": true,
+          "optional": false
+        },
+        {
+          "name": "days_of_month",
+          "type": {"type": "set", "items": "int"},
+          "constraints": [],
+          "default": [],
+          "has_default": true,
+          "optional": false
+        },
+        {
+          "name": "start",
+          "type": {"type": "string", "logicalType": "date"},
+          "constraints": [],
+          "default": null,
+          "has_default": true,
+          "optional": true
+        },
+        {
+          "name": "end",
+          "type": {"type": "string", "logicalType": "date"},
+          "constraints": [],
+          "default": null,
+          "has_default": true,
+          "optional": true
+        }
+      ]
+    },
+    "keyword_spec": {
+      "fields": [
+        {"name": "keyword", "type": "string", "constraints": [], "has_default": false, "optional": false},
+        {
+          "name": "threshold",
+          "type": "float",
+          "constraints": [],
+          "default": 0.0,
+          "has_default": true,
+          "optional": false
+        }
+      ]
+    },
+    "not_spec": {
+      "fields": [
+        {
+          "name": "spec",
+          "type": {"type": "union", "of": ["all_of", "any_of", "keyword_spec", "not_spec", "regex_spec"]},
+          "constraints": [],
+          "has_default": false,
+          "optional": false
+        }
+      ]
+    },
+    "regex_spec": {
+      "fields": [
+        {"name": "pattern", "type": "string", "constraints": [], "has_default": false, "optional": false},
+        {
+          "name": "field",
+          "type": {"name": "match_field", "type": "enum"},
+          "constraints": [],
+          "default": "ANY",
+          "has_default": true,
+          "optional": false
+        }
+      ]
+    }
+  },
+  "enums": {
+    "account_type": {
+      "namespace": "509d7b9b-35fe-4154-aa40-7b761be99c94",
+      "members": [
+        {"name": "CREDIT_CARD", "value": "credit_card"},
+        {"name": "CHECKING", "value": "checking"},
+        {"name": "SAVINGS", "value": "savings"},
+        {"name": "INVESTMENT", "value": "investment"},
+        {"name": "LOAN", "value": "loan"},
+        {"name": "CASH", "value": "cash"}
+      ]
+    },
+    "categorization_source": {
+      "namespace": "375a5407-1615-430e-a9d8-29179a31cc64",
+      "members": [
+        {"name": "MANUAL", "value": "manual"},
+        {"name": "AUTO_REGEX", "value": "auto_regex"},
+        {"name": "AUTO_KEYWORD", "value": "auto_keyword"},
+        {"name": "IMPORTED", "value": "imported"}
+      ]
+    },
+    "direction": {
+      "namespace": "99b97673-df1b-4d63-84b1-d99661bb53b7",
+      "members": [
+        {"name": "ANY", "value": "any"},
+        {"name": "EXPENSE", "value": "expense"},
+        {"name": "INCOME", "value": "income"}
+      ]
+    },
+    "goal_unit": {
+      "namespace": "a41fb753-6676-4cb5-8bd1-a4322fa54910",
+      "members": [
+        {"name": "WEEK", "value": "weekly"},
+        {"name": "MONTH", "value": "monthly"},
+        {"name": "QUARTER", "value": "quarterly"},
+        {"name": "YEAR", "value": "yearly"}
+      ]
+    },
+    "match_field": {
+      "namespace": "4c445e8c-269a-4e7e-95de-4f3d35fd15e7",
+      "members": [
+        {"name": "ANY", "value": "any"},
+        {"name": "DESCRIPTION", "value": "description"},
+        {"name": "MERCHANT", "value": "merchant"}
+      ]
+    },
+    "membership_source": {
+      "namespace": "1757461b-b80c-40d0-86f3-7a9551e11da7",
+      "members": [{"name": "MANUAL", "value": "manual"}, {"name": "RULE", "value": "rule"}]
+    },
+    "sign_convention": {
+      "namespace": "7ffdf575-eeb0-4008-a026-37880a26e4a8",
+      "members": [{"name": "PositiveIsExpense", "value": -1}, {"name": "NegativeIsExpense", "value": 1}]
+    }
+  }
+}

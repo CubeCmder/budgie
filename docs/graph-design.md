@@ -528,8 +528,7 @@ migrated at all: it is converted once by a tool outside the app (§10.1).
 
 ### 6.4 Supported versions
 
-The format is a **draft** until phase 8 freezes v1: before that there are no snapshots, locks or steps, and
-draft files can be converted again from the samples. From v1 on, a minimum version is declared in code, and
+The format was a draft until phase 8 froze v1 (2026-12-24). From v1 on, a minimum version is declared in code, and
 **several older versions are supported**. A file below the
 minimum is refused with a message that names the last release that opens it. When the minimum moves up, the
 steps, snapshots, golden files and frozen code copies below it are deleted. Nothing has to be rebased,
@@ -917,6 +916,10 @@ No migration step is needed; the tool converts into the final model.
 The optional `Ownership` link node is not built: the override on `Account.owner_id` says what it means in one word.
 
 ### Phase 8: freeze the format and convert the real project
+- **Version 1 was frozen on 2026-12-24.** The snapshot and lock are in `budgie/project/schema_versions/`, the golden file in
+  `tests/project/golden/`, the checks in `tests/project/test_format_frozen.py`. The tool also reads version 8 of the old format (a label
+  column that no page ever filled; a label that is set stops it). The plan for budgets (`docs/budget-design.md`) is not in version 1:
+  it comes as a migration step.
 - Generate the first snapshot: **v1**. From here on, every schema change is a migration step with its
   snapshot, golden file and lock (§6), and several older versions are supported.
 - Run the tool on a **copy** of the real project (the app closed, the original untouched). Fix what it lists

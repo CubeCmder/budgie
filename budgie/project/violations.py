@@ -12,7 +12,7 @@ from enum import Enum
 from pathlib import Path
 from typing import ClassVar, Final
 
-#: How many differences the sentence about another build's draft names before it only counts the rest.
+#: How many differences the sentence about another build's file names before it only counts the rest.
 DIFFERENCES_SHOWN: Final = 5
 
 
@@ -22,7 +22,7 @@ class ProjectCode(Enum):
     NOT_A_PROJECT_FILE = "not_a_project_file"
     OLD_FORMAT = "old_format"
     UNSUPPORTED_VERSION = "unsupported_version"
-    DRAFT_FROM_ANOTHER_BUILD = "draft_from_another_build"
+    MADE_BY_ANOTHER_BUILD = "made_by_another_build"
     CHANGED_OUTSIDE = "changed_outside"
     CANNOT_BE_READ = "cannot_be_read"
     FILE_REFUSED = "file_refused"
@@ -87,8 +87,9 @@ class UnsupportedVersion:
 
 
 @dataclass(frozen=True, slots=True)
-class DraftFromAnotherBuild:
-    """The file claims this program's version but holds the shape of another build of the draft format.
+class MadeByAnotherBuild:
+    """The file claims this program's version but its data has another shape: a development build
+    made it.
 
     Attributes
     ----------
@@ -100,16 +101,15 @@ class DraftFromAnotherBuild:
 
     path: Path
     differences: tuple[str, ...]
-    code: ClassVar[Enum] = ProjectCode.DRAFT_FROM_ANOTHER_BUILD
+    code: ClassVar[Enum] = ProjectCode.MADE_BY_ANOTHER_BUILD
 
     def render(self) -> str:
         shown = ", ".join(self.differences[:DIFFERENCES_SHOWN])
         more = len(self.differences) - DIFFERENCES_SHOWN
         if more > 0:
             shown += f" and {more} more"
-        return (f"{self.path} was written by another build of the draft file format, whose data has another shape "
-                f"than this program's. Drafts are not kept compatible between builds, so it was not opened: convert "
-                f"the original project again with tools/convert_legacy_project.py"
+        return (f"{self.path} was written by a development build of Budgie, whose data has another shape than this "
+                f"version's. It was not opened and nothing was changed: open it with the build that made it"
                 + (f" (what differs: {shown})" if shown else ""))
 
 
@@ -232,7 +232,7 @@ class WouldOverwriteOpenProject:
 
 
 __all__ = [
-    "CannotBeRead", "ChangedOutside", "DraftFromAnotherBuild", "FileRefused", "InterfaceDataFailed",
+    "CannotBeRead", "ChangedOutside", "MadeByAnotherBuild", "FileRefused", "InterfaceDataFailed",
     "InterfaceTablesTooNew", "NotAProjectFile", "OldFormat", "ProjectCode", "UnsupportedVersion",
     "WouldOverwriteOpenProject",
 ]

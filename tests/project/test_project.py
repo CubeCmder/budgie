@@ -1,4 +1,4 @@
-"""The project file: a ledger state in a kernel container, saved incrementally, with its own signature and a draft format."""
+"""The project file: a ledger state in a kernel container, saved incrementally, with its own signature and a frozen format."""
 import json
 import sqlite3
 import tempfile
@@ -763,10 +763,10 @@ class TestTheSignature(ProjectCase):
         self.assertEqual([self.path.name], self.names())
 
 
-class TestTheFormatIsADraft(ProjectCase):
+class TestAFileOfADevelopmentBuild(ProjectCase):
     """A file whose data has another shape than this code's is refused; nothing is migrated, backed up or locked."""
 
-    def draft_file(self) -> bytes:
+    def other_file(self) -> bytes:
         """A file that claims this code's signature and version but was written by a build with another schema."""
         from budgie.graph import Schema
         from budgie.graph.container import Container
@@ -776,24 +776,23 @@ class TestTheFormatIsADraft(ProjectCase):
         Container.create(self.path, other)
         return self.path.read_bytes()
 
-    def test_a_draft_from_another_build_is_refused_with_a_clear_message(self):
-        original = self.draft_file()
+    def test_it_is_refused_with_a_clear_message(self):
+        original = self.other_file()
         for attempt in (ProjectFile.open, ProjectFile.info):
             with self.assertRaises(ProjectError) as context:
                 attempt(self.path)
             message = str(context.exception)
             self.assertIn("another shape", message)
-            self.assertIn("draft", message)
-            self.assertIn("convert the original project again", message)
-            self.assertIn("tools/convert_legacy_project.py", message)
+            self.assertIn("development build", message)
+            self.assertIn("nothing was changed", message)
         self.assertEqual(original, self.path.read_bytes())
         self.assertEqual([self.path.name], self.names())
 
-    def test_a_draft_says_what_differs(self):
-        self.draft_file()
+    def test_the_message_says_what_differs(self):
+        self.other_file()
         with self.assertRaises(ProjectError) as context:
             ProjectFile.open(self.path)
-        self.assertIn("account", str(context.exception))     # the record types this build has and the draft lacks
+        self.assertIn("account", str(context.exception))     # the record types this build has and the file lacks
 
     def test_the_manifest_of_the_file_is_the_one_of_the_code(self):
         ProjectFile.create(self.path)

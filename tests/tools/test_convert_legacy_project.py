@@ -211,7 +211,7 @@ class TestReadingHalf(Case):
             "new format": (lambda p: make_old_file(p, application_id=0x42444732), "already a project of the new format"),
             "another app": (lambda p: make_old_file(p, application_id=1234), "not a Budgie project"),
             "older": (lambda p: make_old_file(p, version=6), "Open it once in the build of Budgie that made it"),
-            "newer": (lambda p: make_old_file(p, version=8), "newer than the old format"),
+            "newer": (lambda p: make_old_file(p, version=9), "newer than the old format"),
             "missing column": (lambda p: self._without_column(p), "does not have the columns"),
         }
         for name, (make, message) in cases.items():
@@ -446,6 +446,30 @@ class TestConversion(Case):
         self.assertIn("REPAIRS: 4", out)
         _, state = ProjectFile.open(target)
         self.assertEqual(["Expense", "Income", "Savings", "Transfer"], sorted(c.name for c in state.categories.values()))
+
+    def test_a_file_of_version_8_with_no_label_converts_like_one_of_version_7(self):
+        b, _ = basic()
+        seven, _ = self.convert_ok(self.old(b, "seven.budgie"), "seven_new.budgie")
+        eight, _ = self.convert_ok(self.old(b, "eight.budgie", version=8), "eight_new.budgie")
+        self.assertEqual(tool.rows_of_state(ProjectFile.open(seven)[1]), tool.rows_of_state(ProjectFile.open(eight)[1]))
+
+    def test_a_label_that_is_set_stops_the_conversion_and_names_the_category(self):
+        b, _ = basic()
+        food = b.category("Labelled", next(r[0] for r in b.rows["categories"] if r[1] == "Expense"))
+        path = self.old(b, version=8, labels={food: "essential"})
+        (problem,) = legacy_v7.open_legacy(path).problems
+        self.assertEqual((food, "Labelled"), (problem.key, problem.label))
+        self.assertIn("the label 'essential'", problem.message)
+        code, out, _ = self.run_tool(path)
+        self.assertEqual(1, code)
+        self.assertIn("Nothing was written", out)
+
+    def test_a_file_that_says_8_without_the_column_is_refused(self):
+        path = make_old_file(self.dir / "old.budgie")
+        with closing(sqlite3.connect(path)) as connection:
+            connection.execute("PRAGMA user_version = 8")
+        with self.assertRaises(legacy_v7.Refusal):
+            legacy_v7.open_legacy(path)
 
     def test_a_second_conversion_makes_the_same_roots(self):
         path = make_old_file(self.dir / "empty.budgie")

@@ -19,6 +19,10 @@ from typing import Any
 OLD_APPLICATION_ID = 0x42554447
 OLD_VERSION = 7
 
+#: Version 8: a label on a category, in a column added at the end (branch ``wip/budget-plan``, commit 41ce070).
+LABEL_VERSION = 8
+LABEL_DDL = "ALTER TABLE categories ADD COLUMN necessity TEXT"
+
 #: The DDL of version 7, as the old ``create_schema`` ran it.
 OLD_DDL = (
     "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -58,7 +62,8 @@ def membership_row_id(group: str, transaction: str) -> str:
 
 def make_old_file(path: Path, rows: dict[str, list[tuple[Any, ...]]] | None = None, *,
                   filters: list[tuple[str, str]] = (), meta: dict[str, str] | None = None,  # type: ignore[assignment]
-                  version: int = OLD_VERSION, application_id: int = OLD_APPLICATION_ID) -> Path:
+                  version: int = OLD_VERSION, application_id: int = OLD_APPLICATION_ID,
+                  labels: dict[str, str] | None = None) -> Path:
     """Write an old-format project file.
 
     Parameters
@@ -74,6 +79,9 @@ def make_old_file(path: Path, rows: dict[str, list[tuple[Any, ...]]] | None = No
     version, application_id : int
         The header; the defaults are the old format's.
 
+    labels : dict[str, str], optional
+        For a file of version 8: the label of each category that has one, by its id.
+
     Returns
     -------
     Path
@@ -88,6 +96,10 @@ def make_old_file(path: Path, rows: dict[str, list[tuple[Any, ...]]] | None = No
         for table, part in (rows or {}).items():
             for row in part:
                 connection.execute(f"INSERT INTO {table} VALUES ({', '.join('?' for _ in row)})", row)
+        if version == LABEL_VERSION:
+            connection.execute(LABEL_DDL)
+            for category, label in (labels or {}).items():
+                connection.execute("UPDATE categories SET necessity = ? WHERE id = ?", (label, category))
         stamps = {"revision": "3", "created_at": "2026-01-01T00:00:00+00:00", "saved_at": "2026-02-01T00:00:00+00:00"}
         for key, value in {**stamps, **(meta or {})}.items():
             connection.execute("INSERT INTO meta VALUES (?, ?)", (key, value))

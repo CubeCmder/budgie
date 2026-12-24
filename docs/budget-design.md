@@ -1,6 +1,8 @@
 # Budgets: design
 
-Status: **for the owner's approval** (2026-12-24). Nothing here is built. It replaces the storage part (sections 8, 11 and 12)
+Status: **a direction, not final** (2026-12-24). Nothing here is built, and it is being reconsidered: a group (an event) may need
+categories of its own, which this version does not have. The file format was frozen without it, so budgets come later with a migration
+step, after group rules and categories of a group have been tried in use. Read §6 and §7 with that in mind. It replaces the storage part (sections 8, 11 and 12)
 of the November plan (`budgie/BUDGET_PLAN.md` on the branch `wip/budget-plan`). What that plan says about the Budget page, the
 figures it shows and the essential/discretionary labels stands, and comes later (§7). All figures are made up.
 

@@ -16,7 +16,7 @@ from budgie.ledger.state import LedgerState
 from budgie.project import ProjectError, ProjectFile, SCHEMA_VERSION
 from budgie.project.format import APPLICATION_ID, LEGACY_APPLICATION_ID
 from budgie.project.violations import (
-    ChangedOutside, DraftFromAnotherBuild, FileRefused, InterfaceTablesTooNew, NotAProjectFile,
+    ChangedOutside, MadeByAnotherBuild, FileRefused, InterfaceTablesTooNew, NotAProjectFile,
     OldFormat, ProjectCode, WouldOverwriteOpenProject,
 )
 from budgie.utils.errors import Refused
@@ -60,14 +60,14 @@ class ProjectViolations(TestCase):
         self.assertIn("tools/convert_legacy_project.py", violation.render())
         self.assertIn(str(self.path), violation.render())
 
-    def test_a_draft_of_another_build_says_what_differs(self):
+    def test_a_file_of_a_development_build_says_what_differs(self):
         other = ContainerSpec(APPLICATION_ID, Schema(nodes={"person": PersonRecord},
                                                     namespaces={"person": NAMESPACES["person"]}), SCHEMA_VERSION)
         Container.create(self.path, other)
         violation = self.only(lambda: ProjectFile.open(self.path))
-        self.assertIsInstance(violation, DraftFromAnotherBuild)
+        self.assertIsInstance(violation, MadeByAnotherBuild)
         self.assertTrue(any("account" in line for line in violation.differences))
-        self.assertIn("draft", violation.render())
+        self.assertIn("development build", violation.render())
 
     def test_a_file_changed_behind_the_back_is_a_change_from_outside(self):
         project = ProjectFile.create(self.path, LedgerState().with_(PersonRecord(uuid4(), "Ana", "#111111")))

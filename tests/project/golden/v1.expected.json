@@ -1,0 +1,309 @@
+{
+ "account": {
+  "545ef7f4-292e-414e-8678-1e05e135dc28": {
+   "": "AccountRecord",
+   "account_number_last4": "1234",
+   "description": "everyday",
+   "id": "545ef7f4-292e-414e-8678-1e05e135dc28",
+   "institution": "RBC",
+   "is_active": true,
+   "name": "Main",
+   "owner_id": "a1f18bcc-acac-4416-918d-22779a212179",
+   "sign_convention": null,
+   "type": "AccountType.CHECKING"
+  },
+  "a8512b5b-1447-4fb3-b963-6d1b10f5843a": {
+   "": "AccountRecord",
+   "account_number_last4": "",
+   "description": "",
+   "id": "a8512b5b-1447-4fb3-b963-6d1b10f5843a",
+   "institution": "",
+   "is_active": false,
+   "name": "Visa",
+   "owner_id": null,
+   "sign_convention": "SignConvention.NegativeIsExpense",
+   "type": "AccountType.CREDIT_CARD"
+  }
+ },
+ "categorization": {
+  "3f16af32-4f2b-521c-b8d8-a024f486d89e": {
+   "": "Categorization",
+   "confidence": 100.0,
+   "id": "3f16af32-4f2b-521c-b8d8-a024f486d89e",
+   "matched_pattern": null,
+   "matched_rule_id": null,
+   "source": "CategorizationSource.MANUAL",
+   "target_id": "731f8563-10cf-4f9d-89d9-e1ba5df31bdd",
+   "transaction_id": "763b2fbe-8637-4f4b-86d5-58668ee71b91"
+  },
+  "fef86040-6997-5192-9b03-81e44ad4828b": {
+   "": "Categorization",
+   "confidence": 87.25,
+   "id": "fef86040-6997-5192-9b03-81e44ad4828b",
+   "matched_pattern": "DÉPÔT",
+   "matched_rule_id": "f646e984-b701-4644-a2ab-81509b5b658f",
+   "source": "CategorizationSource.AUTO_REGEX",
+   "target_id": "ceecf883-961d-4dfc-b775-38fe44017d38",
+   "transaction_id": "30f0ef3a-64ed-4de0-986a-e99e3ff4064d"
+  }
+ },
+ "category": {
+  "54d83c0d-fab2-4b44-b685-c5da8eaf5f02": {
+   "": "CategoryRecord",
+   "description": "",
+   "id": "54d83c0d-fab2-4b44-b685-c5da8eaf5f02",
+   "name": "Income",
+   "parent_id": null
+  },
+  "731f8563-10cf-4f9d-89d9-e1ba5df31bdd": {
+   "": "CategoryRecord",
+   "description": "Eating",
+   "id": "731f8563-10cf-4f9d-89d9-e1ba5df31bdd",
+   "name": "Food",
+   "parent_id": "ce150b52-f79e-4f34-ba81-c2e93ecd123f"
+  },
+  "ce150b52-f79e-4f34-ba81-c2e93ecd123f": {
+   "": "CategoryRecord",
+   "description": "",
+   "id": "ce150b52-f79e-4f34-ba81-c2e93ecd123f",
+   "name": "Expense",
+   "parent_id": null
+  },
+  "ceecf883-961d-4dfc-b775-38fe44017d38": {
+   "": "CategoryRecord",
+   "description": "Café & épicerie",
+   "id": "ceecf883-961d-4dfc-b775-38fe44017d38",
+   "name": "Groceries",
+   "parent_id": "731f8563-10cf-4f9d-89d9-e1ba5df31bdd"
+  }
+ },
+ "category_goal": {
+  "691109d9-c37e-5459-b295-7735e7ebd097": {
+   "": "CategoryGoalRecord",
+   "amount": "1E+3",
+   "category_id": "ceecf883-961d-4dfc-b775-38fe44017d38",
+   "id": "691109d9-c37e-5459-b295-7735e7ebd097",
+   "per": "GoalUnit.YEAR"
+  },
+  "99ddf103-f41b-5b8b-8337-975f16c98013": {
+   "": "CategoryGoalRecord",
+   "amount": "500.25",
+   "category_id": "731f8563-10cf-4f9d-89d9-e1ba5df31bdd",
+   "id": "99ddf103-f41b-5b8b-8337-975f16c98013",
+   "per": "GoalUnit.MONTH"
+  }
+ },
+ "group": {
+  "7b8e7742-a986-4e63-ad7c-700761f95bd2": {
+   "": "GroupRecord",
+   "color": null,
+   "id": "7b8e7742-a986-4e63-ad7c-700761f95bd2",
+   "name": "Renos",
+   "note": ""
+  },
+  "c72efeb6-2f32-4ba0-a718-f220fb39b2fd": {
+   "": "GroupRecord",
+   "color": "#7F77DD",
+   "id": "c72efeb6-2f32-4ba0-a718-f220fb39b2fd",
+   "name": "Condo – été",
+   "note": "closing & furniture"
+  }
+ },
+ "group_goal": {
+  "67d77a67-d91e-5734-baa5-ad345ac61507": {
+   "": "GroupGoalRecord",
+   "amount": "20000.00",
+   "group_id": "c72efeb6-2f32-4ba0-a718-f220fb39b2fd",
+   "id": "67d77a67-d91e-5734-baa5-ad345ac61507",
+   "per": null
+  },
+  "8f903805-b6c8-5ed5-8544-f9fc36eb4df5": {
+   "": "GroupGoalRecord",
+   "amount": "9007199254740993.01",
+   "group_id": "7b8e7742-a986-4e63-ad7c-700761f95bd2",
+   "id": "8f903805-b6c8-5ed5-8544-f9fc36eb4df5",
+   "per": "GoalUnit.QUARTER"
+  }
+ },
+ "membership": {
+  "7ad7a086-2965-5923-a52e-267c970c1f90": {
+   "": "MembershipRecord",
+   "group_id": "7b8e7742-a986-4e63-ad7c-700761f95bd2",
+   "id": "7ad7a086-2965-5923-a52e-267c970c1f90",
+   "source": "MembershipSource.RULE",
+   "transaction_id": "30f0ef3a-64ed-4de0-986a-e99e3ff4064d"
+  },
+  "abcc62dc-aaf6-5d0b-bb34-215f029cf6fa": {
+   "": "MembershipRecord",
+   "group_id": "c72efeb6-2f32-4ba0-a718-f220fb39b2fd",
+   "id": "abcc62dc-aaf6-5d0b-bb34-215f029cf6fa",
+   "source": "MembershipSource.MANUAL",
+   "transaction_id": "90b70946-ccb1-45ef-be74-1d262386fd40"
+  },
+  "e30d2cdf-3875-552d-b87e-5dc13b07eab5": {
+   "": "MembershipRecord",
+   "group_id": "c72efeb6-2f32-4ba0-a718-f220fb39b2fd",
+   "id": "e30d2cdf-3875-552d-b87e-5dc13b07eab5",
+   "source": "MembershipSource.MANUAL",
+   "transaction_id": "30f0ef3a-64ed-4de0-986a-e99e3ff4064d"
+  }
+ },
+ "person": {
+  "7083a97e-d76e-4250-8ef7-3cf7252b2066": {
+   "": "PersonRecord",
+   "color": "#abcdef",
+   "id": "7083a97e-d76e-4250-8ef7-3cf7252b2066",
+   "name": "Sam"
+  },
+  "a1f18bcc-acac-4416-918d-22779a212179": {
+   "": "PersonRecord",
+   "color": "#112233",
+   "id": "a1f18bcc-acac-4416-918d-22779a212179",
+   "name": "Pat"
+  }
+ },
+ "rule": {
+  "00e5b8b2-0285-4036-9510-907af2fa4b4b": {
+   "": "RuleRecord",
+   "category_id": "731f8563-10cf-4f9d-89d9-e1ba5df31bdd",
+   "confidence": 100.0,
+   "constraints": [],
+   "enabled": true,
+   "id": "00e5b8b2-0285-4036-9510-907af2fa4b4b",
+   "priority": 0,
+   "spec": {
+    "": "AllOf",
+    "specs": [
+     {
+      "": "RegexSpec",
+      "field": "MatchField.ANY",
+      "pattern": "a"
+     },
+     {
+      "": "Not",
+      "spec": {
+       "": "KeywordSpec",
+       "keyword": "b",
+       "threshold": 55.5
+      }
+     },
+     {
+      "": "AnyOf",
+      "specs": [
+       {
+        "": "RegexSpec",
+        "field": "MatchField.ANY",
+        "pattern": "c"
+       },
+       {
+        "": "KeywordSpec",
+        "keyword": "d",
+        "threshold": 0.0
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "26a3db4d-d0d5-4874-85df-a1c599548fd7": {
+   "": "RuleRecord",
+   "category_id": "ceecf883-961d-4dfc-b775-38fe44017d38",
+   "confidence": 80.0,
+   "constraints": [
+    {
+     "": "AmountConstraint",
+     "direction": "Direction.EXPENSE",
+     "maximum": "100.50",
+     "minimum": "20"
+    },
+    {
+     "": "DateConstraint",
+     "days_of_month": [
+      1,
+      15
+     ],
+     "end": "2026-12-31",
+     "start": "2026-01-01",
+     "weekdays": [
+      0,
+      4
+     ]
+    }
+   ],
+   "enabled": true,
+   "id": "26a3db4d-d0d5-4874-85df-a1c599548fd7",
+   "priority": 2,
+   "spec": {
+    "": "KeywordSpec",
+    "keyword": "iga",
+    "threshold": 60.0
+   }
+  },
+  "f3ae9320-3dea-46b7-a6d5-189cd639898a": {
+   "": "RuleRecord",
+   "category_id": null,
+   "confidence": 100.0,
+   "constraints": [],
+   "enabled": true,
+   "id": "f3ae9320-3dea-46b7-a6d5-189cd639898a",
+   "priority": 0,
+   "spec": {
+    "": "RegexSpec",
+    "field": "MatchField.ANY",
+    "pattern": "orphan"
+   }
+  },
+  "f646e984-b701-4644-a2ab-81509b5b658f": {
+   "": "RuleRecord",
+   "category_id": "ceecf883-961d-4dfc-b775-38fe44017d38",
+   "confidence": 90.5,
+   "constraints": [],
+   "enabled": false,
+   "id": "f646e984-b701-4644-a2ab-81509b5b658f",
+   "priority": 3,
+   "spec": {
+    "": "RegexSpec",
+    "field": "MatchField.MERCHANT",
+    "pattern": "DÉPÔT"
+   }
+  }
+ },
+ "transaction": {
+  "30f0ef3a-64ed-4de0-986a-e99e3ff4064d": {
+   "": "TransactionRecord",
+   "account_id": "545ef7f4-292e-414e-8678-1e05e135dc28",
+   "amount": "-4.50",
+   "date": "2025-03-04T00:00:00+00:00",
+   "description": "COFFEE ☕",
+   "external_id": "BANK-1",
+   "id": "30f0ef3a-64ed-4de0-986a-e99e3ff4064d",
+   "merchant": "Joe",
+   "notes": "n",
+   "transfer_id": "T-1"
+  },
+  "763b2fbe-8637-4f4b-86d5-58668ee71b91": {
+   "": "TransactionRecord",
+   "account_id": "545ef7f4-292e-414e-8678-1e05e135dc28",
+   "amount": "0.10",
+   "date": "2025-03-05T18:45:07.123456+00:00",
+   "description": "",
+   "external_id": null,
+   "id": "763b2fbe-8637-4f4b-86d5-58668ee71b91",
+   "merchant": "",
+   "notes": "",
+   "transfer_id": null
+  },
+  "90b70946-ccb1-45ef-be74-1d262386fd40": {
+   "": "TransactionRecord",
+   "account_id": "a8512b5b-1447-4fb3-b963-6d1b10f5843a",
+   "amount": "1E+2",
+   "date": "2025-03-06T00:00:00+00:00",
+   "description": "BIG",
+   "external_id": null,
+   "id": "90b70946-ccb1-45ef-be74-1d262386fd40",
+   "merchant": "",
+   "notes": "",
+   "transfer_id": null
+  }
+ }
+}

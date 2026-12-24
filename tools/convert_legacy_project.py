@@ -4,7 +4,7 @@ Usage::
 
     uv run --no-sync python tools/convert_legacy_project.py SOURCE [TARGET] [--check]
 
-The tool reads ``SOURCE`` (version 7 of the old format; see ``legacy_v7.py``) and never changes it. It then
+The tool reads ``SOURCE`` (version 7 or 8 of the old format; see ``legacy_v7.py``) and never changes it. It then
 
 1. **checks** the data against the new model and lists *every* problem that needs a person, in one report, and stops
    with nothing written when there is one (exit code 1); among them, two accounts of one owner (the shared accounts

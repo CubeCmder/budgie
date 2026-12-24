@@ -11,8 +11,8 @@ The file is safe in a synced folder (OneDrive and the like) because no connectio
 journal (not WAL, which leaves side files) is used. A revision number detects a file changed behind the program's
 back, which is how a sync conflict would show. A project holds the ledger only: not the undo history, not the index.
 
-The format is a **draft** (see ``budgie.project.format``): a file of the builds before the kernel is refused with the
-way to convert it, and so is a draft written by another build.
+The format is frozen (see ``budgie.project.format``): a file of the builds before the kernel is refused with the
+way to convert it, and so is a file of a development build.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from budgie.graph.container import (
 from budgie.ledger.schema import BUDGIE
 from budgie.ledger.state import LedgerState
 from budgie.project.violations import (
-    CannotBeRead, ChangedOutside, DraftFromAnotherBuild, FileRefused, InterfaceDataFailed, InterfaceTablesTooNew,
+    CannotBeRead, ChangedOutside, MadeByAnotherBuild, FileRefused, InterfaceDataFailed, InterfaceTablesTooNew,
     NotAProjectFile, OldFormat, UnsupportedVersion,
 )
 from budgie.utils.errors import Refused
@@ -122,11 +122,11 @@ def _refusal(error: ContainerError, path: Path) -> ProjectError:
     Returns
     -------
     ProjectError
-        Its message; for a draft written by another build (a manifest that is not this code's) a message that says what to
+        Its message; for a file written by a development build (a manifest that is not this code's) a message that says what to
         do first and names, briefly, what differs.
     """
     if isinstance(error, ManifestMismatch):
-        return ProjectError([DraftFromAnotherBuild(path, tuple(change.place for change in error.changes))])
+        return ProjectError([MadeByAnotherBuild(path, tuple(change.place for change in error.changes))])
     if isinstance(error, NotAProject):
         return ProjectError([NotAProjectFile(path, str(error))])
     if isinstance(error, VersionTooNew | VersionTooOld):
@@ -232,7 +232,7 @@ class ProjectFile:
         ------
         ProjectError
             If the file is missing, not a project, a file of the old format (it is not touched; the message names the
-            conversion tool), from a newer program, a draft from another build, damaged, or holds records that
+            conversion tool), from a newer program, a file of a development build, damaged, or holds records that
             contradict each other (the message names the records). Nothing is loaded in any of these cases.
         """
         source = Path(path)

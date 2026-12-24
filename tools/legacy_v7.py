@@ -1,4 +1,4 @@
-"""The reading half of the conversion tool: a project file of the old format (version 7) as plain dicts.
+"""The reading half of the conversion tool: a project file of the old format (version 7 or 8) as plain dicts.
 
 This module imports nothing of Budgie, on purpose. The old format is frozen, but the records and the project code that
 read it are not: every remodel of the new model would otherwise break the one tool that has to keep reading the old
@@ -38,8 +38,16 @@ LEGACY_APPLICATION_ID: Final = 0x42554447
 #: The same field of the new format ("BDG2"). It is only recognised here, to say "already converted".
 NEW_APPLICATION_ID: Final = 0x42444732
 
-#: The one version of the old format this module reads (the last one there was).
+#: The version of the old format whose tables are written out in ``TABLE_COLUMNS``.
 LEGACY_VERSION: Final = 7
+
+#: Version 8 is version 7 with one more column, last in ``categories``: a label, essential or discretionary. No page ever set
+#: one and the new format has no place for it, so an empty label is dropped and a label that is set is a finding.
+LABEL_VERSION: Final = 8
+LABEL_COLUMN: Final = "necessity"
+
+#: The versions this module reads.
+READ_VERSIONS: Final = (LEGACY_VERSION, LABEL_VERSION)
 
 #: What the name of an interface setting starts with in the ``meta`` table.
 VIEW_PREFIX: Final = "view."
@@ -430,13 +438,13 @@ def _check_beside(path: Path) -> None:
 
 
 def _check_header(connection: sqlite3.Connection, path: Path) -> None:
-    """Refuse a database that is not an old-format project of version 7, saying what to do.
+    """Refuse a database that is not an old-format project of version 7 or 8, saying what to do.
 
     Raises
     ------
     Refusal
-        If it is a project of the new format, another application's file, older than version 7, newer than 7, or it
-        does not have the tables and columns of version 7.
+        If it is a project of the new format, another application's file, older than version 7, newer than 8, or it
+        does not have the tables and columns of its version.
     """
     application = int(connection.execute("PRAGMA application_id").fetchone()[0])
     version = int(connection.execute("PRAGMA user_version").fetchone()[0])
@@ -446,17 +454,30 @@ def _check_header(connection: sqlite3.Connection, path: Path) -> None:
         raise Refusal(f"{path} is not a Budgie project file.")
     if version < LEGACY_VERSION:
         raise Refusal(
-            f"{path} is a project of version {version} of the old format; this tool reads version {LEGACY_VERSION}. "
-            f"Open it once in the build of Budgie that made it, which brings it to version {LEGACY_VERSION} (it makes a "
+            f"{path} is a project of version {version} of the old format; this tool reads versions {LEGACY_VERSION} and {LABEL_VERSION}. "
+            f"Open it once in the build of Budgie that made it, which brings it up to date (it makes a "
             f"backup first), close that build, and run this tool again.")
-    if version > LEGACY_VERSION:
-        raise Refusal(f"{path} is version {version}, newer than the old format this tool reads ({LEGACY_VERSION}).")
+    if version not in READ_VERSIONS:
+        raise Refusal(f"{path} is version {version}, newer than the old format this tool reads ({LABEL_VERSION}).")
+    expected = {**TABLE_COLUMNS, **_OTHER_COLUMNS}
+    if version == LABEL_VERSION:
+        expected["categories"] = (*TABLE_COLUMNS["categories"], LABEL_COLUMN)
     found = {name: [c[1] for c in connection.execute(f"PRAGMA table_info({name})")]
              for name in {*TABLE_COLUMNS, *_OTHER_COLUMNS}}
-    for name, columns in {**TABLE_COLUMNS, **_OTHER_COLUMNS}.items():
+    for name, columns in expected.items():
         if found[name] != list(columns):
-            raise Refusal(f"{path} says it is version {LEGACY_VERSION}, but its table {name!r} does not have the "
+            raise Refusal(f"{path} says it is version {version}, but its table {name!r} does not have the "
                           f"columns of that version. It was not read.")
+
+
+def _check_labels(connection: sqlite3.Connection, data: LegacyData) -> None:
+    """List every category of a version 8 file that has a label (see ``LABEL_VERSION``): dropping it would lose a choice."""
+    if int(connection.execute("PRAGMA user_version").fetchone()[0]) != LABEL_VERSION:
+        return
+    for key, name, label in connection.execute(
+            f"SELECT id, name, {LABEL_COLUMN} FROM categories WHERE {LABEL_COLUMN} IS NOT NULL ORDER BY rowid"):
+        data.problems.append(DecodeProblem("categories", str(key), str(name),
+                                           f"it has the label {label!r}, and the new format has no place for labels yet"))
 
 
 def _decode_table(connection: sqlite3.Connection, table: str, data: LegacyData) -> None:
@@ -501,7 +522,7 @@ def open_legacy(path: Path) -> LegacyData:
     Raises
     ------
     Refusal
-        If the file is missing, not a SQLite database, not an old project of version 7, has a journal beside it, fails
+        If the file is missing, not a SQLite database, not an old project of version 7 or 8, has a journal beside it, fails
         SQLite's own check, or changes while it is being read.
     """
     if not path.is_file():
@@ -522,6 +543,7 @@ def open_legacy(path: Path) -> LegacyData:
                               f"was changed.")
             for table in TABLE_COLUMNS:
                 _decode_table(connection, table, data)
+            _check_labels(connection, data)
             _read_interface_data(connection, data)
             names = {str(n) for (n,) in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             data.extra_tables = sorted(n for n in names if n not in TABLE_COLUMNS and n not in _OTHER_COLUMNS

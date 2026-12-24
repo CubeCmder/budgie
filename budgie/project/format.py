@@ -7,15 +7,18 @@ own signature keeps it apart from the file of the builds before the kernel:
   reading further (they would otherwise run their SQL migrations on it);
 * versions that start again at 1, with no offset: the number is this format's own and tells nothing about the old one.
 
-**The format is a draft** (design 6.4) until the conversion of the real project, so there are no snapshots, no lock
-and no migration steps: a file whose manifest differs from this code's is refused, and the project is converted again
-from the original.
+**The format is frozen** (design 6.4, version 1 on 2026-12-24). ``schema_versions/v{N}.json`` says what version ``N`` is and
+``lock.json`` keeps a released one from being edited. A change of a record is a new version: raise ``SCHEMA_VERSION``, add a
+``Step`` to ``STEPS``, run ``tools/write_schema_version.py``, and add a golden file (``tests/project/test_format_frozen.py``
+fails until all of it is done). The first step also has to hand a ``MigrationPlan`` to ``Container.open`` in ``file.py``.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Final
 
 from budgie.graph.container import ContainerSpec
+from budgie.graph.migrate import Step
 from budgie.ledger.records.account import AccountRecord
 from budgie.ledger.records.categories import CategoryRecord
 from budgie.ledger.records.categorization import Categorization
@@ -34,8 +37,15 @@ APPLICATION_ID: Final = 0x42444732
 #: conversion tool.
 LEGACY_APPLICATION_ID: Final = 0x42554447
 
-#: The schema version this code writes and reads. A draft: it stays 1 until the format is frozen (design phase 8).
+#: The schema version this code writes and reads.
 SCHEMA_VERSION: Final = 1
+
+#: The migration steps, one for each version above the first. None yet.
+STEPS: Final[tuple[Step, ...]] = ()
+
+#: The snapshot of every version and their checksums.
+SNAPSHOT_FOLDER: Final = Path(__file__).parent / "schema_versions"
+SNAPSHOT_LOCK: Final = SNAPSHOT_FOLDER / "lock.json"
 
 #: What the file holds: the container's header is checked against this.
 SPEC: Final = ContainerSpec(APPLICATION_ID, BUDGIE, SCHEMA_VERSION)
@@ -67,5 +77,6 @@ STORES: Final[dict[type, str]] = {
 }
 
 __all__ = [
-    "APPLICATION_ID", "LEGACY_APPLICATION_ID", "SCHEMA_VERSION", "SPEC", "STORES", "UI_OWNER", "UI_TABLES", "UI_VERSION",
+    "APPLICATION_ID", "LEGACY_APPLICATION_ID", "SCHEMA_VERSION", "SNAPSHOT_FOLDER",
+    "SNAPSHOT_LOCK", "SPEC", "STEPS", "STORES", "UI_OWNER", "UI_TABLES", "UI_VERSION",
 ]
